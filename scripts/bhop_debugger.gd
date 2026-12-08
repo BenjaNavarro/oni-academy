@@ -5,7 +5,8 @@ extends CanvasLayer
 @onready var timing_bar: ProgressBar = $PanelContainer/MarginContainer/VBoxContainer/TimingBar
 @onready var timing_label: Label = $PanelContainer/MarginContainer/VBoxContainer/TimingLabel
 @onready var speed_label: Label = $PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/SpeedLabel
-@onready var stamina_bar: ProgressBar = $PanelContainer/MarginContainer/VBoxContainer/HBoxContainer/StaminaBar
+@onready var stamina_label: Label = $PanelContainer/MarginContainer/VBoxContainer/StaminaLabel
+@onready var stamina_bar: ProgressBar = $PanelContainer/MarginContainer/VBoxContainer/StaminaBar
 @onready var state_air: Label = $PanelContainer/MarginContainer/VBoxContainer/HBoxContainer2/StateAir
 @onready var state_ground: Label = $PanelContainer/MarginContainer/VBoxContainer/HBoxContainer2/StateGround
 @onready var state_window: Label = $PanelContainer/MarginContainer/VBoxContainer/HBoxContainer2/StateWindow
@@ -23,8 +24,9 @@ func _ready():
 	timing_bar.value = 0
 
 	stamina_bar.min_value = 0
-	stamina_bar.max_value = 100
-	stamina_bar.value = 100
+	stamina_bar.max_value = maxf(player_ref.max_stamina, 1.0)
+	stamina_bar.value = player_ref.stamina
+	stamina_label.text = "Stamina: %.0f / %.0f" % [player_ref.stamina, player_ref.max_stamina]
 
 	visible = false
 	print("BhopDebugger cargado. Presiona F3 para mostrar/ocultar.")
@@ -38,7 +40,21 @@ func _process(_delta):
 		return
 
 	# ---------- TIMING BAR ----------
-	if player_ref.bhop_window_active:
+	var prelanding_time: float = INF
+	if not player_ref.is_on_floor() and Input.is_action_pressed("sprint"):
+		prelanding_time = player_ref._time_until_landing(player_ref.bhop_prelanding_window)
+	if player_ref._bhop_landing_queued:
+		timing_bar.value = 100
+		timing_bar.modulate = Color(0, 0.83, 0.67)
+		timing_label.text = "NEXT BOUND QUEUED"
+		timing_label.modulate = Color(0, 0.83, 0.67)
+	elif prelanding_time <= player_ref.bhop_prelanding_window:
+		timing_bar.value = (1.0 - prelanding_time / player_ref.bhop_prelanding_window) * 100.0
+		var perfect_prelanding: bool = prelanding_time <= player_ref.bhop_prelanding_window * 0.5
+		timing_bar.modulate = Color(0, 0.83, 0.67) if perfect_prelanding else Color(1, 0.8, 0)
+		timing_label.text = "LAND NOW" if perfect_prelanding else "LANDING SOON"
+		timing_label.modulate = timing_bar.modulate
+	elif player_ref.bhop_window_active:
 		var ratio = player_ref.time_since_landed / player_ref.bhop_window_good
 		timing_bar.value = ratio * 100
 
@@ -63,7 +79,9 @@ func _process(_delta):
 
 	# ---------- STATS ----------
 	speed_label.text = "Speed: +%.1f" % player_ref.bhop_speed_bonus
+	stamina_bar.max_value = maxf(player_ref.max_stamina, 1.0)
 	stamina_bar.value = player_ref.stamina
+	stamina_label.text = "Stamina: %.0f / %.0f" % [player_ref.stamina, player_ref.max_stamina]
 
 	# ---------- ESTADOS ----------
 	state_air.modulate = Color(0.3, 0.67, 0.97) if not player_ref.is_on_floor() else Color(0.2, 0.2, 0.2)

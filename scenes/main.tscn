@@ -5,6 +5,7 @@
 [ext_resource type="PackedScene" uid="uid://d3neaflwo56k5" path="res://scenes/green_physics_box.tscn" id="4_jyhfs"]
 [ext_resource type="PackedScene" uid="uid://bsd4uhmap7qk4" path="res://scenes/purple_physics_box.tscn" id="5_tbgi4"]
 [ext_resource type="PackedScene" uid="uid://cgg6qsq21tolm" path="res://scenes/player.tscn" id="6_o6xl0"]
+[ext_resource type="Script" uid="uid://cifridljmnota" path="res://scripts/pause_controller.gd" id="7_pause"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_tipki"]
 sky_horizon_color = Color(0.66224277, 0.6717428, 0.6867428, 1)
@@ -24,15 +25,15 @@ fog_density = 0.005
 albedo_texture = ExtResource("1_jyhfs")
 uv1_triplanar = true
 
-[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_tbgi4"]
-friction = 0.8
-bounce = 0.1
-
 [sub_resource type="PhysicsMaterial" id="PhysicsMaterial_tefeu"]
 friction = 0.8
 bounce = 0.1
 
 [sub_resource type="PhysicsMaterial" id="PhysicsMaterial_o6xl0"]
+friction = 0.8
+bounce = 0.1
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_tipki"]
 friction = 0.8
 bounce = 0.1
 
@@ -45,10 +46,11 @@ environment = SubResource("Environment_choun")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.72200775, 0)
 
 [node name="Floor" type="CSGBox3D" parent="Map" unique_id=1959426907]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.03187591, -0.4262898, -0.01670301)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.09096843, -0.39229107, -0.070150375)
 material_override = SubResource("StandardMaterial3D_ya4ey")
 use_collision = true
 size = Vector3(1000, 0, 1000)
+metadata/_edit_group_ = true
 
 [node name="Player" parent="." unique_id=1128322047 instance=ExtResource("6_o6xl0")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.1419601, -0.76358557)
@@ -57,7 +59,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.1419601, -0.76358557)
 transform = Transform3D(0.9340117, -0.19234008, -0.30104396, 0.2622354, 0.9413984, 0.21213613, 0.2426, -0.27708203, 0.92971545, 0.57685363, 2.2601104, -0.96330893)
 input_ray_pickable = false
 mass = 10.0
-physics_material_override = SubResource("PhysicsMaterial_tbgi4")
+physics_material_override = SubResource("PhysicsMaterial_tefeu")
 can_sleep = false
 contact_monitor = false
 max_contacts_reported = 0
@@ -65,7 +67,7 @@ max_contacts_reported = 0
 [node name="PhysicsBox2" parent="." unique_id=212608972 instance=ExtResource("4_jyhfs")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.240467, 1.2589128, -0.20697951)
 mass = 0.010000001
-physics_material_override = SubResource("PhysicsMaterial_tefeu")
+physics_material_override = SubResource("PhysicsMaterial_o6xl0")
 can_sleep = false
 contact_monitor = false
 max_contacts_reported = 0
@@ -73,8 +75,11 @@ max_contacts_reported = 0
 [node name="PhysicsBox3" parent="." unique_id=1328809979 instance=ExtResource("5_tbgi4")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.2529812, 0.8032135, 0)
 mass = 1.25
-physics_material_override = SubResource("PhysicsMaterial_o6xl0")
+physics_material_override = SubResource("PhysicsMaterial_tipki")
 can_sleep = false
 contact_monitor = false
 max_contacts_reported = 0
 size = Vector3(0.5, 0.5, 0.5)
+
+[node name="PauseController" type="CanvasLayer" parent="." unique_id=918513626]
+script = ExtResource("7_pause")

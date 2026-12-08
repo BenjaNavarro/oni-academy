@@ -28,6 +28,9 @@ func set_world_rotation(bone_name: String, q: Quaternion):
 func rotate_world(bone_name: String, degrees: float):
 	set_world_rotation(bone_name, Quaternion(Vector3.RIGHT, deg_to_rad(degrees)) * world_rotation(bone_name))
 
+func rotate_world_axis(bone_name: String, axis: Vector3, degrees: float):
+	set_world_rotation(bone_name, Quaternion(axis, deg_to_rad(degrees)) * world_rotation(bone_name))
+
 func solve_limb(upper: String, lower: String, end: String, target: Vector3, pole: Vector3):
 	var origin := world_pos(upper)
 	var a := origin.distance_to(world_pos(lower))
@@ -46,47 +49,270 @@ func solve_limb(upper: String, lower: String, end: String, target: Vector3, pole
 	else:
 		set_world_rotation(end, base_rotations[end])
 
+# Trayectoria del pie en un bound. x = avance local (+Z), y = altura. Contactos en 0 y 0.5.
+# Cada paso aterriza ya en movimiento hacia atrás y despega de inmediato: el aterrizaje de
+# un pie es el arranque del siguiente paso, sin frenar en los puntos clave.
+const BOUND_TIMES: Array[float] = [0.0, 0.12, 0.30, 0.50, 0.75, 0.92]
+const BOUND_KEYS: Array[Vector2] = [Vector2(0.22, 0.09), Vector2(-0.22, 0.10), Vector2(-0.36, 0.27), Vector2(0.12, 0.38), Vector2(0.46, 0.24), Vector2(0.34, 0.11)]
+const BOUND_FLOOR := 0.09
+# Postura boca abajo: altura de la cadera sobre el piso y fracción del largo de pierna que se extiende.
+const PRONE_HIPS_HEIGHT := 0.18
+const PRONE_LEG_EXTENSION := 0.98
+const PRONE_CRAWL_LEG_EXTENSION := 0.95
+const PRONE_ARM_EXTENSION := 0.92
+# Giro del pie sobre X desde la postura base: 180 = empeine plano con la punta hacia atrás.
+const PRONE_FOOT_PLANTAR_DEGREES := 165.0
+# Poses tumbadas tras la zambullida (de lado / boca arriba).
+const LYING_HIP_CLEARANCE := 0.13
+const LYING_SUPINE_HIP_CLEARANCE := 0.12
+const LYING_SIDE_TORSO_LIFT := 10.0
+const LYING_SUPINE_CURL := 40.0
+const LYING_AIM_REACH := 0.50
+const LYING_AIM_REACH_SUPINE := 0.55
+const LYING_AIM_HEIGHT_SUPINE := 0.20
+
+func bound_time(i: int) -> float:
+	var n := BOUND_TIMES.size()
+	return BOUND_TIMES[posmod(i, n)] + float(floori(float(i) / float(n)))
+
+func bound_key(i: int) -> Vector2:
+	return BOUND_KEYS[posmod(i, BOUND_KEYS.size())]
+
+func bound_foot(phase: float) -> Vector2:
+	# Spline Hermite periódica: la velocidad del pie es continua, también al tocar el suelo.
+	var n := BOUND_TIMES.size()
+	var p := fposmod(phase, 1.0)
+	var i := n - 1
+	for k in range(n - 1):
+		if p < BOUND_TIMES[k + 1]:
+			i = k
+			break
+	var t0 := bound_time(i)
+	var span := bound_time(i + 1) - t0
+	var u := (p - t0) / span
+	var m0 := (bound_key(i + 1) - bound_key(i - 1)) / (bound_time(i + 1) - bound_time(i - 1)) * span
+	var m1 := (bound_key(i + 2) - bound_key(i)) / (bound_time(i + 2) - bound_time(i)) * span
+	var u2 := u * u
+	var u3 := u2 * u
+	var out := (2.0 * u3 - 3.0 * u2 + 1.0) * bound_key(i) + (u3 - 2.0 * u2 + u) * m0 + (-2.0 * u3 + 3.0 * u2) * bound_key(i + 1) + (u3 - u2) * m1
+	out.y = maxf(out.y, BOUND_FLOOR)
+	return out
+
+# Poses tumbadas tras la zambullida. El cuerpo queda a lo largo de +Z (cabeza hacia la dirección del
+# lanzamiento) y gira sobre ese eje hacia donde mira el jugador. Las manos apuntan a esa mirada.
+# roll: 0 = boca abajo, 90 = sobre el hombro derecho (mira a su izquierda), -90 = hombro izquierdo, 180 = boca arriba.
+const LYING_ROLLS := {"prone_side_right": 90.0, "prone_side_left": -90.0, "prone_supine": 180.0}
+
+func pose_lying(kind: String, t: float, duration: float):
+	for i in range(skeleton.get_bone_count()):
+		skeleton.set_bone_pose_position(i, base_pose[i].origin)
+		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+	var roll: float = LYING_ROLLS[kind]
+	var supine := kind == "prone_supine"
+	var breath := sin(TAU * t / duration) * 0.6
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	# Tumbar el cuerpo a lo largo de +Z y girarlo sobre ese eje.
+	rotate_world("Hips", 90.0)
+	rotate_world_axis("Hips", Vector3.BACK, roll)
+	# Dirección hacia la que mira el personaje (y apunta con las manos).
+	var look := Quaternion(Vector3.BACK, deg_to_rad(roll)) * Vector3.DOWN
+	if supine:
+		# Boca arriba: torso algo incorporado y mentón al pecho para mirar hacia los pies.
+		rotate_world("Spine", -LYING_SUPINE_CURL * 0.45)
+		rotate_world("Spine1", -LYING_SUPINE_CURL * 0.25 + breath)
+		rotate_world("Spine2", -LYING_SUPINE_CURL * 0.15)
+		rotate_world("Neck", -22.0)
+		rotate_world("Head", -14.0)
+	else:
+		# De lado: la cabeza se despega un poco del piso y el torso queda recto.
+		rotate_world_axis("Spine1", Vector3.BACK, -signf(roll) * LYING_SIDE_TORSO_LIFT + breath)
+		rotate_world_axis("Neck", Vector3.BACK, -signf(roll) * 14.0)
+		rotate_world_axis("Head", Vector3.BACK, -signf(roll) * 8.0)
+	# Apoyar en el piso: la cadera del lado de abajo queda a LYING_HIP_CLEARANCE.
+	var down_side := "Right" if roll > 0.0 else "Left"
+	var support_y: float = world_pos(down_side + "UpLeg").y if not supine else (world_pos("LeftUpLeg").y + world_pos("RightUpLeg").y) * 0.5
+	var hips_target := LYING_SUPINE_HIP_CLEARANCE if supine else LYING_HIP_CLEARANCE
+	skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * Vector3(0.0, hips_target - support_y, 0.0))
+	var shoulders := (world_pos("LeftArm") + world_pos("RightArm")) * 0.5
+	var aim: Vector3
+	if supine:
+		aim = shoulders + Vector3(0.0, LYING_AIM_HEIGHT_SUPINE, -LYING_AIM_REACH_SUPINE)
+	else:
+		aim = shoulders + look * LYING_AIM_REACH + Vector3(0.0, 0.0, 0.06)
+	for side in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		var hip_joint := world_pos(side + "UpLeg")
+		var leg_length := hip_joint.distance_to(world_pos(side + "Leg")) + world_pos(side + "Leg").distance_to(world_pos(side + "Foot"))
+		var foot: Vector3
+		var knee_pole: Vector3
+		if supine:
+			foot = Vector3(side_sign * 0.17, 0.11, hip_joint.z - leg_length * 0.97)
+			knee_pole = Vector3.UP
+		elif side == down_side:
+			# Pierna de abajo estirada.
+			foot = Vector3(hip_joint.x, 0.09, hip_joint.z - leg_length * 0.96)
+			knee_pole = look
+		else:
+			# Pierna de arriba flexionada, con la rodilla hacia el pecho y el pie apoyado por detrás.
+			foot = Vector3(hip_joint.x + look.x * 0.10, 0.10, hip_joint.z - leg_length * 0.78)
+			knee_pole = look + Vector3(0.0, 0.0, 0.3)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, knee_pole)
+		# Manos juntas al frente, como apuntando; la de abajo un poco más baja.
+		var hand := aim + Vector3(side_sign * 0.035, 0.0, 0.0) if supine else aim + Vector3(0.0, (0.035 if side != down_side else -0.035), 0.0)
+		var elbow_pole := Vector3(side_sign, -0.2, -0.4).normalized() if supine else (Vector3.DOWN + Vector3(0.0, 0.0, -0.6)).normalized()
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, elbow_pole)
+		# Pies: boca arriba con los dedos hacia arriba; de lado, empeine estirado y girado con el cuerpo.
+		var foot_turn := Quaternion(Vector3.RIGHT, deg_to_rad(-80.0)) if supine else Quaternion(Vector3.BACK, deg_to_rad(roll)) * Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES))
+		set_world_rotation(side + "Foot", (foot_turn * base_rotations[side + "Foot"]).normalized())
+
 func pose(kind: String, t: float, duration: float):
+	if LYING_ROLLS.has(kind):
+		pose_lying(kind, t, duration)
+		return
+	if kind == "walking_backwards":
+		# Reverse foot travel while keeping the character facing forward.
+		player.play("walking")
+		player.seek(fposmod(-t / duration, 1.0) * player.get_animation("walking").length, true)
+		player.pause()
+		rotate_world("Spine", -5.0)
+		rotate_world("Neck", 4.0)
+		return
+	if kind == "crouch_walk_backwards":
+		pose("crouch_walk", fposmod(-t, duration), duration)
+		return
 	if kind == "jedi_sprint":
-		# Preserve the imported running gait and layer a forward, arms-back sprint.
+		# Cada mitad del ciclo es un bound: derecha planta en 0, izquierda en 0.5.
+		for i in range(skeleton.get_bone_count()):
+			skeleton.set_bone_pose_position(i, base_pose[i].origin)
+			skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+		var cycle_phase := fposmod(t / duration, 1.0)
+		var hips := skeleton.find_bone("mixamorig_Hips")
+		var bob := 0.045 * pow(sin(TAU * cycle_phase), 2.0)
+		skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * Vector3(0.0, bob, 0.0))
+		# Inclinación moderada con la cabeza casi a nivel: se lee como carrera, no como espalda encorvada.
+		rotate_world("Spine", 24.0)
+		rotate_world("Spine1", 8.0)
+		rotate_world("Neck", -18.0)
+		rotate_world("Head", -10.0)
+		for side in ["Left", "Right"]:
+			var side_sign := 1.0 if side == "Left" else -1.0
+			var leg_phase := fposmod(cycle_phase + (0.5 if side == "Left" else 0.0), 1.0)
+			var foot_path := bound_foot(leg_phase)
+			# Separación lateral tomada de la postura base y algo más cerrada: las piernas no se abren en cada zancada.
+			var foot_x := side_sign * absf(base_positions[side + "Foot"].x) * 0.85
+			var foot := Vector3(foot_x, foot_path.y, foot_path.x)
+			# El rig Mixamo mira hacia +Z: BACK mantiene la rodilla delante del muslo.
+			solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3.BACK)
+			# El brazo acompaña a la pierna contraria, con una oscilación amplia.
+			var opposite_phase := fposmod(leg_phase + 0.5, 1.0)
+			var opposite_knee_up := 0.5 - 0.5 * cos(TAU * opposite_phase)
+			# Manos medidas desde el hombro (no desde el piso): con el torso inclinado los brazos
+			# siguen flexionados y activos en vez de colgar. swing: 0 = mano atrás, 1 = mano adelante.
+			var swing := opposite_knee_up
+			var shoulder := world_pos(side + "Arm")
+			var hand := shoulder + Vector3(side_sign * 0.05, -0.30 + 0.10 * swing, -0.24 + 0.50 * swing)
+			solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -0.45, -0.75).normalized())
+		return
+	if kind == "crouch_run":
+		# Conservar la zancada de carrera y flexionar las piernas al bajar la cadera.
 		player.play("running")
 		player.seek(fposmod(t / duration, 1.0) * player.get_animation("running").length, true)
 		player.pause()
-		rotate_world("Spine", 22.0)
-		rotate_world("Spine1", 8.0)
-		rotate_world("Neck", -20.0)
-		rotate_world("Head", -8.0)
+		var foot_targets := {}
 		for side in ["Left", "Right"]:
-			var side_sign := 1.0 if side == "Left" else -1.0
-			var swing := sin(TAU * t / duration) * side_sign
-			var hand := Vector3(side_sign * 0.27, 0.90 + swing * 0.04, -0.32 + swing * 0.07)
-			solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -1, -0.3).normalized())
+			foot_targets[side] = world_pos(side + "Foot")
+		var hips_index := skeleton.find_bone("mixamorig_Hips")
+		skeleton.set_bone_pose_position(hips_index, skeleton.get_bone_pose_position(hips_index) + skeleton.global_basis.inverse() * Vector3(0.0, -0.18, 0.0))
+		rotate_world("Spine", 26.0)
+		rotate_world("Spine1", 5.0)
+		rotate_world("Neck", -15.0)
+		rotate_world("Head", -6.0)
+		for side in ["Left", "Right"]:
+			var foot_target: Vector3 = foot_targets[side]
+			foot_target.y = maxf(foot_target.y, base_positions[side + "Foot"].y)
+			solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot_target, Vector3.BACK)
 		return
 	for i in range(skeleton.get_bone_count()):
 		skeleton.set_bone_pose_position(i, base_pose[i].origin)
 		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
-	var crouched := kind == "crouched" or kind == "crouch_walk"
+	var lateral := kind.contains("strafe")
+	var crouched := kind == "crouched" or kind == "crouch_walk" or kind.begins_with("crouch_strafe")
+	var crouch_air := kind == "crouch_jump" or kind == "crouch_fall"
+	# Piernas recogidas: arranca ya medio flexionado (viene de "jump"/"fall") y se cierra hasta el máximo.
+	var air_tuck := 1.0 if kind == "crouch_fall" else 0.4 + 0.6 * smoothstep(0.0, 0.7, clampf(t / duration, 0.0, 1.0))
+	var sliding := kind == "slide"
+	var rolling := kind.begins_with("roll_")
+	var prone := kind == "prone" or kind == "prone_crawl"
 	var cycle := TAU * t / duration
+	var roll_progress := clampf(t / duration, 0.0, 1.0)
+	var roll_tuck := smoothstep(0.0, 0.16, roll_progress) * (1.0 - smoothstep(0.78, 1.0, roll_progress))
+	var slide_progress := clampf(t / duration, 0.0, 1.0)
+	var slide_weight := smoothstep(0.0, 0.15, slide_progress) * (1.0 - smoothstep(0.78, 1.0, slide_progress))
+	var charge_weight := smoothstep(0.0, 1.0, t / duration)
 	var dash_strength := 0.85 + 0.15 * sin(PI * t / duration)
 	var hips_delta := Vector3.ZERO
-	if crouched:
-		hips_delta = Vector3(0, -0.72 + sin(cycle) * 0.006, -0.06)
+	if prone:
+		# Lay the rig along its forward axis, keeping the chest and hips above the floor.
+		# La cadera queda a una altura fija sobre el piso (PRONE_HIPS_HEIGHT), no a un desplazamiento fijo:
+		# así el cuerpo se apoya en el suelo en vez de quedar suspendido como en un gateo.
+		hips_delta = Vector3(0, PRONE_HIPS_HEIGHT - world_pos("Hips").y + (sin(cycle * 2.0) * 0.012 if kind == "prone_crawl" else 0.0), -0.08)
+	elif sliding:
+		hips_delta = Vector3(0, -0.34 - 0.16 * slide_weight, -0.06 - 0.08 * slide_weight)
+	elif rolling:
+		# Start and finish in the same low stance; floor contact is solved after rotation.
+		hips_delta = Vector3(0, -0.34, -0.06)
+	elif crouched:
+		hips_delta = Vector3(0, -0.34 + sin(cycle) * 0.006, -0.06)
+	elif crouch_air:
+		hips_delta = Vector3(0, -0.22 * air_tuck, -0.04 * air_tuck)
 	elif kind == "fall":
 		hips_delta.y = -0.03
 	elif kind == "dash":
 		hips_delta.y = -0.18 * dash_strength
+	elif kind == "jump_charge":
+		# A shallow countermovement with planted feet, distinct from the deep crouch.
+		hips_delta = Vector3(0, -0.35, -0.06) * charge_weight
+	elif lateral:
+		hips_delta.y = -0.065 + cos(cycle * 2.0) * 0.008
+	if lateral:
+		hips_delta.x = sin(cycle) * 0.012
 	var hips := skeleton.find_bone("mixamorig_Hips")
 	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * hips_delta)
-	if crouched:
+	if prone:
+		rotate_world("Hips", 78.0)
+		rotate_world("Spine", -8.0)
+		rotate_world("Neck", -14.0)
+		rotate_world("Head", -8.0)
+	elif sliding:
+		rotate_world("Spine", 24.0 + 8.0 * slide_weight)
+		rotate_world("Spine1", 10.0 + 2.0 * slide_weight)
+		rotate_world("Neck", -20.0 - 3.0 * slide_weight)
+		rotate_world("Head", -10.0 - 2.0 * slide_weight)
+	elif rolling:
+		rotate_world("Spine", 24.0 + 20.0 * roll_tuck)
+		rotate_world("Spine1", 10.0 + 10.0 * roll_tuck)
+		rotate_world("Neck", -20.0 - 5.0 * roll_tuck)
+		rotate_world("Head", -10.0 - 5.0 * roll_tuck)
+	elif crouched:
 		rotate_world("Spine", 24.0 + sin(cycle) * 0.8)
 		rotate_world("Spine1", 10.0)
 		rotate_world("Neck", -20.0)
 		rotate_world("Head", -10.0)
+	elif crouch_air:
+		rotate_world("Spine", 22.0 * air_tuck)
+		rotate_world("Spine1", 8.0 * air_tuck)
+		rotate_world("Neck", -14.0 * air_tuck)
+		rotate_world("Head", -8.0 * air_tuck)
 	elif kind == "dash":
 		rotate_world("Spine", 32.0 * dash_strength)
 		rotate_world("Spine1", 12.0 * dash_strength)
 		rotate_world("Neck", -25.0 * dash_strength)
 		rotate_world("Head", -12.0 * dash_strength)
+	elif kind == "jump_charge":
+		rotate_world("Spine", 20.0 * charge_weight)
+		rotate_world("Spine1", 8.0 * charge_weight)
+		rotate_world("Neck", -12.0 * charge_weight)
+		rotate_world("Head", -8.0 * charge_weight)
 	else:
 		rotate_world("Spine", 8.0 if kind == "jump" else 5.0)
 		rotate_world("Neck", -5.0)
@@ -94,27 +320,100 @@ func pose(kind: String, t: float, duration: float):
 		var side_sign := 1.0 if side == "Left" else -1.0
 		var foot: Vector3 = base_positions[side + "Foot"]
 		var hand: Vector3 = base_positions[side + "Hand"]
-		if crouched:
+		if prone:
+			var phase := cycle + (0.0 if side == "Left" else PI)
+			var reach := sin(phase) if kind == "prone_crawl" else 0.0
+			# Piernas casi extendidas hacia atrás: el pie se coloca a una fracción del largo de la pierna
+			# medido desde la articulación de la cadera, así el resultado no depende de la escala del rig.
+			var hip_joint := world_pos(side + "UpLeg")
+			var leg_length := hip_joint.distance_to(world_pos(side + "Leg")) + world_pos(side + "Leg").distance_to(world_pos(side + "Foot"))
+			var reach_length := leg_length * (PRONE_LEG_EXTENSION if kind == "prone" else PRONE_CRAWL_LEG_EXTENSION) - reach * 0.07
+			var foot_x := side_sign * 0.15
+			var foot_y := 0.10 + maxf(0.0, reach) * 0.035
+			var offset_x := foot_x - hip_joint.x
+			var offset_y := foot_y - hip_joint.y
+			var offset_z := sqrt(maxf(reach_length * reach_length - offset_x * offset_x - offset_y * offset_y, 0.0))
+			foot = Vector3(foot_x, foot_y, hip_joint.z - offset_z)
+			# Brazos casi extendidos hacia adelante, con la mano apoyada plana en el piso. El alcance se mide
+			# desde el hombro (largo del brazo), igual que con las piernas, y alterna en el avance.
+			var shoulder_joint := world_pos(side + "Arm")
+			var arm_length := shoulder_joint.distance_to(world_pos(side + "ForeArm")) + world_pos(side + "ForeArm").distance_to(world_pos(side + "Hand"))
+			var arm_reach := arm_length * PRONE_ARM_EXTENSION + reach * 0.08
+			var hand_x := side_sign * 0.24
+			var hand_y := 0.08 + maxf(0.0, -reach) * 0.04
+			var arm_dx := hand_x - shoulder_joint.x
+			var arm_dy := hand_y - shoulder_joint.y
+			hand = Vector3(hand_x, hand_y, shoulder_joint.z + sqrt(maxf(arm_reach * arm_reach - arm_dx * arm_dx - arm_dy * arm_dy, 0.0)))
+		elif sliding:
+			foot = Vector3(side_sign * 0.17, base_positions[side + "Foot"].y, 0.04 + side_sign * 0.10 + (0.60 if side == "Left" else -0.18) * slide_weight)
+			hand = Vector3(side_sign * 0.27, 0.54, 0.31)
+			if side == "Left":
+				hand = hand.lerp(Vector3(0.40, 0.20, -0.32), slide_weight)
+			else:
+				hand = hand.lerp(Vector3(-0.30, 0.34, 0.46), slide_weight)
+		elif rolling:
+			foot = Vector3(side_sign * 0.16, base_positions[side + "Foot"].y, 0.04 + side_sign * 0.10)
+			hand = Vector3(side_sign * 0.27, 0.54, 0.31)
+			foot = foot.lerp(Vector3(side_sign * 0.18, 0.34, -0.08), roll_tuck)
+			hand = hand.lerp(Vector3(side_sign * 0.29, 0.82, 0.28), roll_tuck)
+		elif lateral:
+			# The rig faces +Z: its left side is +X before the player model's yaw.
+			var travel_sign := 1.0 if kind.ends_with("left") else -1.0
+			var phase := cycle + (0.0 if side == "Left" else PI)
+			foot = Vector3(side_sign * 0.19 + travel_sign * 0.12 * cos(phase), base_positions[side + "Foot"].y, 0.04)
+			# Lift during recovery; the support foot travels opposite to the body.
+			foot.y += maxf(0.0, -sin(phase)) * (0.05 if crouched else 0.075)
+			hand = Vector3(side_sign * 0.25, 0.54 if crouched else 0.96, 0.30 if crouched else 0.10 + cos(phase) * 0.035)
+		elif crouched:
 			foot.x = side_sign * 0.16
-			foot.z = 0.04
+			foot.z = 0.04 + (side_sign * 0.10 if kind == "crouched" else 0.0)
 			if kind == "crouch_walk":
 				var phase := cycle + (0.0 if side == "Left" else PI)
 				foot.z += cos(phase) * 0.16
 				foot.y += maxf(0, sin(phase)) * 0.065
 			hand = Vector3(side_sign * 0.27, 0.54 + sin(cycle) * 0.006, 0.31)
+		elif crouch_air:
+			# Rodillas al pecho: el pie sube hasta la altura de la rodilla, bajo la cadera, y las manos bajan hacia las rodillas.
+			foot = Vector3(side_sign * 0.15, base_positions[side + "Foot"].y + 0.50 * air_tuck, -0.02 * air_tuck)
+			hand = base_positions[side + "Hand"].lerp(Vector3(side_sign * 0.27, 0.66, 0.30), air_tuck)
 		elif kind == "jump":
 			# Early takeoff -> tucked flight. The last frame is held in the air.
 			var tuck := smoothstep(0.0, 0.20, t)
 			foot += Vector3(0, 0.23 * tuck, -0.11 * tuck)
 			hand = hand.lerp(Vector3(side_sign * 0.28, 1.63, 0.28), 0.65 + 0.35 * tuck)
+		elif kind == "jump_charge":
+			# Hands sweep behind the hips as the stored jump force increases.
+			hand = hand.lerp(Vector3(side_sign * 0.24, 0.78, -0.40), charge_weight)
 		elif kind == "dash":
 			foot = Vector3(side_sign * 0.14, base_positions[side + "Foot"].y, side_sign * 0.34 * dash_strength)
 			hand = Vector3(side_sign * 0.26, 0.82, -0.32 * dash_strength)
 		else:
 			foot += Vector3(0, 0.025 + sin(cycle) * 0.004, 0.04)
 			hand = Vector3(side_sign * 0.37, 1.26 + sin(cycle) * 0.008, 0.16)
-		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3.FORWARD * -1)
-		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -1, -0.3).normalized())
+		# Tumbado boca abajo la rodilla apunta al piso (el pie queda por encima de la línea cadera-pie).
+		var leg_pole := Vector3.DOWN if prone else Vector3.FORWARD * -1
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, leg_pole)
+		# Boca abajo los codos se abren hacia los lados y apenas suben, en vez de levantarse como en una flexión.
+		var arm_pole := Vector3(side_sign * 1.0, 0.3, 0.0).normalized() if prone else (Vector3(side_sign * 0.5, 0.3, -0.4).normalized() if sliding else Vector3(side_sign * 0.35, -1, -0.3).normalized())
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, arm_pole)
+		if prone:
+			# Orientaciones absolutas partiendo de la postura base (dedos hacia abajo / puntas hacia adelante).
+			# Mano: dedos hacia adelante con la palma contra el piso. Pie: empeine apoyado, punta hacia atrás.
+			var palm_down := Quaternion(Vector3.BACK, deg_to_rad(side_sign * 90.0)) * Quaternion(Vector3.RIGHT, deg_to_rad(-90.0))
+			set_world_rotation(side + "Hand", (palm_down * base_rotations[side + "Hand"]).normalized())
+			set_world_rotation(side + "Foot", (Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES)) * base_rotations[side + "Foot"]).normalized())
+	if rolling:
+		# Match the initial lateral speed and gradual slowdown of the physical roll.
+		var travel_phase := roll_progress + 0.45 * roll_progress * (1.0 - roll_progress)
+		var turn := travel_phase * 360.0
+		rotate_world_axis("Hips", Vector3.BACK, turn if kind == "roll_right" else -turn)
+		# Keep the lowest joint near the floor instead of spinning the body in the air.
+		var lowest_y := INF
+		for bone in skeleton.get_bone_count():
+			var bone_y: float = (skeleton.global_transform * skeleton.get_bone_global_pose(bone)).origin.y
+			lowest_y = minf(lowest_y, bone_y)
+		if lowest_y > 0.16:
+			skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * Vector3(0.0, 0.16 - lowest_y, 0.0))
 
 func build():
 	model = load("res://assets/models/mixamo_base.glb").instantiate()
@@ -134,16 +433,24 @@ func build():
 	var static_values := []
 	for track in range(source.get_track_count()):
 		static_values.append(source.track_get_key_value(track, 0))
-	for kind in ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint"]:
+	var args := OS.get_cmdline_user_args()
+	var prone_only := args.has("--prone-only")
+	var slide_only := args.has("--slide-only")
+	var roll_only := args.has("--roll-only")
+	var crouch_only := args.has("--crouch-only")
+	var jedi_only := args.has("--jedi-only")
+	var crouch_air_only := args.has("--crouch-air-only")
+	var kinds := ["crouch_run_no_slide"] if args.has("--_crouch_run_no_slide") else (["crouch_jump", "crouch_fall"] if crouch_air_only else ["jedi_sprint"] if jedi_only else (["prone", "prone_crawl", "prone_side_left", "prone_side_right", "prone_supine"] if prone_only else (["crouch_run", "slide"] if slide_only else (["roll_left", "roll_right"] if roll_only else (["crouched", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"] if crouch_only else ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "strafe_left", "strafe_right", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]))))
+	for kind in kinds:
 		var clip: Animation = source.duplicate()
 		clip.resource_name = kind
-		clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "jump": 0.32, "fall": 1.2, "dash": 0.20, "jedi_sprint": 0.65}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "dash"] else Animation.LOOP_LINEAR
+		clip.length = player.get_animation("running").length if kind == "crouch_run" or kind == "crouch_run_no_slide" else {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "crouch_run_no_slide": 1.0}[kind]
+		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "dash", "jump_charge", "slide", "roll_left", "roll_right"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
-		var steps := int(ceil(clip.length * 24.0))
+		var steps := int(ceil(clip.length * (48.0 if kind == "jedi_sprint" else 24.0)))
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
 			pose(kind, t, clip.length)
@@ -162,8 +469,9 @@ func build():
 		pose(kind, clip.length * 0.4, clip.length)
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
-	var args := OS.get_cmdline_user_args()
-	var output := args[0] if not args.is_empty() else "res://assets/animations/character_poses.tres"
+	var output := "res://assets/animations/crouch_air_poses.tres" if crouch_air_only else "res://assets/animations/jedi_poses.tres" if jedi_only else ("res://assets/animations/prone_poses.tres" if prone_only else ("res://assets/animations/slide_poses.tres" if slide_only else ("res://assets/animations/roll_poses.tres" if roll_only else ("res://assets/animations/crouch_poses.tres" if crouch_only else "res://assets/animations/character_poses.tres"))))
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only"]:
+		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)
 	model.free()
