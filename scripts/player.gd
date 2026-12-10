@@ -12,8 +12,13 @@ const RUNNING_JUMP_POSES: AnimationLibrary = preload("res://assets/animations/ru
 const RUNNING_BACKWARDS_POSES: AnimationLibrary = preload("res://assets/animations/running_backwards_poses.tres")
 # Poses de piernas recogidas (crouch_jump / crouch_fall) y giro frontal en el aire (front_flip). Se generan con tools/build_character_poses.gd --crouch-air-only.
 const CROUCH_AIR_POSES_PATH := "res://assets/animations/crouch_air_poses.tres"
+# Agarre, colgado y subida de bordes. Se generan con tools/build_character_poses.gd --ledge-only.
+const LEDGE_POSES_PATH := "res://assets/animations/ledge_poses.tres"
 const JUMP_CHARGE_RATE: float = 1.5
 const LEDGE_CLEARANCE: float = 0.045
+# Altura de la cara superior del borde sobre los pies al colgar, en unidades del modelo (se multiplica por
+# la escala del jugador). Debe coincidir con LEDGE_TOP del generador de poses: las manos quedan sobre el borde.
+const LEDGE_HANG_DEPTH: float = 1.88
 const DIVE_COMBO_WINDOW_MSEC: int = 180
 # Punto del ciclo en que el pie izquierdo está más adelantado, medido en estos clips.
 const GAIT_PHASE_OFFSETS := {
@@ -210,6 +215,12 @@ var _ledge_drop_requested: bool = false
 var _ledge_wall: Node3D
 var _ledge_edge: Vector3
 var _ledge_normal: Vector3
+var _ledge_hang_time: float = 0.0
+var is_ledge_climbing: bool = false
+var _ledge_climb_elapsed: float = 0.0
+var _ledge_climb_duration: float = 1.1
+var _ledge_climb_from: Vector3
+var _ledge_climb_to: Vector3
 
 # Bunny Hop
 var bhop_speed_bonus: float = 0.0           # Velocidad extra acumulada
@@ -276,7 +287,7 @@ func _input(event):
 		return
 
 	if is_ledge_hanging:
-		if event.is_action_pressed("move_back"):
+		if event.is_action_pressed("move_back") and not is_ledge_climbing:
 			_ledge_drop_requested = true
 		return
 
@@ -587,6 +598,10 @@ func _update_ledge_grab() -> bool:
 	_ledge_use_requested = false
 	if not is_ledge_hanging:
 		return use_requested and _try_grab_ledge()
+	if is_ledge_climbing:
+		_update_ledge_climb(get_physics_process_delta_time())
+		return true
+	_ledge_hang_time += get_physics_process_delta_time()
 
 	if _ledge_drop_requested or not is_instance_valid(_ledge_wall):
 		_ledge_drop_requested = false
@@ -638,7 +653,7 @@ func _try_grab_ledge() -> bool:
 		return false
 
 	var hang_position := edge + normal * (radius + LEDGE_CLEARANCE)
-	hang_position.y -= height * 0.72
+	hang_position.y = edge.y - LEDGE_HANG_DEPTH * global_basis.y.length()
 	if test_move(global_transform, hang_position - global_position):
 		return false
 
@@ -649,6 +664,8 @@ func _try_grab_ledge() -> bool:
 	_ledge_edge = edge
 	_ledge_normal = normal
 	is_ledge_hanging = true
+	is_ledge_climbing = false
+	_ledge_hang_time = 0.0
 	was_in_air = true
 	is_charging = false
 	jump_charge = 0.0
@@ -681,9 +698,35 @@ func _try_climb_ledge() -> void:
 	if test_move(raised, landing - raised.origin):
 		return
 
+	_ledge_drop_requested = false
+	if animation_player and animation_player.has_animation("runtime/ledge_climb"):
+		# El cuerpo sigue la animación de subida y llega al destino cuando termina.
+		_ledge_climb_from = global_position
+		_ledge_climb_to = landing
+		_ledge_climb_elapsed = 0.0
+		_ledge_climb_duration = animation_player.get_animation("runtime/ledge_climb").length
+		is_ledge_climbing = true
+		return
+	_finish_ledge_climb(landing)
+
+func _update_ledge_climb(delta: float) -> void:
+	_ledge_climb_elapsed += delta
+	var p := clampf(_ledge_climb_elapsed / maxf(_ledge_climb_duration, 0.01), 0.0, 1.0)
+	if p >= 1.0:
+		_finish_ledge_climb(_ledge_climb_to)
+		return
+	# Mismas curvas que ledge_climb_body() en el generador: primero sube y después avanza sobre el borde.
+	var travel := _ledge_climb_to - _ledge_climb_from
+	var horizontal := Vector3(travel.x, 0.0, travel.z) * smoothstep(0.45, 1.0, p)
+	global_position = _ledge_climb_from + horizontal + Vector3.UP * travel.y * smoothstep(0.0, 0.8, p)
+	velocity = Vector3.ZERO
+
+func _finish_ledge_climb(landing: Vector3) -> void:
 	global_position = landing
+	velocity = Vector3.ZERO
 	_ledge_wall = null
 	is_ledge_hanging = false
+	is_ledge_climbing = false
 	was_in_air = false
 	apply_floor_snap()
 
@@ -1393,6 +1436,13 @@ func _setup_character_animations() -> void:
 		if runtime_library.has_animation(clip_name):
 			runtime_library.remove_animation(clip_name)
 		runtime_library.add_animation(clip_name, RUNNING_BACKWARDS_POSES.get_animation(clip_name))
+	if ResourceLoader.exists(LEDGE_POSES_PATH):
+		var ledge_library := load(LEDGE_POSES_PATH) as AnimationLibrary
+		if ledge_library:
+			for clip_name in ledge_library.get_animation_list():
+				if runtime_library.has_animation(clip_name):
+					runtime_library.remove_animation(clip_name)
+				runtime_library.add_animation(clip_name, ledge_library.get_animation(clip_name))
 	if ResourceLoader.exists(CROUCH_AIR_POSES_PATH):
 		var crouch_air_library := load(CROUCH_AIR_POSES_PATH) as AnimationLibrary
 		if crouch_air_library:
@@ -1411,7 +1461,14 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	var clip_name := "idle"
 	# Dash y sprint Jedi tienen prioridad; este último también acompaña los bhops.
 	if is_ledge_hanging:
-		clip_name = "fall"
+		if is_ledge_climbing:
+			clip_name = "ledge_climb"
+		elif animation_player.has_animation("runtime/ledge_grab") and _ledge_hang_time < animation_player.get_animation("runtime/ledge_grab").length:
+			clip_name = "ledge_grab"
+		elif animation_player.has_animation("runtime/ledge_hang"):
+			clip_name = "ledge_hang"
+		else:
+			clip_name = "fall"
 	elif is_diving:
 		_dive_lying_clip = _lying_clip_for_view(_dive_lying_clip)
 		clip_name = _dive_flight_clip if _dive_elapsed <= dive_duration else _dive_lying_clip
@@ -1578,6 +1635,16 @@ func _locomotion_clip_for_speed(h_speed: float, charging: bool) -> String:
 	return ("jump_charge_" + base_clip) if charging else base_clip
 
 func _animation_blend_time(previous_clip: String, next_clip: String) -> float:
+	if next_clip == "ledge_grab":
+		return 0.06
+	if next_clip == "ledge_climb":
+		return 0.08
+	if previous_clip == "ledge_grab" and next_clip == "ledge_hang":
+		# El enganche termina en la primera pose del colgado.
+		return 0.05
+	if previous_clip == "ledge_climb":
+		# El último cuadro de la subida es la pose inicial de idle en el destino.
+		return 0.0
 	if previous_clip.begins_with("prone_s") or next_clip.begins_with("prone_s"):
 		# Girar entre boca abajo, de lado y boca arriba sin saltos.
 		return 0.22

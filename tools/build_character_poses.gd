@@ -165,6 +165,122 @@ func pose_lying(kind: String, t: float, duration: float):
 		var foot_turn := Quaternion(Vector3.RIGHT, deg_to_rad(-80.0)) if supine else Quaternion(Vector3.BACK, deg_to_rad(roll)) * Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES))
 		set_world_rotation(side + "Foot", (foot_turn * base_rotations[side + "Foot"]).normalized())
 
+# --- Agarre y subida de bordes ---
+# Medidas en unidades del rig, que coinciden con el espacio local del jugador (escala x2). Deben coincidir
+# con player.gd: la cara superior del borde queda a LEDGE_TOP sobre los pies (LEDGE_HANG_DEPTH) y la pared
+# a LEDGE_BODY_RADIUS delante del cuerpo (radio del cilindro 0.5 + LEDGE_CLEARANCE / 2).
+const LEDGE_TOP := 1.88
+const LEDGE_BODY_RADIUS := 0.5225
+# Las poses se escriben con la pared a LEDGE_WALL_Z del modelo (pecho casi contra ella); el modelo se
+# adelanta LEDGE_MODEL_SHIFT respecto al cilindro, que es más ancho que el cuerpo.
+const LEDGE_WALL_Z := 0.1625
+const LEDGE_MODEL_SHIFT := Vector3(0.0, 0.0, LEDGE_BODY_RADIUS - LEDGE_WALL_Z)
+# Recorrido real del cuerpo al subir: de colgar a pararse sobre el borde (y = borde + holgura).
+const LEDGE_BODY_TRAVEL := Vector3(0.0, LEDGE_TOP + 0.0225, 2.0 * LEDGE_BODY_RADIUS)
+# Destino final en el marco de las poses (el de la pared a LEDGE_WALL_Z).
+const LEDGE_CLIMB_OFFSET := LEDGE_BODY_TRAVEL - LEDGE_MODEL_SHIFT
+
+func ledge_track(times: Array, keys: Array, p: float) -> Vector3:
+	# Spline Hermite con tangentes nulas en los extremos.
+	var n := times.size()
+	if p <= times[0]:
+		return keys[0]
+	if p >= times[n - 1]:
+		return keys[n - 1]
+	var i := 0
+	while p > float(times[i + 1]):
+		i += 1
+	var t0: float = times[i]
+	var span: float = float(times[i + 1]) - t0
+	var u := (p - t0) / span
+	var m0: Vector3 = Vector3.ZERO if i == 0 else (keys[i + 1] - keys[i - 1]) / (float(times[i + 1]) - float(times[i - 1])) * span
+	var m1: Vector3 = Vector3.ZERO if i + 1 == n - 1 else (keys[i + 2] - keys[i]) / (float(times[i + 2]) - float(times[i])) * span
+	var u2 := u * u
+	var u3 := u2 * u
+	return (2.0 * u3 - 3.0 * u2 + 1.0) * keys[i] + (u3 - 2.0 * u2 + u) * m0 + (-2.0 * u3 + 3.0 * u2) * keys[i + 1] + (u3 - u2) * m1
+
+# Recorrido del cuerpo (CharacterBody) durante la subida, como fracción de LEDGE_CLIMB_OFFSET.
+# player.gd mueve el cuerpo con estas mismas curvas; el clip solo guarda lo que sobra respecto a él.
+static func ledge_climb_body(p: float) -> Vector3:
+	return Vector3(0.0, smoothstep(0.0, 0.8, p), smoothstep(0.45, 1.0, p))
+
+func pose_ledge(kind: String, t: float, duration: float):
+	for i in range(skeleton.get_bone_count()):
+		skeleton.set_bone_pose_position(i, base_pose[i].origin)
+		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+	var p := clampf(t / duration, 0.0, 1.0)
+	var cycle := TAU * t / duration
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var palm_hand_y := LEDGE_TOP + 0.025
+	# Todo se define en el marco del cuerpo colgado y se pasa al del rig restando el recorrido del cuerpo.
+	var body := Vector3.ZERO
+	var hips_delta := Vector3(0.0, 0.0, -0.02)
+	var torso := Vector3(4.0, 0.0, -10.0)
+	var feet := {}
+	var hands := {}
+	var hand_release := {"Left": 0.0, "Right": 0.0}
+	var elbow_poles := {}
+	var knee_poles := {}
+	for side in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		var sway := sin(cycle + (0.0 if side == "Left" else 0.6)) if kind == "ledge_hang" else 0.0
+		hands[side] = Vector3(side_sign * 0.17, palm_hand_y, LEDGE_WALL_Z + 0.04)
+		# Piernas casi estiradas y pies algo por detrás: las rodillas y las puntas no tocan la pared.
+		feet[side] = Vector3(side_sign * 0.11, 0.11, 0.0 + 0.025 * sway)
+		elbow_poles[side] = Vector3(side_sign, -0.3, -0.5).normalized()
+		knee_poles[side] = Vector3.BACK
+	if kind == "ledge_hang":
+		hips_delta.z += 0.012 * sin(cycle)
+		torso.x += 1.0 * sin(cycle)
+	elif kind == "ledge_grab":
+		# Enganche: llega con las rodillas recogidas y los brazos absorben la caída hasta colgar.
+		var g := smoothstep(0.0, 1.0, p)
+		hips_delta = Vector3(0.0, 0.05, -0.06).lerp(hips_delta, g) + Vector3(0.0, -0.035 * sin(PI * p), 0.0)
+		torso = Vector3(10.0, 2.0, -14.0).lerp(torso, g)
+		for side in ["Left", "Right"]:
+			var side_sign := 1.0 if side == "Left" else -1.0
+			feet[side] = Vector3(side_sign * 0.13, 0.30, -0.04).lerp(feet[side], g)
+			# Rodillas abiertas hacia los lados al llegar contra la pared.
+			knee_poles[side] = Vector3(side_sign, 0.0, 0.2).normalized().lerp(Vector3.BACK, g).normalized()
+	elif kind == "ledge_climb":
+		body = ledge_climb_body(p) * LEDGE_BODY_TRAVEL
+		var key_times := [0.0, 0.35, 0.55, 0.75, 1.0]
+		# Cadera: tracción hasta el pecho en el borde, cuerpo sobre el borde, agachado arriba y de pie.
+		hips_delta = ledge_track(key_times, [Vector3(0.0, 0.0, -0.02), Vector3(0.0, 0.62, 0.04), Vector3(0.0, 1.08, 0.12), Vector3(0.0, 1.50, 0.40), LEDGE_CLIMB_OFFSET], p)
+		# Torso: (Spine, Spine1, Neck). Se inclina sobre el borde al empujar y vuelve a la vertical.
+		torso = ledge_track(key_times, [torso, Vector3(14.0, 4.0, -14.0), Vector3(40.0, 12.0, -28.0), Vector3(24.0, 8.0, -16.0), Vector3.ZERO], p)
+		var final_offset := LEDGE_CLIMB_OFFSET
+		feet["Right"] = ledge_track([0.0, 0.30, 0.45, 0.53, 0.62, 0.78, 1.0], [feet["Right"], Vector3(-0.12, 0.60, 0.05), Vector3(-0.14, 1.55, 0.04), Vector3(-0.14, LEDGE_TOP + 0.12, 0.05), Vector3(-0.13, LEDGE_TOP + 0.11, 0.26), Vector3(-0.13, LEDGE_TOP + 0.09, 0.50), base_positions["RightFoot"] + final_offset], p)
+		feet["Left"] = ledge_track([0.0, 0.30, 0.55, 0.70, 0.80, 0.90, 1.0], [feet["Left"], Vector3(0.12, 0.45, 0.05), Vector3(0.12, 0.85, 0.05), Vector3(0.13, 1.75, 0.04), Vector3(0.13, LEDGE_TOP + 0.18, 0.12), Vector3(0.14, LEDGE_TOP + 0.10, 0.48), base_positions["LeftFoot"] + final_offset], p)
+		var push := smoothstep(0.30, 0.55, p)
+		for side in ["Left", "Right"]:
+			var side_sign := 1.0 if side == "Left" else -1.0
+			var release := smoothstep(0.62, 0.85, p) if side == "Right" else smoothstep(0.70, 0.92, p)
+			hand_release[side] = release
+			var final_hand: Vector3 = base_positions[side + "Hand"] + final_offset
+			hands[side] = hands[side].lerp(final_hand, release) + Vector3(0.0, 0.12 * sin(PI * release), 0.0)
+			var pole: Vector3 = elbow_poles[side].lerp(Vector3(side_sign * 0.4, 0.0, -1.0).normalized(), push)
+			elbow_poles[side] = pole.lerp(Vector3(side_sign * 0.35, -1.0, -0.3).normalized(), release).normalized()
+			# Rodillas hacia afuera para no atravesar la pared mientras suben los pies.
+			var climb_leg := smoothstep(0.15, 0.35, p) * (1.0 - smoothstep(0.85, 1.0, p))
+			knee_poles[side] = Vector3.BACK.lerp(Vector3(side_sign, 0.0, 0.1).normalized(), climb_leg).normalized()
+	# Del marco de las poses al del rig: adelantar el modelo hacia la pared y descontar lo que ya avanzó el cuerpo.
+	body -= LEDGE_MODEL_SHIFT
+	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * (hips_delta - body))
+	rotate_world("Spine", torso.x)
+	rotate_world("Spine1", torso.y)
+	rotate_world("Neck", torso.z)
+	rotate_world("Head", torso.z * 0.5)
+	if kind == "ledge_climb" and p >= 1.0:
+		return
+	for side in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", feet[side] - body, knee_poles[side])
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hands[side] - body, elbow_poles[side])
+		# Mano apoyada sobre el borde: palma abajo y dedos hacia la pared; al soltar vuelve a la postura base.
+		var palm_down: Quaternion = (Quaternion(Vector3.BACK, deg_to_rad(side_sign * 90.0)) * Quaternion(Vector3.RIGHT, deg_to_rad(-90.0)) * base_rotations[side + "Hand"]).normalized()
+		set_world_rotation(side + "Hand", palm_down.slerp(world_rotation(side + "Hand"), hand_release[side]))
+
 const MOVING_CHARGE_BASE_GAITS := {
 	"jump_charge_walk": "walking",
 	"jump_charge_run": "running",
@@ -241,6 +357,9 @@ func pose_running_jump(lead_side: String, t: float, duration: float):
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -0.45, -0.75).normalized())
 
 func pose(kind: String, t: float, duration: float):
+	if kind.begins_with("ledge_"):
+		pose_ledge(kind, t, duration)
+		return
 	if kind == "running_jump_left":
 		pose_running_jump("Left", t, duration)
 		return
@@ -554,9 +673,12 @@ func build():
 	var jump_charge_only := args.has("--jump-charge-only")
 	var running_jump_only := args.has("--running-jump-only")
 	var running_backwards_only := args.has("--running-backwards-only")
+	var ledge_only := args.has("--ledge-only")
 	var kinds: Array[String]
 	if args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
+	elif ledge_only:
+		kinds = ["ledge_grab", "ledge_hang", "ledge_climb"]
 	elif running_backwards_only:
 		kinds = ["running_backwards"]
 	elif running_jump_only:
@@ -585,8 +707,8 @@ func build():
 		elif kind == "jump_charge_walk":
 			clip.length = player.get_animation("walking").length
 		else:
-			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "front_flip": 0.50, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "front_flip", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "roll_left", "roll_right"] else Animation.LOOP_LINEAR
+			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "front_flip": 0.50, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1}[kind]
+		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "front_flip", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "roll_left", "roll_right", "ledge_grab", "ledge_climb"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
@@ -611,7 +733,9 @@ func build():
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
 	var output := "res://assets/animations/character_poses.tres"
-	if running_backwards_only:
+	if ledge_only:
+		output = "res://assets/animations/ledge_poses.tres"
+	elif running_backwards_only:
 		output = "res://assets/animations/running_backwards_poses.tres"
 	elif running_jump_only:
 		output = "res://assets/animations/running_jump_poses.tres"
@@ -629,7 +753,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--ledge-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)
