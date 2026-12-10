@@ -165,7 +165,91 @@ func pose_lying(kind: String, t: float, duration: float):
 		var foot_turn := Quaternion(Vector3.RIGHT, deg_to_rad(-80.0)) if supine else Quaternion(Vector3.BACK, deg_to_rad(roll)) * Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES))
 		set_world_rotation(side + "Foot", (foot_turn * base_rotations[side + "Foot"]).normalized())
 
+const MOVING_CHARGE_BASE_GAITS := {
+	"jump_charge_walk": "walking",
+	"jump_charge_run": "running",
+	"jump_charge_walk_backwards": "walking_backwards",
+	"jump_charge_run_backwards": "running_backwards",
+	"jump_charge_strafe_left": "strafe_left",
+	"jump_charge_strafe_right": "strafe_right",
+}
+
+func pose_moving_jump_charge(kind: String, t: float, duration: float):
+	var base_gait: String = MOVING_CHARGE_BASE_GAITS[kind]
+	var is_run := kind in ["jump_charge_run", "jump_charge_run_backwards"]
+	var is_back := kind.ends_with("_backwards")
+	if base_gait in ["walking", "running"]:
+		player.play(base_gait)
+		player.seek(fposmod(t / duration, 1.0) * player.get_animation(base_gait).length, true)
+		player.pause()
+	else:
+		pose(base_gait, t, duration)
+	var foot_targets := {}
+	for side in ["Left", "Right"]:
+		foot_targets[side] = world_pos(side + "Foot")
+	var hips_index := skeleton.find_bone("mixamorig_Hips")
+	var hip_drop := -0.22 if is_run else -0.19
+	skeleton.set_bone_pose_position(hips_index, skeleton.get_bone_pose_position(hips_index) + skeleton.global_basis.inverse() * Vector3(0.0, hip_drop, -0.04))
+	rotate_world("Spine", 18.0 if is_back else (28.0 if is_run else 22.0))
+	rotate_world("Spine1", 6.0 if is_back else (10.0 if is_run else 8.0))
+	rotate_world("Neck", -12.0 if is_back else (-20.0 if is_run else -16.0))
+	rotate_world("Head", -6.0 if is_back else (-10.0 if is_run else -8.0))
+	var cycle := TAU * t / duration
+	for side in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		var foot_target: Vector3 = foot_targets[side]
+		foot_target.y = maxf(foot_target.y, base_positions[side + "Foot"].y)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot_target, Vector3.BACK)
+		var sway := sin(cycle + (0.0 if side == "Left" else PI))
+		var shoulder := world_pos(side + "Arm")
+		var hand := shoulder + Vector3(side_sign * 0.08, -0.32 + 0.02 * sway, -0.40 + 0.05 * sway)
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, 0.5, -0.6).normalized())
+
+func pose_running_jump(lead_side: String, t: float, duration: float):
+	for i in range(skeleton.get_bone_count()):
+		skeleton.set_bone_pose_position(i, base_pose[i].origin)
+		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+	var p := clampf(t / duration, 0.0, 1.0)
+	var stride := smoothstep(0.0, 0.45, p)
+	var settle := smoothstep(0.55, 1.0, p)
+	var hips_index := skeleton.find_bone("mixamorig_Hips")
+	var hips_delta := Vector3(0.0, -0.05 + 0.04 * sin(PI * p), 0.02)
+	skeleton.set_bone_pose_position(hips_index, base_pose[hips_index].origin + skeleton.global_basis.inverse() * hips_delta)
+	rotate_world("Spine", 15.0 + 3.0 * sin(PI * p))
+	rotate_world("Spine1", 5.0)
+	rotate_world("Neck", -11.0)
+	rotate_world("Head", -5.0)
+	for side: String in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		var is_lead: bool = side == lead_side
+		var foot_y_base: float = base_positions[side + "Foot"].y
+		var foot: Vector3
+		if is_lead:
+			var foot_z := lerpf(-0.08, 0.36, stride) - 0.06 * settle
+			var foot_y := foot_y_base + 0.06 + 0.20 * sin(PI * p) * (1.0 - 0.45 * settle)
+			foot = Vector3(side_sign * 0.14, foot_y, foot_z)
+		else:
+			var foot_z := lerpf(-0.22, -0.32, smoothstep(0.0, 0.35, p)) + 0.18 * settle
+			var foot_y := foot_y_base + 0.04 + 0.18 * sin(PI * p)
+			foot = Vector3(side_sign * 0.14, foot_y, foot_z)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3.BACK)
+		var swing := 1.0 if not is_lead else -1.0
+		var shoulder := world_pos(side + "Arm")
+		var hand_z := swing * (0.28 * stride - 0.06 * settle)
+		var hand_y := -0.24 + (0.08 * stride if swing > 0.0 else -0.04 * stride)
+		var hand := shoulder + Vector3(side_sign * 0.06, hand_y, hand_z)
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -0.45, -0.75).normalized())
+
 func pose(kind: String, t: float, duration: float):
+	if kind == "running_jump_left":
+		pose_running_jump("Left", t, duration)
+		return
+	if kind == "running_jump_right":
+		pose_running_jump("Right", t, duration)
+		return
+	if MOVING_CHARGE_BASE_GAITS.has(kind):
+		pose_moving_jump_charge(kind, t, duration)
+		return
 	if LYING_ROLLS.has(kind):
 		pose_lying(kind, t, duration)
 		return
@@ -176,6 +260,16 @@ func pose(kind: String, t: float, duration: float):
 		player.pause()
 		rotate_world("Spine", -5.0)
 		rotate_world("Neck", 4.0)
+		return
+	if kind == "running_backwards":
+		# Trote hacia atrás invirtiendo la zancada de carrera y corrigiendo el torso hacia la vertical.
+		player.play("running")
+		player.seek(fposmod(-t / duration, 1.0) * player.get_animation("running").length, true)
+		player.pause()
+		rotate_world("Spine", -12.0)
+		rotate_world("Spine1", -4.0)
+		rotate_world("Neck", 8.0)
+		rotate_world("Head", 4.0)
 		return
 	if kind == "crouch_walk_backwards":
 		pose("crouch_walk", fposmod(-t, duration), duration)
@@ -242,8 +336,11 @@ func pose(kind: String, t: float, duration: float):
 	var air_tuck := 1.0 if kind == "crouch_fall" else 0.4 + 0.6 * smoothstep(0.0, 0.7, clampf(t / duration, 0.0, 1.0))
 	var sliding := kind == "slide"
 	var rolling := kind.begins_with("roll_")
+	var front_flipping := kind == "front_flip"
 	var prone := kind == "prone" or kind == "prone_crawl"
 	var cycle := TAU * t / duration
+	var flip_progress := clampf(t / duration, 0.0, 1.0)
+	var flip_tuck := smoothstep(0.0, 0.16, flip_progress) * (1.0 - smoothstep(0.76, 1.0, flip_progress))
 	var roll_progress := clampf(t / duration, 0.0, 1.0)
 	var roll_tuck := smoothstep(0.0, 0.16, roll_progress) * (1.0 - smoothstep(0.78, 1.0, roll_progress))
 	var slide_progress := clampf(t / duration, 0.0, 1.0)
@@ -265,6 +362,8 @@ func pose(kind: String, t: float, duration: float):
 		hips_delta = Vector3(0, -0.34 + sin(cycle) * 0.006, -0.06)
 	elif crouch_air:
 		hips_delta = Vector3(0, -0.22 * air_tuck, -0.04 * air_tuck)
+	elif front_flipping:
+		hips_delta = Vector3(0, -0.22 + 0.10 * sin(PI * flip_progress), -0.04)
 	elif kind == "fall":
 		hips_delta.y = -0.03
 	elif kind == "dash":
@@ -303,6 +402,11 @@ func pose(kind: String, t: float, duration: float):
 		rotate_world("Spine1", 8.0 * air_tuck)
 		rotate_world("Neck", -14.0 * air_tuck)
 		rotate_world("Head", -8.0 * air_tuck)
+	elif front_flipping:
+		rotate_world("Spine", 22.0 + 22.0 * flip_tuck)
+		rotate_world("Spine1", 8.0 + 14.0 * flip_tuck)
+		rotate_world("Neck", -14.0 + 20.0 * flip_tuck)
+		rotate_world("Head", -8.0 + 12.0 * flip_tuck)
 	elif kind == "dash":
 		rotate_world("Spine", 32.0 * dash_strength)
 		rotate_world("Spine1", 12.0 * dash_strength)
@@ -376,6 +480,9 @@ func pose(kind: String, t: float, duration: float):
 			# Rodillas al pecho: el pie sube hasta la altura de la rodilla, bajo la cadera, y las manos bajan hacia las rodillas.
 			foot = Vector3(side_sign * 0.15, base_positions[side + "Foot"].y + 0.50 * air_tuck, -0.02 * air_tuck)
 			hand = base_positions[side + "Hand"].lerp(Vector3(side_sign * 0.27, 0.66, 0.30), air_tuck)
+		elif front_flipping:
+			foot = Vector3(side_sign * 0.15, base_positions[side + "Foot"].y + 0.50 + 0.06 * flip_tuck, -0.02 - 0.06 * flip_tuck)
+			hand = Vector3(side_sign * 0.27, 0.66 - 0.04 * flip_tuck, 0.30 + 0.08 * flip_tuck)
 		elif kind == "jump":
 			# Early takeoff -> tucked flight. The last frame is held in the air.
 			var tuck := smoothstep(0.0, 0.20, t)
@@ -402,6 +509,10 @@ func pose(kind: String, t: float, duration: float):
 			var palm_down := Quaternion(Vector3.BACK, deg_to_rad(side_sign * 90.0)) * Quaternion(Vector3.RIGHT, deg_to_rad(-90.0))
 			set_world_rotation(side + "Hand", (palm_down * base_rotations[side + "Hand"]).normalized())
 			set_world_rotation(side + "Foot", (Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES)) * base_rotations[side + "Foot"]).normalized())
+	if front_flipping:
+		# Voltereta frontal de 360°: acelera al agruparse invertido y abre suave hacia crouch_fall.
+		var flip_angle := 360.0 * (flip_progress - 0.35 * sin(TAU * flip_progress) / TAU)
+		rotate_world("Hips", flip_angle)
 	if rolling:
 		# Match the initial lateral speed and gradual slowdown of the physical roll.
 		var travel_phase := roll_progress + 0.45 * roll_progress * (1.0 - roll_progress)
@@ -440,17 +551,47 @@ func build():
 	var crouch_only := args.has("--crouch-only")
 	var jedi_only := args.has("--jedi-only")
 	var crouch_air_only := args.has("--crouch-air-only")
-	var kinds := ["crouch_run_no_slide"] if args.has("--_crouch_run_no_slide") else (["crouch_jump", "crouch_fall"] if crouch_air_only else ["jedi_sprint"] if jedi_only else (["prone", "prone_crawl", "prone_side_left", "prone_side_right", "prone_supine"] if prone_only else (["crouch_run", "slide"] if slide_only else (["roll_left", "roll_right"] if roll_only else (["crouched", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"] if crouch_only else ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "strafe_left", "strafe_right", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]))))
+	var jump_charge_only := args.has("--jump-charge-only")
+	var running_jump_only := args.has("--running-jump-only")
+	var running_backwards_only := args.has("--running-backwards-only")
+	var kinds: Array[String]
+	if args.has("--_crouch_run_no_slide"):
+		kinds = ["crouch_run_no_slide"]
+	elif running_backwards_only:
+		kinds = ["running_backwards"]
+	elif running_jump_only:
+		kinds = ["running_jump_left", "running_jump_right"]
+	elif jump_charge_only:
+		kinds = ["jump_charge_walk", "jump_charge_run", "jump_charge_walk_backwards", "jump_charge_run_backwards", "jump_charge_strafe_left", "jump_charge_strafe_right"]
+	elif crouch_air_only:
+		kinds = ["crouch_jump", "crouch_fall", "front_flip"]
+	elif jedi_only:
+		kinds = ["jedi_sprint"]
+	elif prone_only:
+		kinds = ["prone", "prone_crawl", "prone_side_left", "prone_side_right", "prone_supine"]
+	elif slide_only:
+		kinds = ["crouch_run", "slide"]
+	elif roll_only:
+		kinds = ["roll_left", "roll_right"]
+	elif crouch_only:
+		kinds = ["crouched", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"]
+	else:
+		kinds = ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "strafe_left", "strafe_right", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]
 	for kind in kinds:
 		var clip: Animation = source.duplicate()
 		clip.resource_name = kind
-		clip.length = player.get_animation("running").length if kind == "crouch_run" or kind == "crouch_run_no_slide" else {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "crouch_run_no_slide": 1.0}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "dash", "jump_charge", "slide", "roll_left", "roll_right"] else Animation.LOOP_LINEAR
+		if kind in ["crouch_run", "crouch_run_no_slide", "jump_charge_run", "running_backwards", "jump_charge_run_backwards"]:
+			clip.length = player.get_animation("running").length
+		elif kind == "jump_charge_walk":
+			clip.length = player.get_animation("walking").length
+		else:
+			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "front_flip": 0.50, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0}[kind]
+		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "front_flip", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "roll_left", "roll_right"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
-		var steps := int(ceil(clip.length * (48.0 if kind == "jedi_sprint" else 24.0)))
+		var steps := int(ceil(clip.length * (48.0 if kind in ["jedi_sprint", "front_flip"] else 24.0)))
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
 			pose(kind, t, clip.length)
@@ -469,8 +610,26 @@ func build():
 		pose(kind, clip.length * 0.4, clip.length)
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
-	var output := "res://assets/animations/crouch_air_poses.tres" if crouch_air_only else "res://assets/animations/jedi_poses.tres" if jedi_only else ("res://assets/animations/prone_poses.tres" if prone_only else ("res://assets/animations/slide_poses.tres" if slide_only else ("res://assets/animations/roll_poses.tres" if roll_only else ("res://assets/animations/crouch_poses.tres" if crouch_only else "res://assets/animations/character_poses.tres"))))
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only"]:
+	var output := "res://assets/animations/character_poses.tres"
+	if running_backwards_only:
+		output = "res://assets/animations/running_backwards_poses.tres"
+	elif running_jump_only:
+		output = "res://assets/animations/running_jump_poses.tres"
+	elif jump_charge_only:
+		output = "res://assets/animations/jump_charge_poses.tres"
+	elif crouch_air_only:
+		output = "res://assets/animations/crouch_air_poses.tres"
+	elif jedi_only:
+		output = "res://assets/animations/jedi_poses.tres"
+	elif prone_only:
+		output = "res://assets/animations/prone_poses.tres"
+	elif slide_only:
+		output = "res://assets/animations/slide_poses.tres"
+	elif roll_only:
+		output = "res://assets/animations/roll_poses.tres"
+	elif crouch_only:
+		output = "res://assets/animations/crouch_poses.tres"
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

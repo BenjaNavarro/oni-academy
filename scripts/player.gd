@@ -7,20 +7,27 @@ const PRONE_POSES: AnimationLibrary = preload("res://assets/animations/prone_pos
 const SLIDE_POSES: AnimationLibrary = preload("res://assets/animations/slide_poses.tres")
 const ROLL_POSES: AnimationLibrary = preload("res://assets/animations/roll_poses.tres")
 const DIVE_POSES: AnimationLibrary = preload("res://assets/animations/dive_poses.tres")
-# Poses de piernas recogidas (crouch_jump / crouch_fall). Se generan con tools/build_character_poses.gd --crouch-air-only.
+const JUMP_CHARGE_POSES: AnimationLibrary = preload("res://assets/animations/jump_charge_poses.tres")
+const RUNNING_JUMP_POSES: AnimationLibrary = preload("res://assets/animations/running_jump_poses.tres")
+const RUNNING_BACKWARDS_POSES: AnimationLibrary = preload("res://assets/animations/running_backwards_poses.tres")
+# Poses de piernas recogidas (crouch_jump / crouch_fall) y giro frontal en el aire (front_flip). Se generan con tools/build_character_poses.gd --crouch-air-only.
 const CROUCH_AIR_POSES_PATH := "res://assets/animations/crouch_air_poses.tres"
 const JUMP_CHARGE_RATE: float = 1.5
+const LEDGE_CLEARANCE: float = 0.045
 const DIVE_COMBO_WINDOW_MSEC: int = 180
 # Punto del ciclo en que el pie izquierdo está más adelantado, medido en estos clips.
 const GAIT_PHASE_OFFSETS := {
 	"walking": 0.2416667, "walking_backwards": 0.2416667,
-	"running": 0.2833333, "jedi_sprint": 0.0,
+	"running": 0.2833333, "running_backwards": 0.2833333, "jedi_sprint": 0.0,
+	"jump_charge_walk": 0.2416667, "jump_charge_walk_backwards": 0.2416667,
+	"jump_charge_run": 0.2833333, "jump_charge_run_backwards": 0.2833333,
+	"jump_charge_strafe_left": 0.0, "jump_charge_strafe_right": 0.5,
 	"crouch_walk": 0.0, "crouch_walk_backwards": 0.0, "crouch_run": 0.2833333,
 	"prone_crawl": 0.0,
 	"strafe_left": 0.0, "strafe_right": 0.5,
 	"crouch_strafe_left": 0.0, "crouch_strafe_right": 0.5,
 }
-const REVERSED_GAITS := ["walking_backwards", "crouch_walk_backwards", "strafe_right", "crouch_strafe_right"]
+const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_walk_backwards", "jump_charge_run_backwards", "crouch_walk_backwards", "strafe_right", "jump_charge_strafe_right", "crouch_strafe_right"]
 
 # --- PERFIL DEL PERSONAJE ---
 @export var profile: CharacterProfile
@@ -55,6 +62,19 @@ const REVERSED_GAITS := ["walking_backwards", "crouch_walk_backwards", "strafe_r
 @export_group("Roll")
 @export_range(0.2, 1.2, 0.05, "suffix:s") var roll_duration: float = 0.8
 @export_range(1.0, 15.0, 0.5) var roll_deceleration: float = 4.0
+@export_group("Air Flip")
+@export_range(0.25, 1.0, 0.05, "suffix:s") var air_flip_duration: float = 0.50
+@export_group("Sprint Jump")
+## Con Shift pulsado, Espacio decide al soltarse: un toque (hasta este tiempo) ejecuta el salto de sprint / bunny hop; mantenerlo carga el salto.
+@export_range(0.05, 0.4, 0.01, "suffix:s") var sprint_jump_tap_max_time: float = 0.15
+@export_group("Running Jump")
+## Carga máxima (0..1) para considerar el salto corriendo como un toque rápido con paso al frente.
+@export_range(0.05, 0.5, 0.05) var running_tap_jump_max_charge: float = 0.30
+@export_group("")
+
+@export_group("Ledge Grab")
+## Alcance horizontal extra más allá del radio del personaje.
+@export_range(0.1, 0.8, 0.05, "suffix:m") var ledge_grab_reach: float = 0.4
 @export_group("")
 
 # --- DASH ---
@@ -148,6 +168,13 @@ var _roll_time_left: float = 0.0
 var _roll_speed: float = 0.0
 var _roll_direction: Vector3 = Vector3.ZERO
 var _roll_side: int = 0
+var is_air_flipping: bool = false
+var _air_flip_time_left: float = 0.0
+var _jumped_from_forward_sprint: bool = false
+var _is_running_step_jump: bool = false
+var _running_step_clip: String = "running_jump_right"
+var _running_step_elapsed: float = 0.0
+var _running_step_duration: float = 0.50
 var is_diving: bool = false
 var dive_cooldown: float = 0.0
 var _dive_elapsed: float = 0.0
@@ -176,6 +203,14 @@ var max_jump_charge = 1.0
 var is_charging = false
 var jump_cooldown = 0.0
 
+# Agarre de bordes
+var is_ledge_hanging: bool = false
+var _ledge_use_requested: bool = false
+var _ledge_drop_requested: bool = false
+var _ledge_wall: Node3D
+var _ledge_edge: Vector3
+var _ledge_normal: Vector3
+
 # Bunny Hop
 var bhop_speed_bonus: float = 0.0           # Velocidad extra acumulada
 var bhop_chain_count: int = 0               # Cuántos hops llevamos seguidos
@@ -184,6 +219,9 @@ var was_in_air: bool = false                # Para detectar aterrizaje
 var bhop_window_active: bool = false        # Estamos en la ventana de timing
 var last_bhop_time: float = 0.0             # Para evitar spam
 var _bhop_landing_queued: bool = false
+# Espacio pulsado con Shift en la ventana del bhop: se decide al soltar (toque = bhop, mantener = salto cargado).
+var _sprint_jump_pending: bool = false
+var _sprint_jump_timing: String = "good"
 var _bhop_queued_timing: String = "good"
 var _jedi_bound_started: bool = false
 var _jedi_bound_start_phase: float = 0.0
@@ -229,9 +267,18 @@ func _input(event):
 	if event is InputEventMouseMotion:
 		if orbit_camera_active:
 			camera_mount.rotation.y = wrapf(camera_mount.rotation.y - event.relative.x * mouse_sensitivity, -PI, PI)
-		else:
+		elif not is_ledge_hanging:
 			rotate_y(-event.relative.x * mouse_sensitivity)
 		camera_mount.rotation.x = clampf(camera_mount.rotation.x - event.relative.y * mouse_sensitivity, -1.2, 1.2)
+
+	if event.is_action_pressed("use"):
+		_ledge_use_requested = is_ledge_hanging or not is_on_floor()
+		return
+
+	if is_ledge_hanging:
+		if event.is_action_pressed("move_back"):
+			_ledge_drop_requested = true
+		return
 
 	# --- DASH (doble W, ignorando la repetición al mantener la tecla) ---
 	if event.is_action_pressed("move_forward") and not event.is_echo():
@@ -268,22 +315,25 @@ func _input(event):
 	if event.is_action_pressed("crouch") and not event.is_echo() and not is_prone and not is_diving:
 		# Aceptar también cuando Shift o avance se soltaron justo antes de C.
 		var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-		var sprinting_now := Input.is_action_pressed("sprint") and input_dir.y < -0.3 and get_horizontal_speed() > speed_base * 1.3 and velocity.dot(-global_basis.z.normalized()) > speed_base * 0.8
+		var sprinting_now := _is_forward_sprinting(input_dir)
 		var side_sprinting_now := Input.is_action_pressed("sprint") and absf(input_dir.x) > 0.6 and absf(input_dir.y) < 0.3 and get_horizontal_speed() > speed_base * 1.3 and absf(velocity.dot(global_basis.x.normalized())) > speed_base * 0.8
 		var was_running := is_on_floor() and not is_dashing and (sprinting_now or _recent_sprint_time > 0.0)
 		var was_side_running := is_on_floor() and not is_dashing and (side_sprinting_now or _recent_side_sprint_time > 0.0)
+		var can_air_flip := not is_on_floor() and not is_dashing and not is_air_flipping and _jumped_from_forward_sprint
 		_crouch_run_armed = sprinting_now and is_on_floor() and not is_dashing
 		_crouch_run_no_slide = false
 		wants_uncrouch = false
 		is_crouching = true
 		apply_crouch(true)
-		if was_side_running:
+		if can_air_flip:
+			_start_air_flip()
+		elif was_side_running:
 			_start_roll()
 		elif was_running and not _crouch_run_armed:
 			_start_slide()
 	elif event.is_action_released("crouch") and not is_prone and not is_diving:
 		_crouch_run_armed = false
-		if is_sliding or is_rolling:
+		if is_sliding or is_rolling or is_air_flipping:
 			wants_uncrouch = true
 		elif can_uncrouch():
 			wants_uncrouch = false
@@ -311,6 +361,9 @@ func start_dash():
 		return
 	_stop_slide()
 	_stop_roll()
+	_stop_air_flip()
+	_is_running_step_jump = false
+	_jumped_from_forward_sprint = false
 	_crouch_run_armed = false
 
 	is_dashing = true
@@ -350,6 +403,9 @@ func _start_dive() -> bool:
 	# El salto lanzado también puede interrumpir el impulso del doble toque de W.
 	is_dashing = false
 	dash_timer = 0.0
+	_stop_air_flip()
+	_is_running_step_jump = false
+	_jumped_from_forward_sprint = false
 	is_diving = true
 	dive_cooldown = dive_cooldown_max
 	_dive_elapsed = 0.0
@@ -438,7 +494,7 @@ func _physics_process(delta):
 	if dash_cooldown > 0: dash_cooldown -= delta
 	if dive_cooldown > 0: dive_cooldown -= delta
 	if jump_cooldown > 0: jump_cooldown -= delta
-	if not is_crouching and is_on_floor() and Input.is_action_pressed("sprint") and Input.get_vector("move_left", "move_right", "move_forward", "move_back").y < -0.3 and get_horizontal_speed() > speed_base * 1.3 and velocity.dot(-global_basis.z.normalized()) > speed_base * 0.8:
+	if not is_crouching and is_on_floor() and _is_forward_sprinting():
 		_recent_sprint_time = 0.18
 		_recent_sprint_velocity = Vector3(velocity.x, 0.0, velocity.z)
 	else:
@@ -456,6 +512,10 @@ func _physics_process(delta):
 	else:
 		stamina = min(stamina + stamina_recover_rate * delta, max_stamina)
 
+	if _update_ledge_grab():
+		update_animation_parameters(delta)
+		return
+
 	# Gravedad
 	if not is_on_floor():
 		velocity += get_gravity() * delta
@@ -468,9 +528,10 @@ func _physics_process(delta):
 	_update_prone_state()
 	_update_slide_state(delta)
 	_update_roll_state(delta)
+	_update_air_flip_state(delta)
 
 	# Si queríamos levantarnos y ahora hay espacio
-	if wants_uncrouch and is_crouching and not is_sliding and not is_rolling and can_uncrouch():
+	if wants_uncrouch and is_crouching and not is_sliding and not is_rolling and not is_air_flipping and can_uncrouch():
 		is_crouching = false
 		wants_uncrouch = false
 		apply_crouch(false)
@@ -499,15 +560,136 @@ func _physics_process(delta):
 		_finish_dive()
 	if _jedi_bound_started and not is_on_floor():
 		_jedi_bound_elapsed += delta
+	if _is_running_step_jump and not is_on_floor():
+		_running_step_elapsed += delta
+		if _running_step_elapsed > _running_step_duration + 0.25:
+			_is_running_step_jump = false
 	# Se usa el contacto de este mismo paso físico, no el del paso anterior.
 	handle_landing_detection(delta)
 	if _bhop_landing_queued and is_on_floor():
 		_bhop_landing_queued = false
 		if bhop_enabled and bhop_window_active and Input.is_action_pressed("sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= bhop_stamina_cost:
-			execute_bunny_hop(_bhop_queued_timing)
+			if Input.is_action_pressed("jump"):
+				# Espacio sigue pulsado al aterrizar: puede ser una carga; se decide al soltar.
+				_begin_sprint_jump_pending(_bhop_queued_timing)
+			else:
+				execute_bunny_hop(_bhop_queued_timing)
 	handle_box_pushing()
 	handle_landing_effects()
 	update_animation_parameters(delta)
+
+# =============================================================================
+# AGARRE DE BORDES
+# =============================================================================
+
+func _update_ledge_grab() -> bool:
+	var use_requested := _ledge_use_requested
+	_ledge_use_requested = false
+	if not is_ledge_hanging:
+		return use_requested and _try_grab_ledge()
+
+	if _ledge_drop_requested or not is_instance_valid(_ledge_wall):
+		_ledge_drop_requested = false
+		_ledge_wall = null
+		is_ledge_hanging = false
+		return false
+
+	if use_requested:
+		_try_climb_ledge()
+	return true
+
+func _try_grab_ledge() -> bool:
+	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping:
+		return false
+	if _stance_tween and _stance_tween.is_running():
+		return false
+
+	var shape := collision_shape.shape as CylinderShape3D
+	var height := shape.height * global_basis.y.length()
+	var radius := shape.radius * global_basis.x.length()
+	var forward := -global_basis.z.normalized()
+	var min_height := height * 0.55
+	var max_height := height * 1.125
+	var chest := global_position + Vector3.UP * (min_height - LEDGE_CLEARANCE)
+	var wall_hit := _ledge_raycast(chest, chest + forward * (radius + ledge_grab_reach))
+	if wall_hit.is_empty():
+		return false
+
+	var wall := wall_hit.collider as Node3D
+	if not (wall is StaticBody3D or wall is CSGShape3D) or wall is AnimatableBody3D:
+		return false
+	var normal: Vector3 = wall_hit.normal
+	if absf(normal.y) > 0.15 or normal.dot(-forward) < 0.65:
+		return false
+	normal.y = 0.0
+	normal = normal.normalized()
+
+	# La cara superior debe pertenecer a la pared que tocó el rayo frontal.
+	var top_sample: Vector3 = wall_hit.position - normal * 0.10
+	top_sample.y = global_position.y + max_height + LEDGE_CLEARANCE
+	var top_end := top_sample
+	top_end.y = global_position.y + min_height
+	var top_hit := _ledge_raycast(top_sample, top_end)
+	if top_hit.is_empty() or top_hit.collider != wall or top_hit.normal.y < 0.94:
+		return false
+	var edge: Vector3 = wall_hit.position
+	edge.y = top_hit.position.y
+	if edge.y - global_position.y > max_height:
+		return false
+
+	var hang_position := edge + normal * (radius + LEDGE_CLEARANCE)
+	hang_position.y -= height * 0.72
+	if test_move(global_transform, hang_position - global_position):
+		return false
+
+	global_position = hang_position
+	global_rotation.y = atan2(normal.x, normal.z)
+	velocity = Vector3.ZERO
+	_ledge_wall = wall
+	_ledge_edge = edge
+	_ledge_normal = normal
+	is_ledge_hanging = true
+	was_in_air = true
+	is_charging = false
+	jump_charge = 0.0
+	is_crouch_jumping = false
+	_sprint_jump_pending = false
+	_bhop_landing_queued = false
+	bhop_window_active = false
+	bhop_speed_bonus = 0.0
+	bhop_chain_count = 0
+	_jedi_bound_started = false
+	_jumped_from_forward_sprint = false
+	_is_running_step_jump = false
+	_recent_sprint_time = 0.0
+	_recent_side_sprint_time = 0.0
+	return true
+
+func _try_climb_ledge() -> void:
+	var radius: float = collision_shape.shape.radius * global_basis.x.length()
+	var raised := global_transform
+	raised.origin.y = _ledge_edge.y + LEDGE_CLEARANCE
+	var landing := _ledge_edge - _ledge_normal * (radius + LEDGE_CLEARANCE)
+	landing.y = raised.origin.y
+
+	# Confirma que hay suelo bajo el destino y comprueba el camino de subida antes de mover el cuerpo.
+	var support := _ledge_raycast(landing, landing - Vector3.UP * LEDGE_CLEARANCE * 3.0)
+	if support.is_empty() or support.collider != _ledge_wall or support.normal.y < 0.94:
+		return
+	if test_move(global_transform, raised.origin - global_position):
+		return
+	if test_move(raised, landing - raised.origin):
+		return
+
+	global_position = landing
+	_ledge_wall = null
+	is_ledge_hanging = false
+	was_in_air = false
+	apply_floor_snap()
+
+func _ledge_raycast(from: Vector3, to: Vector3) -> Dictionary:
+	var ray := PhysicsRayQueryParameters3D.create(from, to, collision_mask, [get_rid()])
+	return get_world_3d().direct_space_state.intersect_ray(ray)
 
 # =============================================================================
 # BUNNY HOP SYSTEM
@@ -521,10 +703,16 @@ func handle_landing_detection(delta):
 		# Acabamos de aterrizar → Abrir ventana de Bunny Hop
 		time_since_landed = 0.0
 		bhop_window_active = true
+		_stop_air_flip()
+		_is_running_step_jump = false
+		_jumped_from_forward_sprint = false
 	elif is_in_air:
 		bhop_window_active = false
 
 	if is_on_floor():
+		if velocity.y <= 0.0:
+			_is_running_step_jump = false
+			_jumped_from_forward_sprint = false
 		time_since_landed += delta
 
 		# La ventana se cierra después del timing "good"
@@ -532,7 +720,7 @@ func handle_landing_detection(delta):
 			bhop_window_active = false
 
 			# Si estamos en el suelo y no hacemos bhop, perdemos momentum
-			if bhop_speed_bonus > 0:
+			if bhop_speed_bonus > 0 and not _sprint_jump_pending:
 				bhop_speed_bonus = move_toward(bhop_speed_bonus, 0.0, bhop_momentum_decay * delta)
 				if bhop_speed_bonus < 0.5:
 					bhop_speed_bonus = 0.0
@@ -567,13 +755,18 @@ func try_bunny_hop():
 	var timing = get_bhop_timing()
 
 	if timing == "perfect" or timing == "good":
-		# ¡BUNNY HOP EXITOSO!
-		execute_bunny_hop(timing)
+		# Bunny hop válido: se ejecuta al soltar Espacio si fue un toque; si se mantiene, es un salto cargado.
+		_begin_sprint_jump_pending(timing)
 	else:
 		# Timing fallido: salto normal, rompemos cadena
 		bhop_speed_bonus = 0.0
 		bhop_chain_count = 0
 		handle_normal_jump_start()
+
+func _begin_sprint_jump_pending(timing: String) -> void:
+	_sprint_jump_pending = true
+	_sprint_jump_timing = timing
+	handle_normal_jump_start()
 
 func _time_until_landing(window: float) -> float:
 	if velocity.y >= 0.0 or is_on_floor():
@@ -651,6 +844,11 @@ func execute_bunny_hop(timing: String):
 	velocity.x = move_dir.x * target_speed
 	velocity.z = move_dir.z * target_speed
 	velocity.y = jump_base_force * 0.85
+	_jumped_from_forward_sprint = Input.is_action_pressed("sprint") and forward_amount > bhop_forward_threshold_partial and target_speed > speed_base * 1.3
+	if _jumped_from_forward_sprint and bhop_chain_count < bhop_min_chain_for_boost:
+		_start_running_step_jump()
+	else:
+		_is_running_step_jump = false
 	_jedi_bound_started = true
 	_jedi_bound_start_phase = 0.0 if bhop_chain_count % 2 == 0 else 0.5
 	_jedi_bound_elapsed = 0.0
@@ -689,6 +887,9 @@ func handle_normal_jump_start():
 		return
 	_stop_slide()
 	_stop_roll()
+	_stop_air_flip()
+	_is_running_step_jump = false
+	_jumped_from_forward_sprint = false
 	_crouch_run_armed = false
 	# Si estamos en el suelo, iniciar carga (Prototype)
 	if is_on_floor():
@@ -704,16 +905,33 @@ func handle_normal_jump_start():
 
 func handle_jump_charge(delta):
 	if not is_charging:
+		_sprint_jump_pending = false
 		return
 
 	if is_on_floor() and Input.is_action_pressed("jump"):
 		jump_charge += delta * JUMP_CHARGE_RATE
 		jump_charge = min(jump_charge, max_jump_charge)
+		# Pasado el toque, es un salto cargado: se pierde el impulso del bunny hop.
+		if _sprint_jump_pending and jump_charge / JUMP_CHARGE_RATE > sprint_jump_tap_max_time:
+			_sprint_jump_pending = false
+			bhop_speed_bonus = 0.0
+			bhop_chain_count = 0
 	elif Input.is_action_just_released("jump") and is_charging:
+		if _sprint_jump_pending:
+			# Toque corto: ejecutar el salto de sprint / bunny hop.
+			_sprint_jump_pending = false
+			if Input.is_action_pressed("sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= bhop_stamina_cost:
+				is_charging = false
+				jump_charge = 0.0
+				execute_bunny_hop(_sprint_jump_timing)
+				return
+			bhop_speed_bonus = 0.0
+			bhop_chain_count = 0
 		release_jump_charge()
 	else:
 		# Si se cancela (ej: caída, stun)
 		is_charging = false
+		_sprint_jump_pending = false
 		jump_charge = 0.0
 
 func release_jump_charge():
@@ -727,7 +945,8 @@ func release_jump_charge():
 	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var is_moving_forward = input_dir.y < -0.5
 
-	if profile and profile.can_long_jump and is_moving_forward and charge_ratio > 0.5:
+	var used_long_jump: bool = profile != null and profile.can_long_jump and is_moving_forward and charge_ratio > 0.5
+	if used_long_jump:
 		var horizontal = profile.long_jump_force * charge_ratio
 		var h_vel = Vector3(velocity.x, 0, velocity.z)
 		h_vel += -transform.basis.z * horizontal
@@ -738,6 +957,11 @@ func release_jump_charge():
 	else:
 		velocity.y = force
 
+	_jumped_from_forward_sprint = _is_forward_sprinting(input_dir) or _recent_sprint_time > 0.0
+	if _jumped_from_forward_sprint and charge_ratio <= running_tap_jump_max_charge and not used_long_jump:
+		_start_running_step_jump()
+	else:
+		_is_running_step_jump = false
 	jump_charge = 0.0
 
 # =============================================================================
@@ -825,6 +1049,9 @@ func handle_movement_logic(delta):
 # CROUCH, PRONE & CROUCH JUMP
 # =============================================================================
 
+func _is_forward_sprinting(input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")) -> bool:
+	return Input.is_action_pressed("sprint") and input_dir.y < -0.3 and get_horizontal_speed() > speed_base * 1.3 and velocity.dot(-global_basis.z.normalized()) > speed_base * 0.8
+
 func _is_crouch_run_input_active() -> bool:
 	return is_crouching and is_on_floor() and not is_dashing and not is_prone and Input.is_action_pressed("sprint") and Input.get_vector("move_left", "move_right", "move_forward", "move_back").y < -0.3
 
@@ -904,6 +1131,44 @@ func _stop_roll() -> void:
 	_roll_speed = 0.0
 	_roll_side = 0
 
+func _start_air_flip() -> void:
+	if is_air_flipping or is_on_floor() or is_prone or is_diving or is_dashing:
+		return
+	is_air_flipping = true
+	_air_flip_time_left = air_flip_duration
+	_is_running_step_jump = false
+	_jumped_from_forward_sprint = false
+	is_jedi_sprinting = false
+	_jedi_visual_hold = 0.0
+
+func _start_running_step_jump() -> void:
+	_is_running_step_jump = true
+	_running_step_clip = _next_step_jump_clip()
+	_running_step_elapsed = 0.0
+	_running_step_duration = clampf(2.0 * velocity.y / maxf(-get_gravity().y, 0.01), 0.35, 0.65)
+
+func _next_step_jump_clip() -> String:
+	if animation_player and active_model_animation in ["runtime/running", "runtime/jump_charge_run"]:
+		var clip_name := active_model_animation.get_slice("/", 1)
+		var length := animation_player.get_animation(active_model_animation).length
+		var phase := fposmod(animation_player.current_animation_position / maxf(length, 0.001) - float(GAIT_PHASE_OFFSETS[clip_name]), 1.0)
+		return "running_jump_left" if phase >= 0.25 and phase < 0.75 else "running_jump_right"
+	return "running_jump_right"
+
+func _stop_air_flip() -> void:
+	is_air_flipping = false
+	_air_flip_time_left = 0.0
+
+func _update_air_flip_state(delta: float) -> void:
+	if not is_air_flipping:
+		return
+	if is_on_floor() or is_prone or is_dashing or is_diving:
+		_stop_air_flip()
+		return
+	_air_flip_time_left -= delta
+	if _air_flip_time_left <= 0.0:
+		_stop_air_flip()
+
 func apply_crouch(crouched: bool):
 	var target_height = crouch_height if crouched else default_height
 	var target_pos = target_height * 0.5
@@ -929,6 +1194,9 @@ func _update_prone_state() -> void:
 			is_prone = true
 			_stop_slide()
 			_stop_roll()
+			_stop_air_flip()
+			_is_running_step_jump = false
+			_jumped_from_forward_sprint = false
 			_crouch_run_armed = false
 			is_crouching = false
 			wants_uncrouch = false
@@ -1045,7 +1313,7 @@ func update_animation_parameters(delta: float):
 
 	# Condición para Jedi Sprint:
 	# Requiere cadena mínima de bhop y haber superado la velocidad de carrera estándar
-	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (speed_run + 0.2) and (not is_on_floor() or bhop_window_active or velocity.y > 0.0) and not is_crouching and not is_prone and not is_charging and not is_dashing and not _moving_backwards and _strafe_direction == 0
+	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (speed_run + 0.2) and (not is_on_floor() or bhop_window_active or velocity.y > 0.0) and not is_crouching and not is_prone and not is_charging and not is_dashing and not is_air_flipping and not _moving_backwards and _strafe_direction == 0
 	is_jedi_sprinting = should_jedi_sprint
 	# Evitar un parpadeo de carrera normal durante el breve contacto entre bhops.
 	# Esta tolerancia solo afecta a la pose; no altera velocidad, stamina ni timing.
@@ -1113,6 +1381,18 @@ func _setup_character_animations() -> void:
 		runtime_library.add_animation(clip_name, ROLL_POSES.get_animation(clip_name))
 	for clip_name in DIVE_POSES.get_animation_list():
 		runtime_library.add_animation(clip_name, DIVE_POSES.get_animation(clip_name))
+	for clip_name in JUMP_CHARGE_POSES.get_animation_list():
+		if runtime_library.has_animation(clip_name):
+			runtime_library.remove_animation(clip_name)
+		runtime_library.add_animation(clip_name, JUMP_CHARGE_POSES.get_animation(clip_name))
+	for clip_name in RUNNING_JUMP_POSES.get_animation_list():
+		if runtime_library.has_animation(clip_name):
+			runtime_library.remove_animation(clip_name)
+		runtime_library.add_animation(clip_name, RUNNING_JUMP_POSES.get_animation(clip_name))
+	for clip_name in RUNNING_BACKWARDS_POSES.get_animation_list():
+		if runtime_library.has_animation(clip_name):
+			runtime_library.remove_animation(clip_name)
+		runtime_library.add_animation(clip_name, RUNNING_BACKWARDS_POSES.get_animation(clip_name))
 	if ResourceLoader.exists(CROUCH_AIR_POSES_PATH):
 		var crouch_air_library := load(CROUCH_AIR_POSES_PATH) as AnimationLibrary
 		if crouch_air_library:
@@ -1130,7 +1410,9 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		return
 	var clip_name := "idle"
 	# Dash y sprint Jedi tienen prioridad; este último también acompaña los bhops.
-	if is_diving:
+	if is_ledge_hanging:
+		clip_name = "fall"
+	elif is_diving:
 		_dive_lying_clip = _lying_clip_for_view(_dive_lying_clip)
 		clip_name = _dive_flight_clip if _dive_elapsed <= dive_duration else _dive_lying_clip
 	elif is_dashing:
@@ -1139,6 +1421,8 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		clip_name = "slide"
 	elif is_rolling:
 		clip_name = "roll_left" if _roll_side < 0 else "roll_right"
+	elif is_air_flipping:
+		clip_name = "front_flip"
 	elif is_jedi_sprinting or _jedi_visual_hold > 0.0:
 		clip_name = "jedi_sprint"
 	elif is_prone and _dive_lie_active:
@@ -1151,6 +1435,8 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		# Agachado en el aire: piernas recogidas (si la librería de poses ya fue generada).
 		if is_crouching and animation_player.has_animation("runtime/crouch_" + clip_name):
 			clip_name = "crouch_" + clip_name
+		elif _is_running_step_jump:
+			clip_name = _running_step_clip
 	elif is_crouching:
 		if _crouch_run_armed and _is_crouch_run_input_active():
 			clip_name = "crouch_run"
@@ -1162,15 +1448,9 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		else:
 			clip_name = "crouched"
 	elif is_charging:
-		clip_name = "jump_charge"
+		clip_name = _locomotion_clip_for_speed(h_speed, true) if h_speed > 0.1 else "jump_charge"
 	elif h_speed > 0.1:
-		if _strafe_direction != 0:
-			clip_name = "strafe_left" if _strafe_direction < 0 else "strafe_right"
-		elif _moving_backwards:
-			clip_name = "walking_backwards"
-		else:
-			var run_threshold: float = speed_base * (1.02 if active_model_animation == "runtime/running" else 1.12)
-			clip_name = "running" if h_speed > run_threshold else "walking"
+		clip_name = _locomotion_clip_for_speed(h_speed, false)
 	var animation_name := "runtime/" + clip_name
 	var previous_clip := active_model_animation.get_slice("/", 1)
 	if active_model_animation != animation_name:
@@ -1224,6 +1504,16 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		animation_player.speed_scale = anim_speed_scale
 		_stride_cycles_per_second = 0.0
 		return
+	if clip_name == "front_flip":
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(air_flip_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.begins_with("running_jump_"):
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(_running_step_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
 	if clip_name == "jedi_sprint" and _jedi_bound_started:
 		# Media vuelta visual por salto real; el pie llega al suelo al terminarla.
 		var clip_length := animation_player.get_animation(animation_name).length
@@ -1242,9 +1532,7 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		target_scale = animation_player.get_animation(animation_name).length / maxf(jedi_stride_duration, 0.05)
 	elif GAIT_PHASE_OFFSETS.has(clip_name):
 		var target_speed: float = speed_base
-		if clip_name == "running":
-			target_speed = speed_run
-		elif clip_name == "crouch_run":
+		if clip_name in ["running", "running_backwards", "crouch_run", "jump_charge_run", "jump_charge_run_backwards"]:
 			target_speed = speed_run
 		elif clip_name.begins_with("crouch_"):
 			target_speed = crouch_speed
@@ -1266,6 +1554,29 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		anim_speed_scale = target_scale
 	animation_player.speed_scale = anim_speed_scale
 
+func _locomotion_clip_for_speed(h_speed: float, charging: bool) -> String:
+	var running_active := active_model_animation in [
+		"runtime/running",
+		"runtime/running_backwards",
+		"runtime/jump_charge_run",
+		"runtime/jump_charge_run_backwards",
+	]
+	var run_threshold: float = speed_base * (1.02 if running_active else 1.12)
+	var is_run := h_speed > run_threshold
+	var base_clip: String
+	if _strafe_direction != 0:
+		base_clip = "strafe_left" if _strafe_direction < 0 else "strafe_right"
+	elif _moving_backwards:
+		if charging:
+			base_clip = "run_backwards" if is_run else "walk_backwards"
+		else:
+			base_clip = "running_backwards" if is_run else "walking_backwards"
+	elif is_run:
+		base_clip = "run" if charging else "running"
+	else:
+		base_clip = "walk" if charging else "walking"
+	return ("jump_charge_" + base_clip) if charging else base_clip
+
 func _animation_blend_time(previous_clip: String, next_clip: String) -> float:
 	if previous_clip.begins_with("prone_s") or next_clip.begins_with("prone_s"):
 		# Girar entre boca abajo, de lado y boca arriba sin saltos.
@@ -1278,13 +1589,21 @@ func _animation_blend_time(previous_clip: String, next_clip: String) -> float:
 		return 0.025
 	if next_clip == "slide" or next_clip.begins_with("roll_"):
 		return 0.04
+	if next_clip == "front_flip":
+		return 0.06
+	if previous_clip == "front_flip":
+		return 0.12
+	if next_clip.begins_with("running_jump_"):
+		return 0.08
+	if previous_clip.begins_with("running_jump_"):
+		return 0.12
 	if previous_clip == "slide" or previous_clip.begins_with("roll_"):
 		return 0.16
 	if next_clip == "crouch_run":
 		return 0.12
 	if next_clip in ["jump", "fall", "crouch_jump", "crouch_fall"]:
 		return 0.10
-	if next_clip == "jump_charge":
+	if next_clip.begins_with("jump_charge") or previous_clip.begins_with("jump_charge"):
 		return 0.12
 	if previous_clip == "dash":
 		return 0.12

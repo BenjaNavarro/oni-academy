@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://cssvheixrxfsy"]
 
 [sub_resource type="Animation" id="Animation_nh5d3"]
 resource_name = "dive"

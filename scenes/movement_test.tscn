@@ -1,0 +1,313 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="1_player"]
+[ext_resource type="Script" path="res://scripts/pause_controller.gd" id="2_pause"]
+[ext_resource type="PackedScene" path="res://scenes/high_obstacle_course.tscn" id="3_high_course"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.18, 0.29, 0.43, 1)
+sky_horizon_color = Color(0.65, 0.76, 0.83, 1)
+ground_horizon_color = Color(0.32, 0.38, 0.45, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 3
+ambient_light_color = Color(0.78, 0.84, 0.9, 1)
+
+[sub_resource type="StandardMaterial3D" id="Mat_ground"]
+albedo_color = Color(0.18, 0.22, 0.27, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_boundary"]
+albedo_color = Color(0.1, 0.15, 0.2, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_teal"]
+albedo_color = Color(0.13, 0.7, 0.67, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_amber"]
+albedo_color = Color(0.95, 0.58, 0.21, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_coral"]
+albedo_color = Color(0.92, 0.34, 0.3, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_slalom"]
+albedo_color = Color(0.36, 0.51, 0.81, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_white"]
+albedo_color = Color(0.88, 0.91, 0.92, 1)
+roughness = 0.88
+
+[node name="MovementTest" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.85, -0.6, 0)
+light_energy = 1.25
+shadow_enabled = true
+
+[node name="Map" type="Node3D" parent="."]
+
+[node name="Ground" type="CSGBox3D" parent="Map"]
+position = Vector3(0, -0.2, 0)
+size = Vector3(34, 0.4, 30)
+material_override = SubResource("Mat_ground")
+use_collision = true
+
+[node name="SouthBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(0, 0.4, 15)
+size = Vector3(34, 0.8, 0.4)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="WestBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(-17, 0.4, 0)
+size = Vector3(0.4, 0.8, 30)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="EastBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(17, 0.4, 0)
+size = Vector3(0.4, 0.8, 30)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="BhopGuideLeft" type="CSGBox3D" parent="Map"]
+position = Vector3(-13.7, 0.006, -1)
+size = Vector3(0.12, 0.012, 22)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="BhopGuideRight" type="CSGBox3D" parent="Map"]
+position = Vector3(-6.3, 0.006, -1)
+size = Vector3(0.12, 0.012, 22)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="BhopTimingMark1" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, 8)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="BhopTimingMark2" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, 5)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="BhopTimingMark3" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, 2)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="BhopTimingMark4" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, -1)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="BhopTimingMark5" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, -4)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="BhopTimingMark6" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, -7)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="BhopTimingMark7" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, -10)
+size = Vector3(7.2, 0.016, 0.1)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="SlalomBlock1" type="CSGBox3D" parent="Map"]
+position = Vector3(-4.6, 0.55, 4)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_slalom")
+use_collision = true
+
+[node name="SlalomBlock2" type="CSGBox3D" parent="Map"]
+position = Vector3(-2.6, 0.55, 0.7)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_slalom")
+use_collision = true
+
+[node name="SlalomBlock3" type="CSGBox3D" parent="Map"]
+position = Vector3(-4.6, 0.55, -2.6)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_slalom")
+use_collision = true
+
+[node name="SlalomBlock4" type="CSGBox3D" parent="Map"]
+position = Vector3(-2.6, 0.55, -5.9)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_slalom")
+use_collision = true
+
+[node name="LowHurdle" type="CSGBox3D" parent="Map"]
+position = Vector3(-3.6, 0.38, -9.5)
+size = Vector3(4.5, 0.76, 0.36)
+material_override = SubResource("Mat_slalom")
+use_collision = true
+
+[node name="JumpStep1" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.175, 3)
+size = Vector3(3.5, 0.35, 2.6)
+material_override = SubResource("Mat_amber")
+use_collision = true
+
+[node name="JumpStepEdge1" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.36, 1.76)
+size = Vector3(3.5, 0.02, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="JumpStep2" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.3, -1)
+size = Vector3(3.5, 0.6, 2.6)
+material_override = SubResource("Mat_amber")
+use_collision = true
+
+[node name="JumpStepEdge2" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.61, -2.24)
+size = Vector3(3.5, 0.02, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="JumpStep3" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.425, -5)
+size = Vector3(3.5, 0.85, 2.6)
+material_override = SubResource("Mat_amber")
+use_collision = true
+
+[node name="JumpStepEdge3" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.86, -6.24)
+size = Vector3(3.5, 0.02, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="JumpStep4" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.55, -9)
+size = Vector3(3.5, 1.1, 2.6)
+material_override = SubResource("Mat_amber")
+use_collision = true
+
+[node name="JumpStepEdge4" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 1.11, -10.24)
+size = Vector3(3.5, 0.02, 0.1)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapRunup" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.3, 5)
+size = Vector3(4.2, 0.6, 5)
+material_override = SubResource("Mat_coral")
+use_collision = true
+
+[node name="GapRunupNearEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, 7.44)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapRunupFarEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, 2.56)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapLandingOne" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.3, -0.4)
+size = Vector3(4.2, 0.6, 2.5)
+material_override = SubResource("Mat_coral")
+use_collision = true
+
+[node name="GapLandingOneNearEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, 0.79)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapLandingOneFarEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, -1.5899999999999999)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapLandingTwo" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.3, -5.8)
+size = Vector3(4.2, 0.6, 4.4)
+material_override = SubResource("Mat_coral")
+use_collision = true
+
+[node name="GapLandingTwoNearEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, -3.6599999999999997)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="GapLandingTwoFarEdge" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.612, -7.94)
+size = Vector3(4.2, 0.024, 0.12)
+material_override = SubResource("Mat_white")
+use_collision = false
+
+[node name="BhopStartLine" type="CSGBox3D" parent="Map"]
+position = Vector3(-10, 0.008, 9.7)
+size = Vector3(4.2, 0.016, 0.12)
+material_override = SubResource("Mat_teal")
+use_collision = false
+
+[node name="StepsStartLine" type="CSGBox3D" parent="Map"]
+position = Vector3(1.2, 0.008, 9.7)
+size = Vector3(4.2, 0.016, 0.12)
+material_override = SubResource("Mat_amber")
+use_collision = false
+
+[node name="GapsStartLine" type="CSGBox3D" parent="Map"]
+position = Vector3(10, 0.008, 9.7)
+size = Vector3(4.2, 0.016, 0.12)
+material_override = SubResource("Mat_coral")
+use_collision = false
+
+[node name="HighObstacleCourse" parent="Map" instance=ExtResource("3_high_course")]
+position = Vector3(0, 0, -15)
+
+[node name="Player" parent="." instance=ExtResource("1_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 0, 12)
+
+[node name="Instructions" type="CanvasLayer" parent="."]
+
+[node name="Controls" type="Label" parent="Instructions"]
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -445.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 184.0
+theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 18
+text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: lanzarse\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nCircuito alto al fondo\nE en el aire: agarrarse · E: subir · S: soltar"
+horizontal_alignment = 2
+
+[node name="PauseController" type="CanvasLayer" parent="."]
+script = ExtResource("2_pause")

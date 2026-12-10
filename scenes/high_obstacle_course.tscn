@@ -1,0 +1,365 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="Mat_Ground"]
+albedo_color = Color(0.18, 0.22, 0.27, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_Boundary"]
+albedo_color = Color(0.1, 0.15, 0.2, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_Ledge"]
+albedo_color = Color(0.33, 0.51, 0.18, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_LedgeEdge"]
+albedo_color = Color(0.77, 0.95, 0.37, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_Wall"]
+albedo_color = Color(0.32, 0.25, 0.59, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_WallMark"]
+albedo_color = Color(0.71, 0.58, 0.98, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_Ramp"]
+albedo_color = Color(0.32, 0.37, 0.41, 1)
+roughness = 0.88
+
+[sub_resource type="BoxMesh" id="Mesh_Ground"]
+material = SubResource("Mat_Ground")
+size = Vector3(34, 0.4, 34)
+
+[sub_resource type="BoxShape3D" id="Shape_Ground"]
+size = Vector3(34, 0.4, 34)
+
+[sub_resource type="BoxMesh" id="Mesh_NorthBoundary"]
+material = SubResource("Mat_Boundary")
+size = Vector3(34, 0.8, 0.4)
+
+[sub_resource type="BoxShape3D" id="Shape_NorthBoundary"]
+size = Vector3(34, 0.8, 0.4)
+
+[sub_resource type="BoxMesh" id="Mesh_WestBoundary"]
+material = SubResource("Mat_Boundary")
+size = Vector3(0.4, 0.8, 34)
+
+[sub_resource type="BoxShape3D" id="Shape_WestBoundary"]
+size = Vector3(0.4, 0.8, 34)
+
+[sub_resource type="BoxMesh" id="Mesh_Warmup"]
+material = SubResource("Mat_Ledge")
+size = Vector3(5, 0.7, 3)
+
+[sub_resource type="BoxShape3D" id="Shape_Warmup"]
+size = Vector3(5, 0.7, 3)
+
+[sub_resource type="BoxMesh" id="Mesh_TopEdge"]
+material = SubResource("Mat_LedgeEdge")
+size = Vector3(4.8, 0.026, 0.18)
+
+[sub_resource type="BoxMesh" id="Mesh_LowLedge"]
+material = SubResource("Mat_Ledge")
+size = Vector3(5, 1.55, 3)
+
+[sub_resource type="BoxShape3D" id="Shape_LowLedge"]
+size = Vector3(5, 1.55, 3)
+
+[sub_resource type="BoxMesh" id="Mesh_MidLedge"]
+material = SubResource("Mat_Ledge")
+size = Vector3(5, 2.05, 3)
+
+[sub_resource type="BoxShape3D" id="Shape_MidLedge"]
+size = Vector3(5, 2.05, 3)
+
+[sub_resource type="BoxMesh" id="Mesh_HighLedge"]
+material = SubResource("Mat_Ledge")
+size = Vector3(5, 2.65, 3.2)
+
+[sub_resource type="BoxShape3D" id="Shape_HighLedge"]
+size = Vector3(5, 2.65, 3.2)
+
+[sub_resource type="BoxMesh" id="Mesh_AccessRamp"]
+material = SubResource("Mat_Ramp")
+size = Vector3(3.8, 0.3, 7.298116)
+
+[sub_resource type="BoxShape3D" id="Shape_AccessRamp"]
+size = Vector3(3.8, 0.3, 7.298116)
+
+[sub_resource type="BoxMesh" id="Mesh_Takeoff"]
+material = SubResource("Mat_Wall")
+size = Vector3(4, 0.55, 5)
+
+[sub_resource type="BoxShape3D" id="Shape_Takeoff"]
+size = Vector3(4, 0.55, 5)
+
+[sub_resource type="BoxMesh" id="Mesh_LeftWall"]
+material = SubResource("Mat_Wall")
+size = Vector3(0.9, 4, 8)
+
+[sub_resource type="BoxShape3D" id="Shape_LeftWall"]
+size = Vector3(0.9, 4, 8)
+
+[sub_resource type="BoxMesh" id="Mesh_RightWall"]
+material = SubResource("Mat_Wall")
+size = Vector3(0.9, 4.5, 10)
+
+[sub_resource type="BoxShape3D" id="Shape_RightWall"]
+size = Vector3(0.9, 4.5, 10)
+
+[sub_resource type="BoxMesh" id="Mesh_Landing"]
+material = SubResource("Mat_Wall")
+size = Vector3(4, 1.1, 4.4)
+
+[sub_resource type="BoxShape3D" id="Shape_Landing"]
+size = Vector3(4, 1.1, 4.4)
+
+[sub_resource type="BoxMesh" id="Mesh_TakeoffLine"]
+material = SubResource("Mat_WallMark")
+size = Vector3(3.8, 0.026, 0.18)
+
+[sub_resource type="BoxMesh" id="Mesh_LeftGuide"]
+material = SubResource("Mat_WallMark")
+size = Vector3(0.02, 0.12, 7.4)
+
+[sub_resource type="BoxMesh" id="Mesh_RightGuide"]
+material = SubResource("Mat_WallMark")
+size = Vector3(0.02, 0.12, 9.4)
+
+[node name="HighObstacleCourse" type="Node3D"]
+
+[node name="Arena" type="Node3D" parent="."]
+
+[node name="Ground" type="StaticBody3D" parent="Arena"]
+position = Vector3(0, -0.2, -17)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/Ground"]
+shape = SubResource("Shape_Ground")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/Ground"]
+mesh = SubResource("Mesh_Ground")
+cast_shadow = 0
+
+[node name="NorthBoundary" type="StaticBody3D" parent="Arena"]
+position = Vector3(0, 0.4, -34)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/NorthBoundary"]
+shape = SubResource("Shape_NorthBoundary")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/NorthBoundary"]
+mesh = SubResource("Mesh_NorthBoundary")
+cast_shadow = 0
+
+[node name="WestBoundary" type="StaticBody3D" parent="Arena"]
+position = Vector3(-17, 0.4, -17)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/WestBoundary"]
+shape = SubResource("Shape_WestBoundary")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/WestBoundary"]
+mesh = SubResource("Mesh_WestBoundary")
+cast_shadow = 0
+
+[node name="EastBoundary" type="StaticBody3D" parent="Arena"]
+position = Vector3(17, 0.4, -17)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Arena/EastBoundary"]
+shape = SubResource("Shape_WestBoundary")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Arena/EastBoundary"]
+mesh = SubResource("Mesh_WestBoundary")
+cast_shadow = 0
+
+[node name="LedgeGrab" type="Node3D" parent="."]
+
+[node name="Warmup" type="StaticBody3D" parent="LedgeGrab"]
+position = Vector3(-9, 0.35, -4.8)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LedgeGrab/Warmup"]
+shape = SubResource("Shape_Warmup")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LedgeGrab/Warmup"]
+mesh = SubResource("Mesh_Warmup")
+
+[node name="TopEdge" type="MeshInstance3D" parent="LedgeGrab/Warmup"]
+position = Vector3(0, 0.363, 1.38)
+mesh = SubResource("Mesh_TopEdge")
+cast_shadow = 0
+
+[node name="LowLedge" type="StaticBody3D" parent="LedgeGrab"]
+position = Vector3(-9, 0.775, -10)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LedgeGrab/LowLedge"]
+shape = SubResource("Shape_LowLedge")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LedgeGrab/LowLedge"]
+mesh = SubResource("Mesh_LowLedge")
+
+[node name="TopEdge" type="MeshInstance3D" parent="LedgeGrab/LowLedge"]
+position = Vector3(0, 0.788, 1.38)
+mesh = SubResource("Mesh_TopEdge")
+cast_shadow = 0
+
+[node name="LowLedgeHeight" type="Label3D" parent="LedgeGrab"]
+position = Vector3(-9, 1.22, -8.475)
+pixel_size = 0.008
+double_sided = false
+modulate = Color(0.94, 1, 0.86, 1)
+text = "1,55 m"
+font_size = 48
+outline_size = 10
+
+[node name="MidLedge" type="StaticBody3D" parent="LedgeGrab"]
+position = Vector3(-9, 1.025, -15.5)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LedgeGrab/MidLedge"]
+shape = SubResource("Shape_MidLedge")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LedgeGrab/MidLedge"]
+mesh = SubResource("Mesh_MidLedge")
+
+[node name="TopEdge" type="MeshInstance3D" parent="LedgeGrab/MidLedge"]
+position = Vector3(0, 1.038, 1.38)
+mesh = SubResource("Mesh_TopEdge")
+cast_shadow = 0
+
+[node name="MidLedgeHeight" type="Label3D" parent="LedgeGrab"]
+position = Vector3(-9, 1.72, -13.975)
+pixel_size = 0.008
+double_sided = false
+modulate = Color(0.94, 1, 0.86, 1)
+text = "2,05 m"
+font_size = 48
+outline_size = 10
+
+[node name="HighLedge" type="StaticBody3D" parent="LedgeGrab"]
+position = Vector3(-9, 1.325, -21.4)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LedgeGrab/HighLedge"]
+shape = SubResource("Shape_HighLedge")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LedgeGrab/HighLedge"]
+mesh = SubResource("Mesh_HighLedge")
+
+[node name="TopEdge" type="MeshInstance3D" parent="LedgeGrab/HighLedge"]
+position = Vector3(0, 1.338, 1.48)
+mesh = SubResource("Mesh_TopEdge")
+cast_shadow = 0
+
+[node name="HighLedgeHeight" type="Label3D" parent="LedgeGrab"]
+position = Vector3(-9, 2.32, -19.775)
+pixel_size = 0.008
+double_sided = false
+modulate = Color(0.94, 1, 0.86, 1)
+text = "2,65 m"
+font_size = 48
+outline_size = 10
+
+[node name="AccessRamp" type="StaticBody3D" parent="LedgeGrab"]
+position = Vector3(-9, 1.185238, -26.345534)
+rotation = Vector3(-0.371601, 0, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LedgeGrab/AccessRamp"]
+shape = SubResource("Shape_AccessRamp")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="LedgeGrab/AccessRamp"]
+mesh = SubResource("Mesh_AccessRamp")
+
+[node name="WallRun" type="Node3D" parent="."]
+
+[node name="Takeoff" type="StaticBody3D" parent="WallRun"]
+position = Vector3(7.5, 0.275, -4.9)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallRun/Takeoff"]
+shape = SubResource("Shape_Takeoff")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallRun/Takeoff"]
+mesh = SubResource("Mesh_Takeoff")
+
+[node name="LeftWall" type="StaticBody3D" parent="WallRun"]
+position = Vector3(4.75, 2, -10.9)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallRun/LeftWall"]
+shape = SubResource("Shape_LeftWall")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallRun/LeftWall"]
+mesh = SubResource("Mesh_LeftWall")
+
+[node name="RightWall" type="StaticBody3D" parent="WallRun"]
+position = Vector3(10.25, 2.25, -18.6)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallRun/RightWall"]
+shape = SubResource("Shape_RightWall")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallRun/RightWall"]
+mesh = SubResource("Mesh_RightWall")
+
+[node name="Landing" type="StaticBody3D" parent="WallRun"]
+position = Vector3(7.5, 0.55, -24.9)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WallRun/Landing"]
+shape = SubResource("Shape_Landing")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WallRun/Landing"]
+mesh = SubResource("Mesh_Landing")
+
+[node name="TakeoffLine" type="MeshInstance3D" parent="WallRun/Takeoff"]
+position = Vector3(0, 0.288, -2.34)
+mesh = SubResource("Mesh_TakeoffLine")
+cast_shadow = 0
+
+[node name="LeftGuide" type="MeshInstance3D" parent="WallRun/LeftWall"]
+position = Vector3(0.46, -0.5, 0)
+mesh = SubResource("Mesh_LeftGuide")
+cast_shadow = 0
+
+[node name="RightGuide" type="MeshInstance3D" parent="WallRun/RightWall"]
+position = Vector3(-0.46, -0.75, 0)
+mesh = SubResource("Mesh_RightGuide")
+cast_shadow = 0
+
+[node name="LandingLine" type="MeshInstance3D" parent="WallRun/Landing"]
+position = Vector3(0, 0.563, 2.06)
+mesh = SubResource("Mesh_TakeoffLine")
+cast_shadow = 0
+
+[node name="Signs" type="Node3D" parent="."]
+
+[node name="Entrance" type="Label3D" parent="Signs"]
+position = Vector3(0, 3.3, -0.15)
+pixel_size = 0.015
+double_sided = false
+modulate = Color(0.94, 0.98, 1, 1)
+text = "CIRCUITO ALTO"
+font_size = 64
+outline_size = 10
+
+[node name="LedgeGrabEntrance" type="Label3D" parent="Signs"]
+position = Vector3(-9, 2.25, -1.45)
+pixel_size = 0.009
+double_sided = false
+modulate = Color(0.77, 0.95, 0.37, 1)
+text = "AGARRE DE BORDES"
+font_size = 56
+outline_size = 10
+
+[node name="WallRunEntrance" type="Label3D" parent="Signs"]
+position = Vector3(7.5, 2.25, -1.45)
+pixel_size = 0.009
+double_sided = false
+modulate = Color(0.82, 0.72, 1, 1)
+text = "CARRERA POR PAREDES"
+font_size = 56
+outline_size = 10
+
+[node name="RampEntrance" type="Label3D" parent="Signs"]
+position = Vector3(-9, 2.15, -29.65)
+rotation = Vector3(0, 3.141593, 0)
+pixel_size = 0.009
+double_sided = false
+modulate = Color(0.88, 0.94, 1, 1)
+text = "RAMPA"
+font_size = 56
+outline_size = 10
