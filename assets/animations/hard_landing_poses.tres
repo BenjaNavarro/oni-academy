@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://cklbglvjfxhe"]
 
 [sub_resource type="Animation" id="Animation_sf8wf"]
 resource_name = "hard_landing"

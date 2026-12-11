@@ -141,7 +141,7 @@ var _slope_lean_ratio: float = 0.0
 @export_range(0.04, 0.2, 0.01, "suffix:s") var bhop_prelanding_window: float = 0.12 # Pulsación anticipada al contacto
 @export var bhop_speed_increment: float = 1.0   # Cuánto suma cada hop exitoso (crecimiento progresivo)
 @export var bhop_max_speed: float = 9.5         # Velocidad tope controlada (evita salir disparado)
-@export var bhop_stamina_cost: float = 12.0     # Stamina consumida por hop
+@export var bhop_stamina_cost: float = 8.0     # Stamina consumida por hop
 @export var bhop_momentum_decay: float = 4.0    # Pérdida de velocidad extra por segundo en suelo
 @export var bhop_min_chain_for_boost: int = 2   # Saltos seguidos necesarios para sentir el boost
 
@@ -168,7 +168,13 @@ var _slope_lean_ratio: float = 0.0
 
 # --- STAMINA ---
 @export var max_stamina: float = 100.0
+## Costo mínimo al saltar sin carga.
+@export_range(0.0, 100.0, 1.0) var jump_stamina_cost: float = 4.0
+## Costo al saltar con la carga máxima.
+@export_range(0.0, 100.0, 1.0) var charged_jump_stamina_cost: float = 10.0
 @export var stamina_recover_rate: float = 8.0   # Por segundo
+## Multiplicador de recarga mientras el personaje corre.
+@export_range(0.0, 1.0, 0.05) var running_stamina_recover_multiplier: float = 0.5
 @export var stamina_recover_delay: float = 1.0  # Segundos tras dejar de gastar
 
 # --- NODOS ---
@@ -309,6 +315,23 @@ var stamina_recover_timer: float = 0.0
 var is_crouch_jumping = false
 var wants_uncrouch = false
 @export var crouch_jump_boost = 2.5
+
+func _spend_stamina(cost: float) -> bool:
+	var amount := maxf(cost, 0.0)
+	if stamina < amount:
+		return false
+	if amount > 0.0:
+		stamina -= amount
+		stamina_recover_timer = stamina_recover_delay
+	return true
+
+func _is_running_for_stamina_recovery() -> bool:
+	if is_dashing or is_diving or is_prone or is_sliding or is_rolling or is_ledge_hanging or is_ledge_climbing or is_hard_landing:
+		return false
+	if is_jedi_sprinting:
+		return true
+	var gait_speed := get_horizontal_speed() / maxf(_slope_speed_multiplier(), 0.1)
+	return is_on_floor() and movement_input.get_move_vector().length_squared() > 0.01 and gait_speed > speed_base * 1.12
 
 func _ready():
 	# Sin fuente de entrada asignada, el personaje se controla con el teclado.
@@ -608,7 +631,8 @@ func _physics_process(delta):
 	if stamina_recover_timer > 0:
 		stamina_recover_timer -= delta
 	else:
-		stamina = min(stamina + stamina_recover_rate * delta, max_stamina)
+		var recover_multiplier := running_stamina_recover_multiplier if _is_running_for_stamina_recovery() else 1.0
+		stamina = minf(stamina + stamina_recover_rate * recover_multiplier * delta, max_stamina)
 
 	if _update_hard_landing(delta):
 		update_animation_parameters(delta)
@@ -705,6 +729,8 @@ func _try_wall_jump() -> bool:
 		return false
 	var wall := _find_wall_jump_surface()
 	if wall.is_empty():
+		return false
+	if not _spend_stamina(jump_stamina_cost):
 		return false
 
 	_last_wall_jump_normal = wall.normal
@@ -1076,11 +1102,10 @@ func get_bhop_timing() -> String:
 	return "miss"
 
 func execute_bunny_hop(timing: String):
+	if not _spend_stamina(bhop_stamina_cost):
+		return
 	bhop_window_active = false
 	_bhop_landing_queued = false
-	# Consumir stamina
-	stamina -= bhop_stamina_cost
-	stamina_recover_timer = stamina_recover_delay
 
 	# La cadena SIEMPRE sube si el timing fue bueno
 	bhop_chain_count += 1
@@ -1163,6 +1188,8 @@ func play_bhop_feedback(timing: String):
 func handle_normal_jump_start():
 	if is_diving or is_prone:
 		return
+	if is_on_floor() and stamina < jump_stamina_cost:
+		return
 	_stop_slide()
 	_stop_roll()
 	_stop_air_flip()
@@ -1173,6 +1200,8 @@ func handle_normal_jump_start():
 	if is_on_floor():
 		if is_crouching:
 			# Crouch Jump: saltar agachado
+			if not _spend_stamina(jump_stamina_cost):
+				return
 			is_crouch_jumping = true
 			velocity.y = jump_base_force * 0.9
 			return
@@ -1214,7 +1243,14 @@ func handle_jump_charge(delta):
 
 func release_jump_charge():
 	is_charging = false
-	var charge_ratio = jump_charge / max_jump_charge
+	var charge_ratio: float = clampf(jump_charge / maxf(max_jump_charge, 0.001), 0.0, 1.0)
+	var extra_cost: float = maxf(charged_jump_stamina_cost - jump_stamina_cost, 0.0)
+	var charge_cost: float = minf(extra_cost * charge_ratio, maxf(stamina - jump_stamina_cost, 0.0))
+	if extra_cost > 0.0:
+		charge_ratio = charge_cost / extra_cost
+	if not _spend_stamina(jump_stamina_cost + charge_cost):
+		jump_charge = 0.0
+		return
 
 	# Calcular fuerza
 	var force = jump_base_force + (charge_ratio * 3.0)

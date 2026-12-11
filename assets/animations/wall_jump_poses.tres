@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://b4n1lcwny54dq"]
 
 [sub_resource type="Animation" id="Animation_kkb6k"]
 resource_name = "wall_jump_back"
