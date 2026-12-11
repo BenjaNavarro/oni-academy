@@ -41,7 +41,7 @@ func _process(_delta):
 
 	# ---------- TIMING BAR ----------
 	var prelanding_time: float = INF
-	if not player_ref.is_on_floor() and Input.is_action_pressed("sprint"):
+	if not player_ref.is_on_floor() and player_ref.movement_input.is_held(&"sprint"):
 		prelanding_time = player_ref._time_until_landing(player_ref.bhop_prelanding_window)
 	if player_ref._bhop_landing_queued:
 		timing_bar.value = 100

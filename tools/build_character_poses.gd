@@ -356,7 +356,95 @@ func pose_running_jump(lead_side: String, t: float, duration: float):
 		var hand := shoulder + Vector3(side_sign * 0.06, hand_y, hand_z)
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(side_sign * 0.35, -0.45, -0.75).normalized())
 
+func pose_ledge_reach(t: float, duration: float) -> void:
+	# Conserva la cadera y las piernas de la caída; el gesto sale del torso y los brazos.
+	pose("fall", 0.0, 1.2)
+	var p := clampf(t / duration, 0.0, 1.0)
+	var stretch := smoothstep(0.0, 0.30, p) * (1.0 - smoothstep(0.46, 1.0, p))
+	rotate_world("Spine2", 5.0 * stretch)
+	rotate_world("Head", -8.0 * stretch)
+	for side in ["Left", "Right"]:
+		var side_sign := 1.0 if side == "Left" else -1.0
+		var delay := 0.06 if side == "Left" else 0.0
+		var reach := smoothstep(delay, 0.31 + delay, p) * (1.0 - smoothstep(0.45 + delay, 1.0, p))
+		if reach <= 0.0:
+			continue
+		var hand := world_pos(side + "Hand")
+		var target := world_pos(side + "Arm") + Vector3(side_sign * 0.07, 0.45, 0.34)
+		var elbow_pole := Vector3(side_sign * 0.7, -0.4, -0.35).normalized()
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand.lerp(target, reach), elbow_pole)
+
+func pose_wall_jump(kind: String, t: float, duration: float) -> void:
+	pose("fall", 0.0, 1.2)
+	# En el rig, +X es izquierda y +Z es hacia delante.
+	var wall: Vector3 = {
+		"wall_jump_left": Vector3.RIGHT,
+		"wall_jump_right": Vector3.LEFT,
+		"wall_jump_front": Vector3.BACK,
+		"wall_jump_back": Vector3.FORWARD,
+	}[kind]
+	var p := clampf(t / duration, 0.0, 1.0)
+	var contact := 1.0 - smoothstep(0.12, 0.48, p)
+	var flight := smoothstep(0.14, 0.36, p) * (1.0 - smoothstep(0.55, 1.0, p))
+	var lean := 9.0 * contact - 15.0 * flight
+	rotate_world_axis("Spine", Vector3.UP.cross(wall), lean)
+	rotate_world_axis("Head", Vector3.UP.cross(wall), -lean * 0.35)
+
+	for side in ["Left", "Right"]:
+		var sign_x := 1.0 if side == "Left" else -1.0
+		var primary: bool = wall.x * sign_x > 0.0 or (wall.x == 0.0 and side == "Right")
+		var foot := world_pos(side + "Foot")
+		var plant := Vector3(sign_x * 0.17, 0.46 if primary else 0.30, 0.04)
+		plant += wall * (0.39 if primary else 0.20)
+		var lift := Vector3(sign_x * 0.20, 0.43 if primary else 0.28, 0.06)
+		lift -= wall * (0.22 if primary else 0.32)
+		var foot_target := foot.lerp(plant, contact).lerp(lift, flight)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot_target, Vector3.BACK)
+
+		var shoulder := world_pos(side + "Arm")
+		var hand := world_pos(side + "Hand")
+		var brace := shoulder + wall * (0.40 if primary else 0.26) + Vector3(sign_x * 0.10, 0.16, 0.05)
+		var swing := shoulder - wall * 0.24 + Vector3(sign_x * 0.20, -0.10, 0.25)
+		var hand_target := hand.lerp(brace, contact).lerp(swing, flight)
+		var elbow_pole := Vector3(sign_x * 0.65, -0.70, -0.30).normalized()
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand_target, elbow_pole)
+
+func pose_hard_landing(t: float, duration: float) -> void:
+	pose("crouched", t, 2.4)
+	var p := clampf(t / duration, 0.0, 1.0)
+	var before_impact := 1.0 - smoothstep(0.0, 0.16, p)
+	var compression := smoothstep(0.01, 0.16, p) * (1.0 - smoothstep(0.19, 0.43, p))
+	if before_impact <= 0.0 and compression <= 0.0:
+		return
+
+	# Flexiona más las rodillas al hundir la cadera, conservando el apoyo de los pies.
+	var feet := {"Left": world_pos("LeftFoot"), "Right": world_pos("RightFoot")}
+	var hands := {"Left": world_pos("LeftHand"), "Right": world_pos("RightHand")}
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var displacement := Vector3(0.0, 0.19 * before_impact - 0.25 * compression, 0.04 * before_impact - 0.03 * compression)
+	skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * displacement)
+	rotate_world("Spine", 16.0 * compression - 16.0 * before_impact)
+	rotate_world("Neck", -8.0 * compression + 8.0 * before_impact)
+	for side in ["Left", "Right"]:
+		var sign_x := 1.0 if side == "Left" else -1.0
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", feet[side], Vector3.BACK)
+		var hand: Vector3 = hands[side]
+		hand += Vector3(0.10 * sign_x, 0.32, 0.12) * before_impact
+		var knee := world_pos(side + "Leg")
+		hand = hand.lerp(knee + Vector3(0.08 * sign_x, 0.12, 0.04), compression)
+		var elbow_pole := Vector3(0.65 * sign_x, -0.5, -0.35).normalized()
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, elbow_pole)
+
 func pose(kind: String, t: float, duration: float):
+	if kind == "hard_landing":
+		pose_hard_landing(t, duration)
+		return
+	if kind.begins_with("wall_jump_"):
+		pose_wall_jump(kind, t, duration)
+		return
+	if kind == "ledge_reach":
+		pose_ledge_reach(t, duration)
+		return
 	if kind.begins_with("ledge_"):
 		pose_ledge(kind, t, duration)
 		return
@@ -674,11 +762,17 @@ func build():
 	var running_jump_only := args.has("--running-jump-only")
 	var running_backwards_only := args.has("--running-backwards-only")
 	var ledge_only := args.has("--ledge-only")
+	var wall_jump_only := args.has("--wall-jump-only")
+	var hard_landing_only := args.has("--hard-landing-only")
 	var kinds: Array[String]
 	if args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
+	elif hard_landing_only:
+		kinds = ["hard_landing"]
+	elif wall_jump_only:
+		kinds = ["wall_jump_left", "wall_jump_right", "wall_jump_front", "wall_jump_back"]
 	elif ledge_only:
-		kinds = ["ledge_grab", "ledge_hang", "ledge_climb"]
+		kinds = ["ledge_grab", "ledge_hang", "ledge_climb", "ledge_reach"]
 	elif running_backwards_only:
 		kinds = ["running_backwards"]
 	elif running_jump_only:
@@ -702,18 +796,23 @@ func build():
 	for kind in kinds:
 		var clip: Animation = source.duplicate()
 		clip.resource_name = kind
-		if kind in ["crouch_run", "crouch_run_no_slide", "jump_charge_run", "running_backwards", "jump_charge_run_backwards"]:
+		var wall_jump := kind.begins_with("wall_jump_")
+		if kind == "hard_landing":
+			clip.length = 0.8
+		elif wall_jump:
+			clip.length = 0.36
+		elif kind in ["crouch_run", "crouch_run_no_slide", "jump_charge_run", "running_backwards", "jump_charge_run_backwards"]:
 			clip.length = player.get_animation("running").length
 		elif kind == "jump_charge_walk":
 			clip.length = player.get_animation("walking").length
 		else:
-			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "front_flip": 0.50, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind in ["jump", "crouch_jump", "front_flip", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "roll_left", "roll_right", "ledge_grab", "ledge_climb"] else Animation.LOOP_LINEAR
+			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "roll_left": 0.8, "roll_right": 0.8, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "front_flip": 0.50, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1, "ledge_reach": 0.32}[kind]
+		clip.loop_mode = Animation.LOOP_NONE if wall_jump or kind in ["hard_landing", "jump", "crouch_jump", "front_flip", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "roll_left", "roll_right", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
-		var steps := int(ceil(clip.length * (48.0 if kind in ["jedi_sprint", "front_flip"] else 24.0)))
+		var steps := int(ceil(clip.length * (48.0 if wall_jump or kind in ["hard_landing", "jedi_sprint", "front_flip", "ledge_reach"] else 24.0)))
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
 			pose(kind, t, clip.length)
@@ -733,7 +832,11 @@ func build():
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
 	var output := "res://assets/animations/character_poses.tres"
-	if ledge_only:
+	if hard_landing_only:
+		output = "res://assets/animations/hard_landing_poses.tres"
+	elif wall_jump_only:
+		output = "res://assets/animations/wall_jump_poses.tres"
+	elif ledge_only:
 		output = "res://assets/animations/ledge_poses.tres"
 	elif running_backwards_only:
 		output = "res://assets/animations/running_backwards_poses.tres"
@@ -753,7 +856,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--ledge-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--ledge-only", "--wall-jump-only", "--hard-landing-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

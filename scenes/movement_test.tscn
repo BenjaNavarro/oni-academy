@@ -300,13 +300,13 @@ anchor_right = 1.0
 offset_left = -445.0
 offset_top = 16.0
 offset_right = -16.0
-offset_bottom = 184.0
+offset_bottom = 256.0
 theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
 theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 18
-text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: lanzarse\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nCircuito alto al fondo\nE en el aire: agarrarse · E: subir · S: soltar"
+text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: lanzarse\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nCircuito alto al fondo\nE en el aire: trepar o agarrarse\nColgado: E para subir · S para soltar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
 horizontal_alignment = 2
 
 [node name="PauseController" type="CanvasLayer" parent="."]

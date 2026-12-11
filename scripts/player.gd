@@ -14,8 +14,14 @@ const RUNNING_BACKWARDS_POSES: AnimationLibrary = preload("res://assets/animatio
 const CROUCH_AIR_POSES_PATH := "res://assets/animations/crouch_air_poses.tres"
 # Agarre, colgado y subida de bordes. Se generan con tools/build_character_poses.gd --ledge-only.
 const LEDGE_POSES_PATH := "res://assets/animations/ledge_poses.tres"
+# Se genera con tools/build_character_poses.gd --wall-jump-only.
+const WALL_JUMP_POSES: AnimationLibrary = preload("res://assets/animations/wall_jump_poses.tres")
+const WALL_JUMP_CONTROL_LOCK: float = 0.16
+# Se genera con tools/build_character_poses.gd --hard-landing-only.
+const HARD_LANDING_POSES: AnimationLibrary = preload("res://assets/animations/hard_landing_poses.tres")
 const JUMP_CHARGE_RATE: float = 1.5
 const LEDGE_CLEARANCE: float = 0.045
+const LOW_LEDGE_CLIMB_DURATION: float = 0.43
 # Altura de la cara superior del borde sobre los pies al colgar, en unidades del modelo (se multiplica por
 # la escala del jugador). Debe coincidir con LEDGE_TOP del generador de poses: las manos quedan sobre el borde.
 const LEDGE_HANG_DEPTH: float = 1.88
@@ -36,6 +42,8 @@ const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_
 
 # --- PERFIL DEL PERSONAJE ---
 @export var profile: CharacterProfile
+## Fuente de entrada de movimiento. Vacía = teclado (PlayerInput).
+@export var movement_input: MovementInput
 
 # --- ESTADÍSTICAS BASE ---
 @export var speed_base = 2.5
@@ -82,6 +90,37 @@ const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_
 @export_range(0.1, 0.8, 0.05, "suffix:m") var ledge_grab_reach: float = 0.4
 @export_group("")
 
+@export_group("Wall Jump")
+## Distancia adicional desde el borde del cilindro hasta la pared.
+@export_range(0.1, 0.5, 0.01, "suffix:m") var wall_jump_reach: float = 0.25
+@export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_push_speed: float = 6.2
+@export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_up_speed: float = 5.2
+@export_group("")
+
+@export_group("Aterrizaje fuerte")
+## Velocidad vertical de caída necesaria al tocar el suelo.
+@export_range(5.5, 20.0, 0.1, "suffix:m/s") var hard_landing_min_speed: float = 8.5
+@export_range(0.4, 2.0, 0.05, "suffix:s") var hard_landing_duration: float = 0.8
+@export_group("")
+
+@export_group("Pendientes")
+## Pendiente (en grados) por debajo de la cual el suelo cuenta como plano.
+@export_range(0.0, 20.0, 0.5, "suffix:°") var slope_min_angle: float = 4.0
+## Multiplicador de velocidad al subir la pendiente más inclinada que admite el suelo (floor_max_angle).
+@export_range(0.3, 1.0, 0.05) var slope_uphill_speed_factor: float = 0.6
+## Velocidad extra (fracción) al bajar la pendiente más inclinada que admite el suelo.
+@export_range(0.0, 0.5, 0.05) var slope_downhill_speed_bonus: float = 0.25
+## Inclinación del cuerpo en la pendiente más inclinada: hacia delante al subir, hacia atrás al bajar.
+@export_range(0.0, 30.0, 0.5, "suffix:°") var slope_lean_max: float = 14.0
+## Rapidez con que velocidad e inclinación siguen los cambios de pendiente.
+@export_range(2.0, 20.0, 0.5) var slope_response: float = 8.0
+## Distancia de adherencia al suelo; evita despegar (y mostrar la caída) al bajar rampas rápido.
+@export_range(0.1, 0.6, 0.05, "suffix:m") var slope_floor_snap: float = 0.25
+@export_group("")
+# -1 = bajada máxima, +1 = subida máxima, según el rumbo del desplazamiento / hacia donde mira el cuerpo.
+var _slope_speed_ratio: float = 0.0
+var _slope_lean_ratio: float = 0.0
+
 # --- DASH ---
 @export var dash_speed = 25.0
 @export var dash_duration = 0.2
@@ -118,6 +157,14 @@ const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_
 @export var bhop_partial_target_factor: float = 0.6     # A qué fracción del bonus actual converge en forward parcial
 @export var air_control_lerp_multiplier: float = 5.0    # Multiplicador del lerp de air control
 @export var ground_deceleration_multiplier: float = 2.0 # Qué tan rápido frena en el suelo sin input
+@export_group("Speed Smoothing")
+## Aceleración (m/s²) al arrancar desde parado hasta la velocidad de caminar.
+@export_range(5.0, 80.0, 1.0, "suffix:m/s²") var ground_acceleration: float = 30.0
+## Aceleración (m/s²) al pasar de caminar a correr / sprint. Más bajo = transición más gradual.
+@export_range(2.0, 40.0, 0.5, "suffix:m/s²") var sprint_acceleration: float = 10.0
+## Frenado (m/s²) cuando la velocidad objetivo baja con input activo (soltar Shift, quedarse sin estamina, aterrizar de un bhop).
+@export_range(1.0, 30.0, 0.5, "suffix:m/s²") var speed_decay_rate: float = 6.0
+@export_group("")
 
 # --- STAMINA ---
 @export var max_stamina: float = 100.0
@@ -211,6 +258,7 @@ var jump_cooldown = 0.0
 # Agarre de bordes
 var is_ledge_hanging: bool = false
 var _ledge_use_requested: bool = false
+var _ledge_reach_remaining: float = 0.0
 var _ledge_drop_requested: bool = false
 var _ledge_wall: Node3D
 var _ledge_edge: Vector3
@@ -221,6 +269,20 @@ var _ledge_climb_elapsed: float = 0.0
 var _ledge_climb_duration: float = 1.1
 var _ledge_climb_from: Vector3
 var _ledge_climb_to: Vector3
+
+# Salto de pared
+var _air_jump_requested: bool = false
+var _wall_jump_control_remaining: float = 0.0
+var _wall_jump_animation_remaining: float = 0.0
+var _wall_jump_clip: String = "wall_jump_front"
+var _wall_jump_model_yaw: float = 0.0
+var _last_wall_jump_normal: Vector3 = Vector3.ZERO
+var _last_wall_jump_point: Vector3 = Vector3.ZERO
+
+var _hard_landing_remaining: float = 0.0
+var is_hard_landing: bool:
+	get:
+		return _hard_landing_remaining > 0.0
 
 # Bunny Hop
 var bhop_speed_bonus: float = 0.0           # Velocidad extra acumulada
@@ -249,11 +311,20 @@ var wants_uncrouch = false
 @export var crouch_jump_boost = 2.5
 
 func _ready():
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	# Sin fuente de entrada asignada, el personaje se controla con el teclado.
+	if movement_input == null:
+		movement_input = PlayerInput.new()
+		movement_input.name = "PlayerInput"
+		add_child(movement_input)
+	movement_input.action_pressed.connect(_on_action_pressed)
+	movement_input.action_released.connect(_on_action_released)
+	if movement_input.uses_device_input:
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	default_height = collision_shape.shape.height
 	# La cámara se acerca a obstáculos, pero no choca contra su propio personaje.
 	camera_arm.add_excluded_object(get_rid())
 	_base_camera_fov = player_camera.fov
+	floor_snap_length = slope_floor_snap
 	_setup_character_animations()
 
 	# DEBUG: Ver qué valores tiene REALMENTE al iniciar
@@ -270,6 +341,9 @@ func _ready():
 		stamina = max_stamina
 
 func _input(event):
+	# La cámara con ratón solo aplica a un jugador real; un bot no la usa.
+	if not movement_input.uses_device_input:
+		return
 	if event.is_action_pressed("free_cam") and not event.is_echo():
 		_toggle_orbit_camera()
 		return
@@ -278,21 +352,25 @@ func _input(event):
 	if event is InputEventMouseMotion:
 		if orbit_camera_active:
 			camera_mount.rotation.y = wrapf(camera_mount.rotation.y - event.relative.x * mouse_sensitivity, -PI, PI)
-		elif not is_ledge_hanging:
+		elif not is_ledge_hanging and not is_ledge_climbing:
 			rotate_y(-event.relative.x * mouse_sensitivity)
 		camera_mount.rotation.x = clampf(camera_mount.rotation.x - event.relative.y * mouse_sensitivity, -1.2, 1.2)
 
-	if event.is_action_pressed("use"):
-		_ledge_use_requested = is_ledge_hanging or not is_on_floor()
+# Acciones de movimiento: llegan de MovementInput (teclado, bot...), no del InputEvent.
+func _on_action_pressed(action: StringName) -> void:
+	if is_hard_landing:
+		return
+	if action == &"use":
+		_ledge_use_requested = not is_ledge_climbing and (is_ledge_hanging or not is_on_floor())
 		return
 
-	if is_ledge_hanging:
-		if event.is_action_pressed("move_back") and not is_ledge_climbing:
+	if is_ledge_hanging or is_ledge_climbing:
+		if action == &"move_back" and not is_ledge_climbing:
 			_ledge_drop_requested = true
 		return
 
 	# --- DASH (doble W, ignorando la repetición al mantener la tecla) ---
-	if event.is_action_pressed("move_forward") and not event.is_echo():
+	if action == &"move_forward":
 		var current_time = Time.get_ticks_msec() / 1000.0
 
 		if current_time - last_forward_tap < double_tap_window and dash_cooldown <= 0:
@@ -302,8 +380,8 @@ func _input(event):
 		last_forward_tap = current_time
 
 	# Espacio + Z en cualquier orden, incluso si se pulsan con una breve separación.
-	var jump_pressed: bool = event.is_action_pressed("jump") and not event.is_echo()
-	var prone_pressed: bool = event.is_action_pressed("prone") and not event.is_echo()
+	var jump_pressed: bool = action == &"jump"
+	var prone_pressed: bool = action == &"prone"
 	# Tumbado tras una zambullida: Espacio solo levanta (sin saltar ni encadenar otra zambullida).
 	if jump_pressed and _prone_locked and not is_diving:
 		if is_on_floor():
@@ -315,7 +393,7 @@ func _input(event):
 			_last_jump_press_msec = press_time
 		if prone_pressed:
 			_last_prone_press_msec = press_time
-		var combo_active: bool = (jump_pressed and (Input.is_action_pressed("prone") or press_time - _last_prone_press_msec <= DIVE_COMBO_WINDOW_MSEC)) or (prone_pressed and (Input.is_action_pressed("jump") or press_time - _last_jump_press_msec <= DIVE_COMBO_WINDOW_MSEC))
+		var combo_active: bool = (jump_pressed and (movement_input.is_held(&"prone") or press_time - _last_prone_press_msec <= DIVE_COMBO_WINDOW_MSEC)) or (prone_pressed and (movement_input.is_held(&"jump") or press_time - _last_jump_press_msec <= DIVE_COMBO_WINDOW_MSEC))
 		if combo_active and _start_dive():
 			return
 		# Z durante un salto (p. ej. corriendo y saltando): lanzarse sin exigir Espacio a la vez.
@@ -323,11 +401,11 @@ func _input(event):
 			return
 
 	# --- CROUCH ---
-	if event.is_action_pressed("crouch") and not event.is_echo() and not is_prone and not is_diving:
+	if action == &"crouch" and not is_prone and not is_diving:
 		# Aceptar también cuando Shift o avance se soltaron justo antes de C.
-		var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		var input_dir := movement_input.get_move_vector()
 		var sprinting_now := _is_forward_sprinting(input_dir)
-		var side_sprinting_now := Input.is_action_pressed("sprint") and absf(input_dir.x) > 0.6 and absf(input_dir.y) < 0.3 and get_horizontal_speed() > speed_base * 1.3 and absf(velocity.dot(global_basis.x.normalized())) > speed_base * 0.8
+		var side_sprinting_now := movement_input.is_held(&"sprint") and absf(input_dir.x) > 0.6 and absf(input_dir.y) < 0.3 and get_horizontal_speed() > speed_base * 1.3 and absf(velocity.dot(global_basis.x.normalized())) > speed_base * 0.8
 		var was_running := is_on_floor() and not is_dashing and (sprinting_now or _recent_sprint_time > 0.0)
 		var was_side_running := is_on_floor() and not is_dashing and (side_sprinting_now or _recent_side_sprint_time > 0.0)
 		var can_air_flip := not is_on_floor() and not is_dashing and not is_air_flipping and _jumped_from_forward_sprint
@@ -342,7 +420,18 @@ func _input(event):
 			_start_roll()
 		elif was_running and not _crouch_run_armed:
 			_start_slide()
-	elif event.is_action_released("crouch") and not is_prone and not is_diving:
+
+	# Los saltos en el aire se resuelven en física para consultar la pared.
+	if action == &"jump" and not is_diving:
+		if is_on_floor():
+			try_bunny_hop()
+		else:
+			_air_jump_requested = true
+
+func _on_action_released(action: StringName) -> void:
+	if is_hard_landing or is_ledge_hanging or is_ledge_climbing:
+		return
+	if action == &"crouch" and not is_prone and not is_diving:
 		_crouch_run_armed = false
 		if is_sliding or is_rolling or is_air_flipping:
 			wants_uncrouch = true
@@ -352,10 +441,6 @@ func _input(event):
 			apply_crouch(false)
 		else:
 			wants_uncrouch = true
-
-	# --- SALTO / BUNNY HOP ---
-	if event.is_action_pressed("jump") and not event.is_echo() and not is_diving:
-		try_bunny_hop()
 
 func _toggle_orbit_camera() -> void:
 	orbit_camera_active = not orbit_camera_active
@@ -385,7 +470,7 @@ func start_dash():
 	bhop_speed_bonus = 0.0
 	bhop_chain_count = 0
 
-	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir = movement_input.get_move_vector()
 	var dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	if dir == Vector3.ZERO:
 		dir = -transform.basis.z
@@ -401,7 +486,7 @@ func _start_dive() -> bool:
 	var vertical_speed := velocity.y
 	# Lanzarse hacia donde ya se iba: la velocidad actual manda; el input solo si casi no hay movimiento.
 	var horizontal_velocity := Vector3(velocity.x, 0.0, velocity.z)
-	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir := movement_input.get_move_vector()
 	var direction := Vector3.ZERO
 	if horizontal_velocity.length() > speed_base * 0.5:
 		direction = horizontal_velocity.normalized()
@@ -481,7 +566,7 @@ func _lying_clip_for_view(current: String) -> String:
 # Mantener el modelo en la dirección del lanzamiento aunque el jugador gire la cámara.
 func _update_dive_body_yaw(delta: float) -> void:
 	if not is_diving:
-		var moving := Input.get_vector("move_left", "move_right", "move_forward", "move_back") != Vector2.ZERO
+		var moving := movement_input.get_move_vector() != Vector2.ZERO
 		# Levantarse o arrastrarse orienta el cuerpo con la cámara.
 		if not is_prone or moving:
 			_dive_lie_active = false
@@ -493,6 +578,8 @@ func _update_dive_body_yaw(delta: float) -> void:
 			_dive_lying_clip = "prone"
 	if _dive_lie_active:
 		visuals.rotation.y = wrapf(_dive_body_yaw - rotation.y, -PI, PI)
+	elif _wall_jump_animation_remaining > 0.0 and not is_crouching and not is_prone:
+		visuals.rotation.y = wrapf(_wall_jump_model_yaw - rotation.y, -PI, PI)
 	elif visuals.rotation.y != 0.0:
 		visuals.rotation.y = lerp_angle(visuals.rotation.y, 0.0, 1.0 - exp(-10.0 * delta))
 		if absf(visuals.rotation.y) < 0.002:
@@ -510,8 +597,8 @@ func _physics_process(delta):
 		_recent_sprint_velocity = Vector3(velocity.x, 0.0, velocity.z)
 	else:
 		_recent_sprint_time = maxf(0.0, _recent_sprint_time - delta)
-	var side_input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
-	if not is_crouching and is_on_floor() and Input.is_action_pressed("sprint") and absf(side_input.x) > 0.6 and absf(side_input.y) < 0.3 and get_horizontal_speed() > speed_base * 1.3 and absf(velocity.dot(global_basis.x.normalized())) > speed_base * 0.8:
+	var side_input := movement_input.get_move_vector()
+	if not is_crouching and is_on_floor() and movement_input.is_held(&"sprint") and absf(side_input.x) > 0.6 and absf(side_input.y) < 0.3 and get_horizontal_speed() > speed_base * 1.3 and absf(velocity.dot(global_basis.x.normalized())) > speed_base * 0.8:
 		_recent_side_sprint_time = 0.18
 		_recent_side_sprint_velocity = Vector3(velocity.x, 0.0, velocity.z)
 	else:
@@ -523,9 +610,20 @@ func _physics_process(delta):
 	else:
 		stamina = min(stamina + stamina_recover_rate * delta, max_stamina)
 
-	if _update_ledge_grab():
+	if _update_hard_landing(delta):
 		update_animation_parameters(delta)
 		return
+
+	_wall_jump_control_remaining = maxf(_wall_jump_control_remaining - delta, 0.0)
+	_wall_jump_animation_remaining = maxf(_wall_jump_animation_remaining - delta, 0.0)
+	var air_jump_requested := _air_jump_requested
+	_air_jump_requested = false
+	if _update_ledge_grab(delta):
+		update_animation_parameters(delta)
+		return
+	if air_jump_requested and not _try_wall_jump():
+		# Conserva el salto anticipado de bunny hop si no hay pared disponible.
+		try_bunny_hop()
 
 	# Gravedad
 	if not is_on_floor():
@@ -540,6 +638,7 @@ func _physics_process(delta):
 	_update_slide_state(delta)
 	_update_roll_state(delta)
 	_update_air_flip_state(delta)
+	_update_slope(delta)
 
 	# Si queríamos levantarnos y ahora hay espacio
 	if wants_uncrouch and is_crouching and not is_sliding and not is_rolling and not is_air_flipping and can_uncrouch():
@@ -554,7 +653,7 @@ func _physics_process(delta):
 	handle_states(delta)
 	handle_jump_charge(delta)
 	# handle_movement_logic(delta)
-	if not is_dashing and not is_diving:
+	if not is_dashing and not is_diving and _wall_jump_control_remaining <= 0.0:
 		handle_movement_logic(delta)
 
 	# Limitar velocidad horizontal máxima para evitar salir disparado (excepto durante dash)
@@ -565,8 +664,14 @@ func _physics_process(delta):
 			velocity.x = h_vel.x
 			velocity.z = h_vel.y
 
-	# Físicas
+	# move_and_slide borra la velocidad vertical al tocar el suelo.
+	var falling_speed := -velocity.dot(up_direction) if not is_on_floor() else 0.0
 	move_and_slide()
+	if is_on_floor():
+		_ledge_reach_remaining = 0.0
+		_wall_jump_animation_remaining = 0.0
+		_wall_jump_control_remaining = 0.0
+		_last_wall_jump_normal = Vector3.ZERO
 	if is_diving and is_on_floor():
 		_finish_dive()
 	if _jedi_bound_started and not is_on_floor():
@@ -577,31 +682,108 @@ func _physics_process(delta):
 			_is_running_step_jump = false
 	# Se usa el contacto de este mismo paso físico, no el del paso anterior.
 	handle_landing_detection(delta)
+	_try_hard_landing(falling_speed)
 	if _bhop_landing_queued and is_on_floor():
 		_bhop_landing_queued = false
-		if bhop_enabled and bhop_window_active and Input.is_action_pressed("sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= bhop_stamina_cost:
-			if Input.is_action_pressed("jump"):
+		if bhop_enabled and bhop_window_active and movement_input.is_held(&"sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= bhop_stamina_cost:
+			if movement_input.is_held(&"jump"):
 				# Espacio sigue pulsado al aterrizar: puede ser una carga; se decide al soltar.
 				_begin_sprint_jump_pending(_bhop_queued_timing)
 			else:
 				execute_bunny_hop(_bhop_queued_timing)
 	handle_box_pushing()
-	handle_landing_effects()
 	update_animation_parameters(delta)
+
+# =============================================================================
+# SALTO DE PARED
+# =============================================================================
+
+func _try_wall_jump() -> bool:
+	if is_on_floor() or is_diving or is_prone or is_crouching or is_dashing or is_air_flipping:
+		return false
+	if _wall_jump_control_remaining > 0.0 or (_stance_tween and _stance_tween.is_running()):
+		return false
+	var wall := _find_wall_jump_surface()
+	if wall.is_empty():
+		return false
+
+	_last_wall_jump_normal = wall.normal
+	_last_wall_jump_point = wall.position
+	var away := Vector3(_last_wall_jump_normal.x, 0.0, _last_wall_jump_normal.z).normalized()
+	var input_direction := movement_input.get_move_vector()
+	# Mide la dirección de entrada contra la cara real, aunque el personaje esté de lado.
+	var world_input := global_basis.x.normalized() * input_direction.x + global_basis.z.normalized() * input_direction.y
+	var jump_straight_up := world_input.dot(away) < -0.5
+	var incoming := Vector3(velocity.x, 0.0, velocity.z)
+	_reset_air_movement()
+	_ledge_reach_remaining = 0.0
+	velocity = Vector3.UP * wall_jump_up_speed
+	_wall_jump_control_remaining = WALL_JUMP_CONTROL_LOCK
+	_wall_jump_model_yaw = rotation.y
+
+	if jump_straight_up:
+		_wall_jump_clip = "wall_jump_up"
+		_wall_jump_animation_remaining = CHARACTER_POSES.get_animation("jump").length
+		return true
+
+	var tangent := (incoming.slide(away) * 0.5).limit_length(wall_jump_push_speed * 0.5)
+	velocity += away * wall_jump_push_speed + tangent
+	var wall_direction := global_basis.inverse() * -away
+	if absf(wall_direction.x) > absf(wall_direction.z):
+		_wall_jump_clip = "wall_jump_left" if wall_direction.x < 0.0 else "wall_jump_right"
+	else:
+		_wall_jump_clip = "wall_jump_front" if wall_direction.z < 0.0 else "wall_jump_back"
+	_wall_jump_animation_remaining = WALL_JUMP_POSES.get_animation(_wall_jump_clip).length
+	return true
+
+func _find_wall_jump_surface() -> Dictionary:
+	var origin: Vector3 = collision_shape.global_position
+	var radius: float = collision_shape.shape.radius * global_basis.x.length()
+	var reach := radius + wall_jump_reach
+	var nearest := {}
+	var nearest_distance := INF
+
+	# Busca alrededor del torso para que funcione de lado sin girar la cámara.
+	for index in range(8):
+		var angle := TAU * index / 8.0
+		var direction := Vector3(cos(angle), 0.0, sin(angle))
+		var hit := _cast_movement_ray(origin, origin + direction * reach)
+		if hit.is_empty() or not _is_static_traversal_surface(hit.collider):
+			continue
+		var normal: Vector3 = hit.normal
+		var point: Vector3 = hit.position
+		if absf(normal.y) > 0.14:
+			continue
+		# La misma cara no da otro impulso aunque esté formada por varios cuerpos.
+		if normal.dot(_last_wall_jump_normal) > 0.95 and absf(_last_wall_jump_normal.dot(point - _last_wall_jump_point)) < 0.25:
+			continue
+		var distance := origin.distance_squared_to(point)
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = hit
+	return nearest
 
 # =============================================================================
 # AGARRE DE BORDES
 # =============================================================================
 
-func _update_ledge_grab() -> bool:
+func _update_ledge_grab(delta: float) -> bool:
+	_ledge_reach_remaining = maxf(_ledge_reach_remaining - delta, 0.0)
 	var use_requested := _ledge_use_requested
 	_ledge_use_requested = false
-	if not is_ledge_hanging:
-		return use_requested and _try_grab_ledge()
 	if is_ledge_climbing:
-		_update_ledge_climb(get_physics_process_delta_time())
+		_update_ledge_climb(delta)
 		return true
-	_ledge_hang_time += get_physics_process_delta_time()
+	if not is_ledge_hanging:
+		if not use_requested or not _can_attempt_ledge_grab():
+			return false
+		if _try_grab_ledge():
+			_ledge_reach_remaining = 0.0
+			return true
+		if _ledge_reach_remaining <= 0.0 and animation_player and animation_player.has_animation("runtime/ledge_reach"):
+			_ledge_reach_remaining = animation_player.get_animation("runtime/ledge_reach").length
+		return false
+	_ledge_hang_time += delta
 
 	if _ledge_drop_requested or not is_instance_valid(_ledge_wall):
 		_ledge_drop_requested = false
@@ -613,29 +795,53 @@ func _update_ledge_grab() -> bool:
 		_try_climb_ledge()
 	return true
 
-func _try_grab_ledge() -> bool:
+func _can_attempt_ledge_grab() -> bool:
 	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping:
 		return false
-	if _stance_tween and _stance_tween.is_running():
-		return false
+	return not (_stance_tween and _stance_tween.is_running())
 
+func _try_grab_ledge() -> bool:
 	var shape := collision_shape.shape as CylinderShape3D
 	var height := shape.height * global_basis.y.length()
 	var radius := shape.radius * global_basis.x.length()
-	var forward := -global_basis.z.normalized()
-	var min_height := height * 0.55
-	var max_height := height * 1.125
-	var chest := global_position + Vector3.UP * (min_height - LEDGE_CLEARANCE)
-	var wall_hit := _ledge_raycast(chest, chest + forward * (radius + ledge_grab_reach))
-	if wall_hit.is_empty():
+	var ledge := _find_ledge(radius, height * 0.55, height * 1.125)
+	if not ledge.is_empty() and _try_hang_from_ledge(ledge, radius):
+		return true
+
+	# Los escalones bajos necesitan un sondeo cerca de los pies y una subida directa.
+	var low_max_height := height * 0.90
+	if ledge.is_empty():
+		ledge = _find_ledge(radius, maxf(LEDGE_CLEARANCE * 1.5, height * 0.04), low_max_height)
+	if ledge.is_empty():
+		return false
+	var edge: Vector3 = ledge.edge
+	if edge.y - global_position.y > low_max_height:
+		return false
+	var wall: Node3D = ledge.wall
+	var normal: Vector3 = ledge.normal
+	var landing := _ledge_landing_position(edge, normal, radius)
+	if not _has_ledge_climb_clearance(landing, wall):
 		return false
 
+	_ledge_wall = wall
+	global_rotation.y = atan2(normal.x, normal.z)
+	_reset_air_movement()
+	_start_ledge_climb(landing, LOW_LEDGE_CLIMB_DURATION)
+	return true
+
+func _find_ledge(radius: float, min_height: float, max_height: float) -> Dictionary:
+	var forward := -global_basis.z.normalized()
+	var probe := global_position + Vector3.UP * (min_height - LEDGE_CLEARANCE)
+	var wall_hit := _cast_movement_ray(probe, probe + forward * (radius + ledge_grab_reach))
+	if wall_hit.is_empty():
+		return {}
+
 	var wall := wall_hit.collider as Node3D
-	if not (wall is StaticBody3D or wall is CSGShape3D) or wall is AnimatableBody3D:
-		return false
+	if not _is_static_traversal_surface(wall):
+		return {}
 	var normal: Vector3 = wall_hit.normal
 	if absf(normal.y) > 0.15 or normal.dot(-forward) < 0.65:
-		return false
+		return {}
 	normal.y = 0.0
 	normal = normal.normalized()
 
@@ -644,14 +850,19 @@ func _try_grab_ledge() -> bool:
 	top_sample.y = global_position.y + max_height + LEDGE_CLEARANCE
 	var top_end := top_sample
 	top_end.y = global_position.y + min_height
-	var top_hit := _ledge_raycast(top_sample, top_end)
+	var top_hit := _cast_movement_ray(top_sample, top_end)
 	if top_hit.is_empty() or top_hit.collider != wall or top_hit.normal.y < 0.94:
-		return false
+		return {}
 	var edge: Vector3 = wall_hit.position
 	edge.y = top_hit.position.y
 	if edge.y - global_position.y > max_height:
-		return false
+		return {}
 
+	return {"wall": wall, "edge": edge, "normal": normal}
+
+func _try_hang_from_ledge(ledge: Dictionary, radius: float) -> bool:
+	var edge: Vector3 = ledge.edge
+	var normal: Vector3 = ledge.normal
 	var hang_position := edge + normal * (radius + LEDGE_CLEARANCE)
 	hang_position.y = edge.y - LEDGE_HANG_DEPTH * global_basis.y.length()
 	if test_move(global_transform, hang_position - global_position):
@@ -659,13 +870,19 @@ func _try_grab_ledge() -> bool:
 
 	global_position = hang_position
 	global_rotation.y = atan2(normal.x, normal.z)
-	velocity = Vector3.ZERO
-	_ledge_wall = wall
+	_ledge_wall = ledge.wall
 	_ledge_edge = edge
 	_ledge_normal = normal
 	is_ledge_hanging = true
-	is_ledge_climbing = false
 	_ledge_hang_time = 0.0
+	_reset_air_movement()
+	return true
+
+func _reset_air_movement() -> void:
+	velocity = Vector3.ZERO
+	_wall_jump_control_remaining = 0.0
+	_wall_jump_animation_remaining = 0.0
+	_jedi_visual_hold = 0.0
 	was_in_air = true
 	is_charging = false
 	jump_charge = 0.0
@@ -680,46 +897,59 @@ func _try_grab_ledge() -> bool:
 	_is_running_step_jump = false
 	_recent_sprint_time = 0.0
 	_recent_side_sprint_time = 0.0
-	return true
 
 func _try_climb_ledge() -> void:
 	var radius: float = collision_shape.shape.radius * global_basis.x.length()
-	var raised := global_transform
-	raised.origin.y = _ledge_edge.y + LEDGE_CLEARANCE
-	var landing := _ledge_edge - _ledge_normal * (radius + LEDGE_CLEARANCE)
-	landing.y = raised.origin.y
-
-	# Confirma que hay suelo bajo el destino y comprueba el camino de subida antes de mover el cuerpo.
-	var support := _ledge_raycast(landing, landing - Vector3.UP * LEDGE_CLEARANCE * 3.0)
-	if support.is_empty() or support.collider != _ledge_wall or support.normal.y < 0.94:
-		return
-	if test_move(global_transform, raised.origin - global_position):
-		return
-	if test_move(raised, landing - raised.origin):
+	var landing := _ledge_landing_position(_ledge_edge, _ledge_normal, radius)
+	if not _has_ledge_climb_clearance(landing, _ledge_wall):
 		return
 
-	_ledge_drop_requested = false
 	if animation_player and animation_player.has_animation("runtime/ledge_climb"):
-		# El cuerpo sigue la animación de subida y llega al destino cuando termina.
-		_ledge_climb_from = global_position
-		_ledge_climb_to = landing
-		_ledge_climb_elapsed = 0.0
-		_ledge_climb_duration = animation_player.get_animation("runtime/ledge_climb").length
-		is_ledge_climbing = true
-		return
-	_finish_ledge_climb(landing)
+		_start_ledge_climb(landing, animation_player.get_animation("runtime/ledge_climb").length)
+	else:
+		_finish_ledge_climb(landing)
+
+func _ledge_landing_position(edge: Vector3, normal: Vector3, radius: float) -> Vector3:
+	return edge - normal * (radius + LEDGE_CLEARANCE) + Vector3.UP * LEDGE_CLEARANCE
+
+func _has_ledge_climb_clearance(landing: Vector3, wall: Node3D) -> bool:
+	var support := _cast_movement_ray(landing, landing - Vector3.UP * LEDGE_CLEARANCE * 3.0)
+	if support.is_empty() or support.collider != wall or support.normal.y < 0.94:
+		return false
+
+	# Comprueba todo el volumen del personaje al subir y al pasar sobre la repisa.
+	var raised := global_transform
+	raised.origin.y = landing.y
+	if test_move(global_transform, raised.origin - global_position):
+		return false
+	return not test_move(raised, landing - raised.origin)
+
+func _start_ledge_climb(landing: Vector3, duration: float) -> void:
+	_ledge_drop_requested = false
+	_ledge_climb_from = global_position
+	_ledge_climb_to = landing
+	_ledge_climb_elapsed = 0.0
+	_ledge_climb_duration = duration
+	is_ledge_climbing = true
 
 func _update_ledge_climb(delta: float) -> void:
 	_ledge_climb_elapsed += delta
 	var p := clampf(_ledge_climb_elapsed / maxf(_ledge_climb_duration, 0.01), 0.0, 1.0)
+	var travel := _ledge_climb_to - _ledge_climb_from
+	var horizontal := Vector3(travel.x, 0.0, travel.z)
+	if is_ledge_hanging:
+		# Estas curvas coinciden con ledge_climb_body() en el generador de la animación.
+		global_position = _ledge_climb_from + horizontal * smoothstep(0.45, 1.0, p) + Vector3.UP * travel.y * smoothstep(0.0, 0.8, p)
+	else:
+		# Pasa hacia delante cuando los pies ya están por encima del escalón.
+		var next_position := _ledge_climb_from + Vector3.UP * travel.y * smoothstep(0.0, 0.55, p) + horizontal * smoothstep(0.55, 1.0, p)
+		if not is_instance_valid(_ledge_wall) or move_and_collide(next_position - global_position):
+			_ledge_wall = null
+			is_ledge_climbing = false
+			return
+
 	if p >= 1.0:
 		_finish_ledge_climb(_ledge_climb_to)
-		return
-	# Mismas curvas que ledge_climb_body() en el generador: primero sube y después avanza sobre el borde.
-	var travel := _ledge_climb_to - _ledge_climb_from
-	var horizontal := Vector3(travel.x, 0.0, travel.z) * smoothstep(0.45, 1.0, p)
-	global_position = _ledge_climb_from + horizontal + Vector3.UP * travel.y * smoothstep(0.0, 0.8, p)
-	velocity = Vector3.ZERO
 
 func _finish_ledge_climb(landing: Vector3) -> void:
 	global_position = landing
@@ -729,8 +959,13 @@ func _finish_ledge_climb(landing: Vector3) -> void:
 	is_ledge_climbing = false
 	was_in_air = false
 	apply_floor_snap()
+	if is_on_floor():
+		_last_wall_jump_normal = Vector3.ZERO
 
-func _ledge_raycast(from: Vector3, to: Vector3) -> Dictionary:
+func _is_static_traversal_surface(collider: Object) -> bool:
+	return (collider is StaticBody3D or collider is CSGShape3D) and not collider is AnimatableBody3D
+
+func _cast_movement_ray(from: Vector3, to: Vector3) -> Dictionary:
 	var ray := PhysicsRayQueryParameters3D.create(from, to, collision_mask, [get_rid()])
 	return get_world_3d().direct_space_state.intersect_ray(ray)
 
@@ -772,10 +1007,10 @@ func handle_landing_detection(delta):
 	was_in_air = is_in_air
 
 func try_bunny_hop():
-	if is_diving or is_prone or Input.is_action_pressed("prone"):
+	if is_diving or is_prone or movement_input.is_held(&"prone"):
 		return
 	# Bunny Hop requiere: Shift presionado + timing correcto + stamina + no agachado
-	var is_sprint_held = Input.is_action_pressed("sprint")
+	var is_sprint_held = movement_input.is_held(&"sprint")
 
 	if not bhop_enabled or is_crouching or not is_sprint_held:
 		# No intentamos bhop, salto normal/carga
@@ -851,7 +1086,7 @@ func execute_bunny_hop(timing: String):
 	bhop_chain_count += 1
 
 	# --- BONUS DE VELOCIDAD: solo hacia adelante ---
-	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir = movement_input.get_move_vector()
 	var forward_amount = -input_dir.y
 
 	var boost = bhop_speed_increment
@@ -870,7 +1105,7 @@ func execute_bunny_hop(timing: String):
 		bonus_to_add = 0.0
 		bhop_speed_bonus = 0.0
 
-	var base_bhop_speed = speed_run if Input.is_action_pressed("sprint") else speed_base
+	var base_bhop_speed = speed_run if movement_input.is_held(&"sprint") else speed_base
 	if bonus_to_add > 0:
 		bhop_speed_bonus = min(bhop_speed_bonus + bonus_to_add, max(0.0, bhop_max_speed - base_bhop_speed))
 
@@ -887,7 +1122,7 @@ func execute_bunny_hop(timing: String):
 	velocity.x = move_dir.x * target_speed
 	velocity.z = move_dir.z * target_speed
 	velocity.y = jump_base_force * 0.85
-	_jumped_from_forward_sprint = Input.is_action_pressed("sprint") and forward_amount > bhop_forward_threshold_partial and target_speed > speed_base * 1.3
+	_jumped_from_forward_sprint = movement_input.is_held(&"sprint") and forward_amount > bhop_forward_threshold_partial and target_speed > speed_base * 1.3
 	if _jumped_from_forward_sprint and bhop_chain_count < bhop_min_chain_for_boost:
 		_start_running_step_jump()
 	else:
@@ -951,7 +1186,7 @@ func handle_jump_charge(delta):
 		_sprint_jump_pending = false
 		return
 
-	if is_on_floor() and Input.is_action_pressed("jump"):
+	if is_on_floor() and movement_input.is_held(&"jump"):
 		jump_charge += delta * JUMP_CHARGE_RATE
 		jump_charge = min(jump_charge, max_jump_charge)
 		# Pasado el toque, es un salto cargado: se pierde el impulso del bunny hop.
@@ -959,11 +1194,11 @@ func handle_jump_charge(delta):
 			_sprint_jump_pending = false
 			bhop_speed_bonus = 0.0
 			bhop_chain_count = 0
-	elif Input.is_action_just_released("jump") and is_charging:
+	elif movement_input.just_released(&"jump") and is_charging:
 		if _sprint_jump_pending:
 			# Toque corto: ejecutar el salto de sprint / bunny hop.
 			_sprint_jump_pending = false
-			if Input.is_action_pressed("sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= bhop_stamina_cost:
+			if movement_input.is_held(&"sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= bhop_stamina_cost:
 				is_charging = false
 				jump_charge = 0.0
 				execute_bunny_hop(_sprint_jump_timing)
@@ -985,7 +1220,7 @@ func release_jump_charge():
 	var force = jump_base_force + (charge_ratio * 3.0)
 
 	# Long jump (si el perfil lo permite)
-	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir = movement_input.get_move_vector()
 	var is_moving_forward = input_dir.y < -0.5
 
 	var used_long_jump: bool = profile != null and profile.can_long_jump and is_moving_forward and charge_ratio > 0.5
@@ -1019,7 +1254,7 @@ func handle_states(delta):
 		pass  # Opcional: mantener sprint clásico para no-bhop
 
 func handle_movement_logic(delta):
-	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var input_dir = movement_input.get_move_vector()
 	var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	var forward_amount = -input_dir.y
 	if is_sliding:
@@ -1049,7 +1284,7 @@ func handle_movement_logic(delta):
 
 	# --- BHOP EN EL AIRE ---
 	if bhop_speed_bonus > 0 and not is_on_floor():
-		var base_bhop_speed = speed_run if Input.is_action_pressed("sprint") else speed_base
+		var base_bhop_speed = speed_run if movement_input.is_held(&"sprint") else speed_base
 		var target_speed = base_bhop_speed
 		if forward_amount > bhop_forward_threshold_partial:
 			target_speed += bhop_speed_bonus
@@ -1072,13 +1307,21 @@ func handle_movement_logic(delta):
 		current_speed = speed_run * crouch_run_speed_factor
 	elif is_crouching:
 		current_speed = crouch_speed
-	elif Input.is_action_pressed("sprint") and is_on_floor():
+	elif movement_input.is_held(&"sprint") and is_on_floor():
 		current_speed = speed_run
 
 	if is_on_floor():
+		# El impulso del bunny hop se conserva al aterrizar y decae con bhop_momentum_decay,
+		# en vez de caer de golpe a speed_run en cuanto se toca el suelo.
+		if bhop_speed_bonus > 0.0 and current_speed >= speed_run and forward_amount > bhop_forward_threshold_partial:
+			current_speed = minf(current_speed + bhop_speed_bonus, bhop_max_speed)
+		current_speed *= _slope_speed_multiplier()
 		if direction:
-			velocity.x = direction.x * current_speed
-			velocity.z = direction.z * current_speed
+			# La dirección responde al instante; solo se suaviza la magnitud de la velocidad.
+			var h_speed := Vector2(velocity.x, velocity.z).length()
+			var new_speed := move_toward(h_speed, current_speed, _speed_change_rate(h_speed, current_speed) * delta)
+			velocity.x = direction.x * new_speed
+			velocity.z = direction.z * new_speed
 		else:
 			velocity.x = move_toward(velocity.x, 0, current_speed * ground_deceleration_multiplier * delta)
 			velocity.z = move_toward(velocity.z, 0, current_speed * ground_deceleration_multiplier * delta)
@@ -1092,11 +1335,18 @@ func handle_movement_logic(delta):
 # CROUCH, PRONE & CROUCH JUMP
 # =============================================================================
 
-func _is_forward_sprinting(input_dir: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")) -> bool:
-	return Input.is_action_pressed("sprint") and input_dir.y < -0.3 and get_horizontal_speed() > speed_base * 1.3 and velocity.dot(-global_basis.z.normalized()) > speed_base * 0.8
+func _speed_change_rate(current: float, target: float) -> float:
+	if target < current:
+		return speed_decay_rate
+	return ground_acceleration if current < speed_base else sprint_acceleration
+
+func _is_forward_sprinting(input_dir: Vector2 = Vector2.INF) -> bool:
+	if input_dir == Vector2.INF:
+		input_dir = movement_input.get_move_vector()
+	return movement_input.is_held(&"sprint") and input_dir.y < -0.3 and get_horizontal_speed() > speed_base * 1.3 and velocity.dot(-global_basis.z.normalized()) > speed_base * 0.8
 
 func _is_crouch_run_input_active() -> bool:
-	return is_crouching and is_on_floor() and not is_dashing and not is_prone and Input.is_action_pressed("sprint") and Input.get_vector("move_left", "move_right", "move_forward", "move_back").y < -0.3
+	return is_crouching and is_on_floor() and not is_dashing and not is_prone and movement_input.is_held(&"sprint") and movement_input.get_move_vector().y < -0.3
 
 func _update_slide_state(delta: float) -> void:
 	if is_sliding:
@@ -1229,7 +1479,7 @@ func _apply_stance(height: float, center_y: float, camera_y: float) -> void:
 func _update_prone_state() -> void:
 	if is_diving:
 		return
-	if Input.is_action_pressed("prone"):
+	if movement_input.is_held(&"prone"):
 		if not is_prone:
 			# Z en el aire lanza la zambullida, sin importar si este paso llegó antes que _input.
 			if not is_on_floor() and _start_dive():
@@ -1265,7 +1515,7 @@ func _update_prone_state() -> void:
 
 # Salir de prone: agachado si se mantiene C o no cabe de pie; de pie si hay espacio.
 func _stand_up_from_prone() -> void:
-	if Input.is_action_pressed("crouch") and _can_fit_height(crouch_height):
+	if movement_input.is_held(&"crouch") and _can_fit_height(crouch_height):
 		is_prone = false
 		is_crouching = true
 		apply_crouch(true)
@@ -1331,9 +1581,85 @@ func handle_box_pushing():
 
 			collider.apply_impulse(impulse, push_point - collider.global_position)
 
-func handle_landing_effects():
-	# Efectos de aterrizaje (cámara, partículas)
-	pass
+func _try_hard_landing(falling_speed: float) -> void:
+	if not is_on_floor() or falling_speed < hard_landing_min_speed or is_diving or is_prone:
+		return
+
+	_reset_air_movement()
+	was_in_air = false
+	_ledge_use_requested = false
+	_air_jump_requested = false
+	_crouch_run_armed = false
+	_crouch_run_no_slide = false
+	wants_uncrouch = false
+	is_crouching = true
+	_hard_landing_remaining = hard_landing_duration
+	apply_crouch(true)
+
+func _update_hard_landing(delta: float) -> bool:
+	if not is_hard_landing:
+		return false
+	_hard_landing_remaining = maxf(_hard_landing_remaining - delta, 0.0)
+	if not is_hard_landing or not is_on_floor():
+		_hard_landing_remaining = 0.0
+		if not movement_input.is_held(&"crouch"):
+			if can_uncrouch():
+				is_crouching = false
+				apply_crouch(false)
+			else:
+				wants_uncrouch = true
+		return false
+
+	# Conserva el contacto con el suelo durante la recuperación.
+	velocity = Vector3.ZERO
+	move_and_slide()
+	return true
+
+# =============================================================================
+# PENDIENTES
+# =============================================================================
+
+# Pendiente del suelo en la dirección dada: +1 = subida en el ángulo máximo caminable, -1 = bajada.
+# Los ángulos menores que slope_min_angle cuentan como plano.
+func _slope_ratio_along(direction: Vector3) -> float:
+	if not is_on_floor():
+		return 0.0
+	var flat := Vector3(direction.x, 0.0, direction.z)
+	if flat.length_squared() < 0.0001:
+		return 0.0
+	var tangent := flat.normalized().slide(get_floor_normal())
+	if tangent.length_squared() < 0.0001:
+		return 0.0
+	var rise := tangent.normalized().y
+	var min_rise := sin(deg_to_rad(slope_min_angle))
+	var max_rise := maxf(sin(floor_max_angle), min_rise + 0.01)
+	if absf(rise) <= min_rise:
+		return 0.0
+	return signf(rise) * clampf((absf(rise) - min_rise) / (max_rise - min_rise), 0.0, 1.0)
+
+func _update_slope(delta: float) -> void:
+	var move_direction := Vector3(velocity.x, 0.0, velocity.z)
+	if move_direction.length() < 0.1:
+		var input_dir := movement_input.get_move_vector()
+		move_direction = global_basis * Vector3(input_dir.x, 0.0, input_dir.y)
+	var target := _slope_ratio_along(move_direction)
+	_slope_speed_ratio = lerpf(_slope_speed_ratio, target, 1.0 - exp(-slope_response * delta))
+
+# Subir resta velocidad y bajar suma; solo afecta al movimiento en suelo.
+func _slope_speed_multiplier() -> float:
+	if _slope_speed_ratio >= 0.0:
+		return lerpf(1.0, slope_uphill_speed_factor, _slope_speed_ratio)
+	return 1.0 - _slope_speed_ratio * slope_downhill_speed_bonus
+
+# Inclina el modelo según la pendiente que tiene delante; quieto o en otras poses vuelve a vertical.
+func _update_slope_lean(h_speed: float, delta: float) -> void:
+	var target := 0.0
+	var can_lean := is_on_floor() and not (is_sliding or is_rolling or is_diving or is_prone or is_dashing or is_ledge_hanging or is_ledge_climbing or is_hard_landing or is_charging)
+	if can_lean:
+		target = _slope_ratio_along(-global_basis.z) * clampf(h_speed / maxf(speed_base, 0.1), 0.0, 1.0)
+	_slope_lean_ratio = lerpf(_slope_lean_ratio, target, 1.0 - exp(-slope_response * delta))
+	# Rotar sobre X hacia -Z inclina la parte alta hacia delante (el jugador mira a -Z).
+	visuals.rotation.x = -deg_to_rad(slope_lean_max) * _slope_lean_ratio
 
 func get_horizontal_speed() -> float:
 	return Vector3(velocity.x, 0, velocity.z).length()
@@ -1362,11 +1688,12 @@ func update_animation_parameters(delta: float):
 	# Esta tolerancia solo afecta a la pose; no altera velocidad, stamina ni timing.
 	if is_jedi_sprinting:
 		_jedi_visual_hold = 0.12
-	elif bhop_chain_count >= bhop_min_chain_for_boost and bhop_speed_bonus > 0.5 and h_speed > speed_base and Input.is_action_pressed("sprint") and Input.get_action_strength("move_forward") > 0.3 and not _moving_backwards and _strafe_direction == 0 and not is_crouching and not is_prone and not is_charging and not is_dashing:
+	elif bhop_chain_count >= bhop_min_chain_for_boost and bhop_speed_bonus > 0.5 and h_speed > speed_base and movement_input.is_held(&"sprint") and movement_input.get_strength(&"move_forward") > 0.3 and not _moving_backwards and _strafe_direction == 0 and not is_crouching and not is_prone and not is_charging and not is_dashing:
 		_jedi_visual_hold = maxf(0.0, _jedi_visual_hold - delta)
 	else:
 		_jedi_visual_hold = 0.0
 	_update_dive_body_yaw(delta)
+	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	_update_model_animation(h_speed, delta)
 
@@ -1436,6 +1763,11 @@ func _setup_character_animations() -> void:
 		if runtime_library.has_animation(clip_name):
 			runtime_library.remove_animation(clip_name)
 		runtime_library.add_animation(clip_name, RUNNING_BACKWARDS_POSES.get_animation(clip_name))
+	runtime_library.add_animation("hard_landing", HARD_LANDING_POSES.get_animation("hard_landing"))
+	for clip_name in WALL_JUMP_POSES.get_animation_list():
+		runtime_library.add_animation(clip_name, WALL_JUMP_POSES.get_animation(clip_name))
+	# La variante vertical usa la pose de salto con un nombre propio para reiniciar el gesto.
+	runtime_library.add_animation("wall_jump_up", CHARACTER_POSES.get_animation("jump"))
 	if ResourceLoader.exists(LEDGE_POSES_PATH):
 		var ledge_library := load(LEDGE_POSES_PATH) as AnimationLibrary
 		if ledge_library:
@@ -1459,11 +1791,14 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	if animation_player == null or not animation_player.has_animation_library("runtime"):
 		return
 	var clip_name := "idle"
-	# Dash y sprint Jedi tienen prioridad; este último también acompaña los bhops.
-	if is_ledge_hanging:
-		if is_ledge_climbing:
-			clip_name = "ledge_climb"
-		elif animation_player.has_animation("runtime/ledge_grab") and _ledge_hang_time < animation_player.get_animation("runtime/ledge_grab").length:
+	# La pendiente cambia la velocidad real, pero caminar/correr se decide por la velocidad sin ese efecto.
+	var gait_speed := h_speed / maxf(_slope_speed_multiplier(), 0.1)
+	if is_hard_landing:
+		clip_name = "hard_landing"
+	elif is_ledge_climbing:
+		clip_name = "ledge_climb" if is_ledge_hanging else "running_jump_right"
+	elif is_ledge_hanging:
+		if animation_player.has_animation("runtime/ledge_grab") and _ledge_hang_time < animation_player.get_animation("runtime/ledge_grab").length:
 			clip_name = "ledge_grab"
 		elif animation_player.has_animation("runtime/ledge_hang"):
 			clip_name = "ledge_hang"
@@ -1480,6 +1815,10 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		clip_name = "roll_left" if _roll_side < 0 else "roll_right"
 	elif is_air_flipping:
 		clip_name = "front_flip"
+	elif _wall_jump_animation_remaining > 0.0 and not is_crouching and not is_prone:
+		clip_name = _wall_jump_clip
+	elif _ledge_reach_remaining > 0.0 and not is_crouching and not is_prone:
+		clip_name = "ledge_reach"
 	elif is_jedi_sprinting or _jedi_visual_hold > 0.0:
 		clip_name = "jedi_sprint"
 	elif is_prone and _dive_lie_active:
@@ -1505,9 +1844,9 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		else:
 			clip_name = "crouched"
 	elif is_charging:
-		clip_name = _locomotion_clip_for_speed(h_speed, true) if h_speed > 0.1 else "jump_charge"
+		clip_name = _locomotion_clip_for_speed(gait_speed, true) if h_speed > 0.1 else "jump_charge"
 	elif h_speed > 0.1:
-		clip_name = _locomotion_clip_for_speed(h_speed, false)
+		clip_name = _locomotion_clip_for_speed(gait_speed, false)
 	var animation_name := "runtime/" + clip_name
 	var previous_clip := active_model_animation.get_slice("/", 1)
 	if active_model_animation != animation_name:
@@ -1534,6 +1873,11 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 			# Sin aplicar la pose de golpe: se conserva la mezcla con el clip saliente.
 			animation_player.seek(next_time, false)
 		active_model_animation = animation_name
+	if clip_name == "hard_landing":
+		anim_speed_scale = animation_player.get_animation(animation_name).length / hard_landing_duration
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
 	if clip_name == "jump_charge":
 		# Termina al alcanzar la carga máxima y mantiene la pose hasta soltar Espacio.
 		anim_speed_scale = animation_player.get_animation(animation_name).length * JUMP_CHARGE_RATE / maxf(max_jump_charge, 0.001)
@@ -1567,7 +1911,8 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 		_stride_cycles_per_second = 0.0
 		return
 	if clip_name.begins_with("running_jump_"):
-		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(_running_step_duration, 0.01)
+		var step_duration := _ledge_climb_duration if is_ledge_climbing else _running_step_duration
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(step_duration, 0.01)
 		animation_player.speed_scale = anim_speed_scale
 		_stride_cycles_per_second = 0.0
 		return
@@ -1595,7 +1940,7 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 			target_speed = crouch_speed
 		elif clip_name == "prone_crawl":
 			target_speed = prone_speed
-		var minimum_scale := 0.5 if clip_name == "crouch_run" else 0.75
+		var minimum_scale := (0.5 if clip_name == "crouch_run" else 0.75) * minf(_slope_speed_multiplier(), 1.0)
 		target_scale = clampf(h_speed / maxf(target_speed, 0.1), minimum_scale, 1.8)
 	if GAIT_PHASE_OFFSETS.has(clip_name):
 		var length := animation_player.get_animation(animation_name).length
@@ -1635,7 +1980,11 @@ func _locomotion_clip_for_speed(h_speed: float, charging: bool) -> String:
 	return ("jump_charge_" + base_clip) if charging else base_clip
 
 func _animation_blend_time(previous_clip: String, next_clip: String) -> float:
-	if next_clip == "ledge_grab":
+	if next_clip == "hard_landing":
+		return 0.06
+	if next_clip.begins_with("wall_jump_"):
+		return 0.04
+	if next_clip == "ledge_grab" or next_clip == "ledge_reach":
 		return 0.06
 	if next_clip == "ledge_climb":
 		return 0.08
