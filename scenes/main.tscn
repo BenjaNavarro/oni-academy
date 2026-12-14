@@ -46,7 +46,7 @@ environment = SubResource("Environment_choun")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.72200775, 0)
 
 [node name="Floor" type="CSGBox3D" parent="Map" unique_id=1959426907]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.09096843, -0.39229107, -0.070150375)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.16544563, -0.57928646, 0.0055696964)
 material_override = SubResource("StandardMaterial3D_ya4ey")
 use_collision = true
 size = Vector3(1000, 0, 1000)

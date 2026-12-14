@@ -41,9 +41,20 @@ func _process(_delta):
 
 	# ---------- TIMING BAR ----------
 	var prelanding_time: float = INF
-	if not player_ref.is_on_floor() and player_ref.movement_input.is_held(&"sprint"):
+	if not player_ref.is_dodging and not player_ref.is_on_floor() and player_ref.movement_input.is_held(&"sprint"):
 		prelanding_time = player_ref._time_until_landing(player_ref.bhop_prelanding_window)
-	if player_ref._bhop_landing_queued:
+	if player_ref.is_dodging:
+		var can_chain: bool = player_ref.dash_timer <= player_ref.dodge_buffer
+		timing_bar.value = 100.0 * (1.0 - player_ref.dash_timer / player_ref.dodge_duration)
+		timing_bar.modulate = Color(0, 0.83, 0.67) if can_chain else Color(0.3, 0.67, 0.97)
+		timing_label.text = "DOBLE A, D O S" if can_chain else "ESQUIVA"
+		if player_ref.stamina < player_ref.dodge_stamina_cost:
+			timing_label.text = "ESTAMINA INSUFICIENTE"
+			timing_bar.modulate = Color(1, 0.4, 0.3)
+		elif player_ref._queued_dodge != &"":
+			timing_label.text = "ESQUIVA EN COLA"
+		timing_label.modulate = timing_bar.modulate
+	elif player_ref._bhop_landing_queued:
 		timing_bar.value = 100
 		timing_bar.modulate = Color(0, 0.83, 0.67)
 		timing_label.text = "NEXT BOUND QUEUED"
@@ -112,7 +123,10 @@ func _process(_delta):
 	else:
 		real_speed_label.modulate = Color(0.5, 0.5, 0.5) # Gris = caminando
 
-	if is_jedi:
+	if player_ref.is_dodging:
+		result_label.text = "Esquiva · %.1f u/s" % real_speed
+		result_label.modulate = Color(0, 0.83, 0.67)
+	elif is_jedi:
 		var anim_scale = player_ref.anim_speed_scale if "anim_speed_scale" in player_ref else 1.0
 		result_label.text = "JEDI SPRINT! Chain: %d | +%.1f (x%.2f anim)" % [player_ref.bhop_chain_count, player_ref.bhop_speed_bonus, anim_scale]
 		result_label.modulate = Color(0.2, 0.85, 1.0)
