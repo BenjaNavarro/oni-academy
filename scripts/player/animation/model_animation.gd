@@ -1,0 +1,378 @@
+extends RefCounted
+## Estado visual por personaje. Solo recibe una instantánea de lectura de este paso.
+## La física y sus prioridades siguen coordinadas por Player.
+
+const JUMP_CHARGE_RATE = preload("res://scripts/player/jump_action.gd").CHARGE_RATE
+# Punto del ciclo en que el pie izquierdo está más adelantado, medido en estos clips.
+const GAIT_PHASE_OFFSETS := {
+	"walking": 0.2416667, "walking_backwards": 0.2416667,
+	"running": 0.2833333, "running_backwards": 0.2833333, "jedi_sprint": 0.0,
+	"jump_charge_walk": 0.2416667, "jump_charge_walk_backwards": 0.2416667,
+	"jump_charge_run": 0.2833333, "jump_charge_run_backwards": 0.2833333,
+	"jump_charge_strafe_left": 0.0, "jump_charge_strafe_right": 0.5,
+	"crouch_walk": 0.0, "crouch_walk_backwards": 0.0, "crouch_run": 0.2833333, "crouch_run_backwards": 0.2833333,
+	"prone_crawl": 0.0,
+	"strafe_left": 0.0, "strafe_right": 0.5,
+	"crouch_strafe_left": 0.0, "crouch_strafe_right": 0.5,
+}
+const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_walk_backwards", "jump_charge_run_backwards", "crouch_walk_backwards", "crouch_run_backwards", "strafe_right", "jump_charge_strafe_right", "crouch_strafe_right"]
+
+class Frame extends RefCounted:
+	var speed_base: float
+	var speed_run: float
+	var crouch_speed: float
+	var prone_speed: float
+	var dive_duration: float
+	var slide_duration: float
+	var roll_duration: float
+	var air_flip_duration: float
+	var hard_landing_duration: float
+	var dash_duration: float
+	var dodge_duration: float
+	var jedi_stride_duration: float
+	var locomotion_blend_time: float
+	var jedi_blend_time: float
+	var stride_response: float
+	var is_jedi_sprinting: bool
+	var is_crouching: bool
+	var is_prone: bool
+	var is_sliding: bool
+	var is_rolling: bool
+	var _roll_clip: String
+	var is_air_flipping: bool
+	var _air_flip_clip: String
+	var _is_running_step_jump: bool
+	var _running_step_clip: String
+	var _running_step_duration: float
+	var is_diving: bool
+	var _dive_elapsed: float
+	var _dive_lie_active: bool
+	var _dive_flight_clip: String
+	var _dive_lying_clip: String
+	var is_dashing: bool
+	var _dodge_action: StringName
+	var is_dodging: bool
+	var jump_charge: float
+	var max_jump_charge: float
+	var is_charging: bool
+	var is_ledge_hanging: bool
+	var _ledge_reach_remaining: float
+	var _ledge_hang_time: float
+	var is_ledge_climbing: bool
+	var _ledge_climb_duration: float
+	var _wall_jump_animation_remaining: float
+	var _wall_jump_clip: String
+	var is_hard_landing: bool
+	var vertical_speed: float
+	var _jedi_bound_started: bool
+	var _jedi_bound_start_phase: float
+	var _jedi_bound_elapsed: float
+	var _jedi_bound_air_duration: float
+	var grounded: bool
+	var slope_multiplier: float
+	var crouch_run: bool
+	var anticipates_landing: bool
+	var landing_time: float
+
+var animation_player: AnimationPlayer
+var active_model_animation: String = ""
+var anim_speed_scale: float = 1.0
+var _stride_cycles_per_second: float = 0.0
+var _moving_backwards: bool = false
+var _strafe_direction: int = 0
+var _diagonal_direction: int = 0
+var _jedi_visual_hold: float = 0.0
+
+func update_direction(velocity: Vector3, basis: Basis, h_speed: float) -> void:
+	# Dirección local del desplazamiento, también válida con la cámara girada.
+	var backwards_ratio: float = velocity.dot(basis.z.normalized()) / maxf(h_speed, 0.001)
+	_moving_backwards = h_speed > 0.1 and backwards_ratio > (0.12 if _moving_backwards else 0.28)
+	var side_ratio: float = velocity.dot(basis.x.normalized()) / maxf(h_speed, 0.001)
+	# Dos umbrales por transición evitan alternar poses cerca de los límites.
+	if h_speed > 0.1 and absf(side_ratio) > (0.75 if _strafe_direction != 0 else 0.82):
+		_strafe_direction = 1 if side_ratio > 0.0 else -1
+	else:
+		_strafe_direction = 0
+	if h_speed > 0.1 and _strafe_direction == 0 and absf(side_ratio) > (0.34 if _diagonal_direction != 0 else 0.42):
+		_diagonal_direction = 1 if side_ratio > 0.0 else -1
+	else:
+		_diagonal_direction = 0
+
+func _active_base_clip() -> String:
+	return active_model_animation.get_slice("/", 1).get_slice("_diagonal_", 0)
+
+func update(f: Frame, h_speed: float, delta: float) -> void:
+	if animation_player == null or not animation_player.has_animation_library("runtime"):
+		return
+	var clip_name := _select_clip(f, h_speed)
+	var animation_name := "runtime/" + clip_name
+	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
+		animation_name += "_diagonal_left" if _diagonal_direction < 0 else "_diagonal_right"
+	var previous_clip := _active_base_clip()
+	_play_clip(f, clip_name, animation_name, previous_clip)
+	_update_playback(f, clip_name, animation_name, previous_clip, h_speed, delta)
+
+func _select_clip(f: Frame, h_speed: float) -> String:
+	var clip_name := "idle"
+	# La pendiente cambia la velocidad real, pero caminar/correr se decide por la velocidad sin ese efecto.
+	var gait_speed := h_speed / maxf(f.slope_multiplier, 0.1)
+	if f.is_hard_landing:
+		clip_name = "hard_landing"
+	elif f.is_ledge_climbing:
+		clip_name = "ledge_climb" if f.is_ledge_hanging else "running_jump_right"
+	elif f.is_ledge_hanging:
+		if animation_player.has_animation("runtime/ledge_grab") and f._ledge_hang_time < animation_player.get_animation("runtime/ledge_grab").length:
+			clip_name = "ledge_grab"
+		elif animation_player.has_animation("runtime/ledge_hang"):
+			clip_name = "ledge_hang"
+		else:
+			clip_name = "fall"
+	elif f.is_diving:
+		clip_name = f._dive_flight_clip if f._dive_elapsed <= f.dive_duration else f._dive_lying_clip
+	elif f.is_dashing:
+		clip_name = "dodge_" + f._dodge_action.trim_prefix("move_") if f.is_dodging else "dash"
+	elif f.is_sliding:
+		clip_name = "slide"
+	elif f.is_rolling:
+		clip_name = f._roll_clip
+	elif f.is_air_flipping:
+		clip_name = f._air_flip_clip
+	elif f._wall_jump_animation_remaining > 0.0 and not f.is_crouching and not f.is_prone:
+		clip_name = f._wall_jump_clip
+	elif f._ledge_reach_remaining > 0.0 and not f.is_crouching and not f.is_prone:
+		clip_name = "ledge_reach"
+	elif f.is_jedi_sprinting or _jedi_visual_hold > 0.0:
+		clip_name = "jedi_sprint"
+	elif f.is_prone and f._dive_lie_active:
+		clip_name = f._dive_lying_clip
+	elif f.is_prone:
+		clip_name = "prone_crawl" if f.grounded and h_speed > 0.1 else "prone"
+	elif not f.grounded:
+		clip_name = "jump" if f.vertical_speed > 0.15 else "fall"
+		# Bajar los pies justo antes del apoyo, sin empezar a rodar en el aire.
+		if f.anticipates_landing:
+			clip_name = "crouched"
+		elif f.is_crouching and animation_player.has_animation("runtime/crouch_" + clip_name):
+			clip_name = "crouch_" + clip_name
+		elif f._is_running_step_jump:
+			clip_name = f._running_step_clip
+	elif f.is_crouching:
+		if _strafe_direction == 0 and f.crouch_run:
+			clip_name = "crouch_run_backwards" if _moving_backwards else "crouch_run"
+		elif h_speed > 0.1:
+			if _strafe_direction != 0:
+				clip_name = "crouch_strafe_left" if _strafe_direction < 0 else "crouch_strafe_right"
+			else:
+				clip_name = "crouch_walk_backwards" if _moving_backwards else "crouch_walk"
+		else:
+			clip_name = "crouched"
+	elif f.is_charging:
+		clip_name = _locomotion_clip_for_speed(f, gait_speed, true) if h_speed > 0.1 else "jump_charge"
+	elif h_speed > 0.1:
+		clip_name = _locomotion_clip_for_speed(f, gait_speed, false)
+	return clip_name
+
+func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_clip: String) -> void:
+	if active_model_animation != animation_name:
+		var next_time := -1.0
+		if clip_name == "jump_charge":
+			# También permite retomar la pose si se dejó de agachar a media carga.
+			var charge_ratio: float = clampf(f.jump_charge / maxf(f.max_jump_charge, 0.001), 0.0, 1.0)
+			next_time = charge_ratio * animation_player.get_animation(animation_name).length
+		elif clip_name.begins_with("dive") and previous_clip in ["prone", "prone_crawl"]:
+			# Al lanzarse desde el suelo, evitar levantar el torso hasta la pose inicial.
+			next_time = animation_player.get_animation(animation_name).length * 0.30
+		elif GAIT_PHASE_OFFSETS.has(previous_clip) and GAIT_PHASE_OFFSETS.has(clip_name):
+			var old_length := animation_player.get_animation(active_model_animation).length
+			var phase := animation_player.current_animation_position / old_length
+			if previous_clip in REVERSED_GAITS:
+				phase = -phase
+			phase = fposmod(phase - float(GAIT_PHASE_OFFSETS[previous_clip]), 1.0)
+			var next_phase := phase + float(GAIT_PHASE_OFFSETS[clip_name])
+			if clip_name in REVERSED_GAITS:
+				next_phase = -next_phase
+			next_time = fposmod(next_phase, 1.0) * animation_player.get_animation(animation_name).length
+		animation_player.play(animation_name, _animation_blend_time(f, previous_clip, clip_name))
+		if next_time >= 0.0:
+			# Sin aplicar la pose de golpe: se conserva la mezcla con el clip saliente.
+			animation_player.seek(next_time, false)
+		active_model_animation = animation_name
+
+func _update_playback(f: Frame, clip_name: String, animation_name: String, previous_clip: String, h_speed: float, delta: float) -> void:
+	if clip_name == "hard_landing":
+		anim_speed_scale = animation_player.get_animation(animation_name).length / f.hard_landing_duration
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name == "jump_charge":
+		# Termina al alcanzar la carga máxima y mantiene la pose hasta soltar Espacio.
+		anim_speed_scale = animation_player.get_animation(animation_name).length * JUMP_CHARGE_RATE / maxf(f.max_jump_charge, 0.001)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name == "dash" or clip_name.begins_with("dodge_"):
+		# Sincronizar el clip con la duración configurable del impulso físico.
+		var duration: float = f.dodge_duration if f.is_dodging else f.dash_duration
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.begins_with("dive"):
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(f.dive_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name == "slide":
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(f.slide_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.begins_with("roll_"):
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(f.roll_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.ends_with("_flip"):
+		if previous_clip != clip_name:
+			# En un salto corto, ajustar solo la reproducción al tiempo de vuelo restante.
+			# El límite evita un giro instantáneo si se pulsa C justo al aterrizar.
+			var landing_time := f.landing_time
+			var playback_time := clampf(landing_time - delta, 0.20, f.air_flip_duration)
+			anim_speed_scale = animation_player.get_animation(animation_name).length / playback_time
+			animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.begins_with("running_jump_"):
+		var step_duration := f._ledge_climb_duration if f.is_ledge_climbing else f._running_step_duration
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(step_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name == "jedi_sprint" and f._jedi_bound_started:
+		# Media vuelta visual por salto real; el pie llega al suelo al terminarla.
+		var clip_length := animation_player.get_animation(animation_name).length
+		var bound_progress := clampf(f._jedi_bound_elapsed / f._jedi_bound_air_duration, 0.0, 1.0)
+		if f.grounded and f._jedi_bound_elapsed > 0.0:
+			bound_progress = 1.0
+		var phase := fposmod(f._jedi_bound_start_phase + 0.5 * bound_progress, 1.0)
+		anim_speed_scale = clip_length / (2.0 * f._jedi_bound_air_duration)
+		animation_player.speed_scale = 0.0 if f.grounded and f._jedi_bound_elapsed > 0.0 else anim_speed_scale
+		animation_player.seek(phase * clip_length, false)
+		_stride_cycles_per_second = 0.0
+		return
+	var target_scale := 1.0
+	if clip_name == "jedi_sprint":
+		# Cadencia propia: el bonus de desplazamiento no acelera los pies.
+		target_scale = animation_player.get_animation(animation_name).length / maxf(f.jedi_stride_duration, 0.05)
+	elif GAIT_PHASE_OFFSETS.has(clip_name):
+		var target_speed: float = f.speed_base
+		if clip_name in ["running", "running_backwards", "crouch_run", "crouch_run_backwards", "jump_charge_run", "jump_charge_run_backwards"]:
+			target_speed = f.speed_run
+		elif clip_name.begins_with("crouch_"):
+			target_speed = f.crouch_speed
+		elif clip_name == "prone_crawl":
+			target_speed = f.prone_speed
+		var minimum_scale := (0.5 if clip_name in ["crouch_run", "crouch_run_backwards"] else 0.75) * minf(f.slope_multiplier, 1.0)
+		target_scale = clampf(h_speed / maxf(target_speed, 0.1), minimum_scale, 1.8)
+	if GAIT_PHASE_OFFSETS.has(clip_name):
+		var length := animation_player.get_animation(animation_name).length
+		var target_rate := target_scale / length
+		if _stride_cycles_per_second <= 0.0 or not GAIT_PHASE_OFFSETS.has(previous_clip):
+			_stride_cycles_per_second = target_rate
+		else:
+			_stride_cycles_per_second = lerpf(_stride_cycles_per_second, target_rate, 1.0 - exp(-f.stride_response * delta))
+		anim_speed_scale = _stride_cycles_per_second * length
+	else:
+		# Salto y caída conservan su propio tiempo y no reinician el clip terminado.
+		_stride_cycles_per_second = 0.0
+		anim_speed_scale = target_scale
+	animation_player.speed_scale = anim_speed_scale
+
+func _locomotion_clip_for_speed(f: Frame, h_speed: float, charging: bool) -> String:
+	var running_active := _active_base_clip() in ["running", "running_backwards", "jump_charge_run", "jump_charge_run_backwards"]
+	var run_threshold: float = f.speed_base * (1.02 if running_active else 1.12)
+	var is_run := h_speed > run_threshold
+	var base_clip: String
+	if _strafe_direction != 0:
+		base_clip = "strafe_left" if _strafe_direction < 0 else "strafe_right"
+	elif _moving_backwards:
+		if charging:
+			base_clip = "run_backwards" if is_run else "walk_backwards"
+		else:
+			base_clip = "running_backwards" if is_run else "walking_backwards"
+	elif is_run:
+		base_clip = "run" if charging else "running"
+	else:
+		base_clip = "walk" if charging else "walking"
+	return ("jump_charge_" + base_clip) if charging else base_clip
+
+func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -> float:
+	if next_clip == "hard_landing":
+		return 0.06
+	if next_clip.begins_with("wall_jump_"):
+		return 0.04
+	if next_clip == "ledge_grab" or next_clip == "ledge_reach":
+		return 0.06
+	if next_clip == "ledge_climb":
+		return 0.08
+	if previous_clip == "ledge_grab" and next_clip == "ledge_hang":
+		# El enganche termina en la primera pose del colgado.
+		return 0.05
+	if previous_clip == "ledge_climb":
+		# El último cuadro de la subida es la pose inicial de idle en el destino.
+		return 0.0
+	if previous_clip.begins_with("prone_s") or next_clip.begins_with("prone_s"):
+		# Girar entre boca abajo, de lado y boca arriba sin saltos.
+		return 0.22
+	if next_clip.begins_with("dive"):
+		return 0.08
+	if previous_clip.begins_with("dive"):
+		return 0.16
+	if next_clip == "dash" or next_clip.begins_with("dodge_"):
+		return 0.025
+	if previous_clip.begins_with("dodge_"):
+		return 0.10
+	if (previous_clip == "roll_forward" and next_clip == "crouch_run"
+		or previous_clip == "roll_back" and next_clip == "crouch_run_backwards"
+		or previous_clip == "roll_left" and next_clip == "crouch_strafe_left"
+		or previous_clip == "roll_right" and next_clip == "crouch_strafe_right"):
+		# Cada rodada termina en el primer fotograma del desplazamiento agachado correspondiente.
+		return 0.0
+	if previous_clip in ["fall", "crouch_fall"] and (next_clip == "crouched" or next_clip.begins_with("roll_")):
+		return 0.06
+	if next_clip.begins_with("roll_"):
+		return 0.10
+	if next_clip == "slide":
+		return 0.04
+	if next_clip.ends_with("_flip"):
+		return 0.06
+	if previous_clip.ends_with("_flip"):
+		return 0.12
+	if next_clip.begins_with("running_jump_"):
+		return 0.08
+	if previous_clip.begins_with("running_jump_"):
+		return 0.12
+	if previous_clip == "slide" or previous_clip.begins_with("roll_"):
+		return 0.16
+	if next_clip in ["crouch_run", "crouch_run_backwards"]:
+		return 0.12
+	if next_clip in ["jump", "fall", "crouch_jump", "crouch_fall"]:
+		return 0.10
+	if next_clip.begins_with("jump_charge") or previous_clip.begins_with("jump_charge"):
+		return 0.12
+	if previous_clip == "dash":
+		return 0.12
+	if previous_clip == "jedi_sprint" or next_clip == "jedi_sprint":
+		return f.jedi_blend_time
+	if GAIT_PHASE_OFFSETS.has(previous_clip) and GAIT_PHASE_OFFSETS.has(next_clip):
+		return f.locomotion_blend_time
+	return 0.20 if next_clip == "idle" else 0.15
+
+func _next_step_jump_clip() -> String:
+	var clip_name := _active_base_clip()
+	if animation_player and clip_name in ["running", "jump_charge_run"]:
+		var length := animation_player.get_animation(active_model_animation).length
+		var phase := fposmod(animation_player.current_animation_position / maxf(length, 0.001) - float(GAIT_PHASE_OFFSETS[clip_name]), 1.0)
+		return "running_jump_left" if phase >= 0.25 and phase < 0.75 else "running_jump_right"
+	return "running_jump_right"
+

@@ -51,7 +51,7 @@ func _process(_delta):
 		if player_ref.stamina < player_ref.dodge_stamina_cost:
 			timing_label.text = "ESTAMINA INSUFICIENTE"
 			timing_bar.modulate = Color(1, 0.4, 0.3)
-		elif player_ref._queued_dodge != &"":
+		elif player_ref.has_queued_dodge():
 			timing_label.text = "ESQUIVA EN COLA"
 		timing_label.modulate = timing_bar.modulate
 	elif player_ref._bhop_landing_queued:

@@ -79,7 +79,7 @@ func _run() -> void:
 			_check(player.get_horizontal_speed() < 0.01 and not player.bhop_window_active, "Impulso o bonus residual")
 	await physics_frame
 	_check(not player.is_dashing and player.stamina == 0.0, "Se encadenó una esquiva sin estamina")
-	_check(player._queued_dodge == &"", "La esquiva rechazada quedó en cola")
+	_check(not player.has_queued_dodge(), "La esquiva rechazada quedó en cola")
 	var remaining_delay: float = player.stamina_recover_timer
 	_tap(KEY_S)
 	_tap(KEY_S)
