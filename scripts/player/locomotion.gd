@@ -5,6 +5,7 @@ class Settings extends RefCounted:
 	var speed_base: float
 	var ground_acceleration: float
 	var sprint_acceleration: float
+	var ground_turn_acceleration: float
 	var speed_decay_rate: float
 	var ground_deceleration_multiplier: float
 	var air_control: float
@@ -14,21 +15,29 @@ var _slope_speed_ratio := 0.0
 var _slope_lean_ratio := 0.0
 
 func move(velocity: Vector3, direction: Vector3, speed: float, grounded: bool, delta: float, settings: Settings) -> Vector3:
+	var horizontal := Vector2(velocity.x, velocity.z)
+	var target := Vector2(direction.x, direction.z) * speed
 	if grounded:
 		if direction:
-			var h_speed := Vector2(velocity.x, velocity.z).length()
+			var h_speed := horizontal.length()
 			var rate := settings.speed_decay_rate
 			if speed >= h_speed:
 				rate = settings.ground_acceleration if h_speed < settings.speed_base else settings.sprint_acceleration
-			var new_speed := move_toward(h_speed, speed, rate * delta)
-			velocity.x = direction.x * new_speed
-			velocity.z = direction.z * new_speed
+			if not horizontal.is_zero_approx():
+				# Girar exige cambiar el vector de velocidad, no solo su magnitud.
+				# Los giros amplios y las inversiones usan una tracción acotada.
+				var alignment := horizontal.normalized().dot(target.normalized())
+				var turn_weight := 1.0 - clampf(alignment, 0.0, 1.0)
+				rate = lerpf(rate, settings.ground_turn_acceleration, turn_weight)
+			horizontal = horizontal.move_toward(target, rate * delta)
 		else:
-			velocity.x = move_toward(velocity.x, 0, speed * settings.ground_deceleration_multiplier * delta)
-			velocity.z = move_toward(velocity.z, 0, speed * settings.ground_deceleration_multiplier * delta)
+			# Un solo frenado vectorial evita detener diagonales antes que rectas.
+			horizontal = horizontal.move_toward(Vector2.ZERO, speed * settings.ground_deceleration_multiplier * delta)
 	elif direction:
-		velocity.x = lerp(velocity.x, direction.x * speed, settings.air_control * delta * settings.air_control_lerp_multiplier)
-		velocity.z = lerp(velocity.z, direction.z * speed, settings.air_control * delta * settings.air_control_lerp_multiplier)
+		var weight := 1.0 - exp(-settings.air_control * settings.air_control_lerp_multiplier * delta)
+		horizontal = horizontal.lerp(target, weight)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.y
 	return velocity
 
 func slope_ratio(body: CharacterBody3D, direction: Vector3, minimum_angle: float) -> float:

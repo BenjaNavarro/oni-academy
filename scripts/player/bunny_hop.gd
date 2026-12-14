@@ -77,7 +77,7 @@ func timing(grounded: bool, settings: Settings) -> String:
 		return "good"
 	return "miss"
 
-func launch(timing: String, move: Vector2, sprinting: bool, basis: Basis, gravity: Vector3, settings: Settings) -> Launch:
+func launch(timing: String, move: Vector2, sprinting: bool, basis: Basis, gravity: Vector3, settings: Settings, incoming_velocity: Vector3) -> Launch:
 	var result := Launch.new()
 	var velocity := Vector3.ZERO
 	bhop_window_active = false
@@ -120,8 +120,17 @@ func launch(timing: String, move: Vector2, sprinting: bool, basis: Basis, gravit
 		target_speed += bhop_speed_bonus
 	target_speed = min(target_speed, settings.bhop_max_speed)
 
-	velocity.x = move_dir.x * target_speed
-	velocity.z = move_dir.z * target_speed
+	var horizontal := Vector3(incoming_velocity.x, 0.0, incoming_velocity.z)
+	if horizontal.length() > 0.1:
+		# El despegue conserva el rumbo heredado. Solo refuerza el impulso
+		# alineado con el input; girar se resuelve mediante tracción/control aéreo.
+		var alignment := maxf(horizontal.normalized().dot(move_dir), 0.0)
+		var momentum_boost := maxf(target_speed - horizontal.length(), 0.0) * alignment
+		horizontal = horizontal.normalized() * minf(horizontal.length() + momentum_boost, settings.bhop_max_speed)
+	else:
+		horizontal = move_dir * target_speed
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
 	velocity.y = settings.jump_base_force * 0.85
 	var sprint_jump: bool = sprinting and input_dir.length() > 0.3 and target_speed > settings.speed_base * 1.3
 	result.flip_takeoff = input_dir if sprint_jump else Vector2.ZERO
@@ -154,18 +163,20 @@ func decay_direction(forward_amount: float, delta: float, settings: Settings) ->
 			var target_bonus = bhop_speed_bonus * settings.bhop_partial_target_factor
 			bhop_speed_bonus = move_toward(bhop_speed_bonus, target_bonus, settings.bhop_momentum_decay * delta * settings.bhop_partial_decay_multiplier)
 
-func air_velocity(velocity: Vector3, direction: Vector3, forward_amount: float, sprinting: bool, delta: float, settings: Settings) -> Vector3:
+func air_velocity(velocity: Vector3, direction: Vector3, forward_amount: float, sprinting: bool, delta: float, settings: Settings, air_response: float) -> Vector3:
 	var base_bhop_speed = settings.speed_run if sprinting else settings.speed_base
 	var target_speed = base_bhop_speed
 	if forward_amount > settings.bhop_forward_threshold_partial:
 		target_speed += bhop_speed_bonus
 	target_speed = min(target_speed, settings.bhop_max_speed)
 
+	var horizontal := Vector2(velocity.x, velocity.z)
 	if direction != Vector3.ZERO:
-		velocity.x = direction.x * target_speed
-		velocity.z = direction.z * target_speed
+		var target: Vector2 = Vector2(direction.x, direction.z) * target_speed
+		horizontal = horizontal.lerp(target, 1.0 - exp(-air_response * delta))
 	else:
-		velocity.x = move_toward(velocity.x, 0, settings.bhop_momentum_decay * delta)
-		velocity.z = move_toward(velocity.z, 0, settings.bhop_momentum_decay * delta)
+		horizontal = horizontal.move_toward(Vector2.ZERO, settings.bhop_momentum_decay * delta)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.y
 	return velocity
 

@@ -15,6 +15,12 @@ La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement
 
 ## Registro de avances
 
+### 14 de diciembre de 2026 — Inercia al cambiar de dirección
+
+La locomoción conserva el vector de velocidad al girar: pasar de carrera hacia adelante a retroceso requiere frenar, y los cambios laterales describen una transición gradual. El bunny hop conserva el rumbo al despegar y utiliza control aéreo progresivo. El frenado sin input es uniforme en todas las direcciones.
+
+En el inspector, `Speed Smoothing > Ground Turn Acceleration` regula la tracción para cambiar de rumbo (12 m/s² por defecto): reducirla aumenta la inercia. La aceleración de arranque, la de carrera y el frenado mantienen sus ajustes independientes. Las pruebas específicas están en [`tools/test_player_inertia.gd`](tools/test_player_inertia.gd).
+
 ### 14 de diciembre de 2026 — Modularización del controlador de personaje
 
 Se completó la modularización de [`scripts/player.gd`](scripts/player.gd), distribuyendo sus responsabilidades en módulos dentro de [`scripts/player/`](scripts/player/): estamina y pulsaciones, bibliotecas y control de animación, cámara, acciones de suelo, saltos, bunny hop, maniobras aéreas, aterrizajes, paredes, cornisas y locomoción.

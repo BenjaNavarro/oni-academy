@@ -177,6 +177,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(5.0, 80.0, 1.0, "suffix:m/s²") var ground_acceleration: float = 30.0
 ## Aceleración (m/s²) al pasar de caminar a correr / sprint. Más bajo = transición más gradual.
 @export_range(2.0, 40.0, 0.5, "suffix:m/s²") var sprint_acceleration: float = 10.0
+## Tracción para girar o invertir la marcha. Más bajo = mayor inercia; a mayor velocidad se necesita más tiempo para cambiar de rumbo.
+@export_range(2.0, 40.0, 0.5, "suffix:m/s²") var ground_turn_acceleration: float = 12.0
 ## Frenado (m/s²) cuando la velocidad objetivo baja con input activo (soltar Shift, quedarse sin estamina, aterrizar de un bhop).
 @export_range(1.0, 30.0, 0.5, "suffix:m/s²") var speed_decay_rate: float = 6.0
 @export_group("")
@@ -822,7 +824,7 @@ func get_bhop_timing() -> String:
 func execute_bunny_hop(timing: String):
 	if not _spend_stamina(bhop_stamina_cost):
 		return
-	var launch := _bhop.launch(timing, movement_input.get_move_vector(), movement_input.is_held(&"sprint"), transform.basis, get_gravity(), _bhop_settings())
+	var launch := _bhop.launch(timing, movement_input.get_move_vector(), movement_input.is_held(&"sprint"), transform.basis, get_gravity(), _bhop_settings(), velocity)
 	velocity = launch.velocity
 	_air.flip_takeoff = launch.flip_takeoff
 	if launch.running_step:
@@ -921,7 +923,7 @@ func handle_movement_logic(delta):
 
 	_bhop.decay_direction(forward_amount, delta, _bhop_settings())
 	if bhop_speed_bonus > 0 and not is_on_floor():
-		velocity = _bhop.air_velocity(velocity, direction, forward_amount, movement_input.is_held(&"sprint"), delta, _bhop_settings())
+		velocity = _bhop.air_velocity(velocity, direction, forward_amount, movement_input.is_held(&"sprint"), delta, _bhop_settings(), air_control * air_control_lerp_multiplier)
 		return
 
 	# --- MOVIMIENTO EN EL SUELO ---
@@ -1343,6 +1345,7 @@ func _locomotion_settings() -> Locomotion.Settings:
 	settings.speed_base = speed_base
 	settings.ground_acceleration = ground_acceleration
 	settings.sprint_acceleration = sprint_acceleration
+	settings.ground_turn_acceleration = ground_turn_acceleration
 	settings.speed_decay_rate = speed_decay_rate
 	settings.ground_deceleration_multiplier = ground_deceleration_multiplier
 	settings.air_control = air_control
