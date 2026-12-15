@@ -14,10 +14,49 @@ extends CanvasLayer
 @onready var result_label: Label = $PanelContainer/MarginContainer/VBoxContainer/ResultLabel
 @onready var real_speed_label: Label = $PanelContainer/MarginContainer/VBoxContainer/RealSpeedLabel
 
+var posture_label: Label
+var posture_bar: ProgressBar
+var vitality_label: Label
+var vitality_bar: ProgressBar
+
+## Filas de postura y vitalidad, creadas en código para no tocar la escena.
+func _add_resource_row(after: Node) -> Array:
+	var box := after.get_parent()
+	var label := Label.new()
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(240, 18)
+	bar.show_percentage = false
+	box.add_child(label)
+	box.add_child(bar)
+	box.move_child(label, after.get_index() + 1)
+	box.move_child(bar, label.get_index() + 1)
+	return [label, bar]
+
+func _update_resources() -> void:
+	var posture = player_ref.posture
+	posture_bar.max_value = maxf(posture.max_posture, 1.0)
+	posture_bar.value = posture.current
+	posture_label.text = "Postura: %.0f / %.0f%s" % [posture.current, posture.max_posture, "  DESEQUILIBRADO" if posture.is_broken else ""]
+	var vitality = player_ref.vitality
+	vitality_bar.max_value = maxf(vitality.max_vitality, 1.0)
+	vitality_bar.value = vitality.available()
+	var status := ""
+	if vitality.is_dead():
+		status = "  MUERTO"
+	elif not vitality.is_conscious():
+		status = "  INCONSCIENTE"
+	vitality_label.text = "Vitalidad: %.0f / %.0f (trauma %.0f, heridas %.0f)%s" % [vitality.available(), vitality.max_vitality, vitality.trauma, vitality.wounds, status]
+
 func _ready():
 	if not player_ref:
 		push_error("BhopDebugger: No se encontró el player!")
 		return
+	var posture_row := _add_resource_row(stamina_bar)
+	posture_label = posture_row[0]
+	posture_bar = posture_row[1]
+	var vitality_row := _add_resource_row(posture_bar)
+	vitality_label = vitality_row[0]
+	vitality_bar = vitality_row[1]
 
 	timing_bar.min_value = 0
 	timing_bar.max_value = 100
@@ -27,6 +66,7 @@ func _ready():
 	stamina_bar.max_value = maxf(player_ref.max_stamina, 1.0)
 	stamina_bar.value = player_ref.stamina
 	stamina_label.text = "Stamina: %.0f / %.0f" % [player_ref.stamina, player_ref.max_stamina]
+	_update_resources()
 
 	visible = false
 	print("BhopDebugger cargado. Presiona F3 para mostrar/ocultar.")
@@ -48,7 +88,7 @@ func _process(_delta):
 		timing_bar.value = 100.0 * (1.0 - player_ref.dash_timer / player_ref.dodge_duration)
 		timing_bar.modulate = Color(0, 0.83, 0.67) if can_chain else Color(0.3, 0.67, 0.97)
 		timing_label.text = "DOBLE A, D O S" if can_chain else "ESQUIVA"
-		if player_ref.stamina < player_ref.dodge_stamina_cost:
+		if player_ref.stamina < player_ref.action_cost(player_ref.dodge_stamina_cost, &"dodge"):
 			timing_label.text = "ESTAMINA INSUFICIENTE"
 			timing_bar.modulate = Color(1, 0.4, 0.3)
 		elif player_ref.has_queued_dodge():
@@ -93,6 +133,7 @@ func _process(_delta):
 	stamina_bar.max_value = maxf(player_ref.max_stamina, 1.0)
 	stamina_bar.value = player_ref.stamina
 	stamina_label.text = "Stamina: %.0f / %.0f" % [player_ref.stamina, player_ref.max_stamina]
+	_update_resources()
 
 	# ---------- ESTADOS ----------
 	state_air.modulate = Color(0.3, 0.67, 0.97) if not player_ref.is_on_floor() else Color(0.2, 0.2, 0.2)

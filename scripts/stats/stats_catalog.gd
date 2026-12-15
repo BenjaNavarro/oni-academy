@@ -1,0 +1,100 @@
+extends RefCounted
+## Definiciones por defecto de atributos y acciones. Valores iniciales para balancear.
+
+const AttrDef = preload("res://scripts/stats/attribute_definition.gd")
+const ActionDef = preload("res://scripts/stats/action_definition.gd")
+
+enum Difficulty { TRIVIAL, EASY, ADEQUATE, CHALLENGING, EXCEPTIONAL }
+
+## Experiencia obtenida según la dificultad relativa de la actividad.
+const DIFFICULTY_XP := {
+	Difficulty.TRIVIAL: 0.01,
+	Difficulty.EASY: 0.25,
+	Difficulty.ADEQUATE: 1.0,
+	Difficulty.CHALLENGING: 1.25,
+	Difficulty.EXCEPTIONAL: 1.5,
+}
+
+## Efecto de Resistencia sobre los recursos (fracción extra con aprovechamiento 100 %).
+const STAMINA_MAX_BONUS := 0.5
+const STAMINA_RECOVERY_BONUS := 0.5
+## Resistencia aumenta la vitalidad máxima y la recuperación de trauma.
+const VITALITY_MAX_BONUS := 0.3
+const TRAUMA_RECOVERY_BONUS := 0.5
+## Mentalidad adelanta el despertar: umbral de trauma tolerado para recuperar la conciencia.
+const WAKE_RATIO_BASE := 0.6
+const WAKE_RATIO_MENTALITY_BONUS := 0.3
+## Fuerza aumenta la postura máxima; Agilidad acelera su recuperación.
+const POSTURE_MAX_BONUS := 0.3
+const POSTURE_RECOVERY_BONUS := 0.5
+## Acrobacias reduce el daño y la pérdida de postura por caídas.
+const FALL_DAMAGE_REDUCTION := 0.5
+
+## [id, nombre, rama, K]
+const _ATTRIBUTES := [
+	[&"fuerza", "Fuerza", &"fisico", 40.0],
+	[&"agilidad", "Agilidad", &"fisico", 50.0],
+	[&"resistencia", "Resistencia", &"fisico", 40.0],
+	[&"sigilo", "Sigilo", &"destreza", 50.0],
+	[&"cuerpo_a_cuerpo", "Cuerpo a cuerpo", &"destreza", 50.0],
+	[&"acrobacias", "Acrobacias", &"destreza", 60.0],
+	[&"atleticismo", "Atleticismo", &"destreza", 25.0],
+	[&"parkour", "Parkour", &"destreza", 60.0],
+	[&"percepcion", "Percepción", &"inteligencia", 75.0],
+	[&"mentalidad", "Mentalidad", &"inteligencia", 80.0],
+	[&"arcanos", "Arcanos", &"inteligencia", 100.0],
+]
+
+## [acción, atributo principal, atributo secundario]
+const _ACTIONS := [
+	[&"jump", &"atleticismo", &""],
+	[&"charged_jump", &"atleticismo", &"fuerza"],
+	[&"bunny_hop", &"atleticismo", &"agilidad"],
+	[&"dodge", &"acrobacias", &"agilidad"],
+	[&"dash", &"acrobacias", &"agilidad"],
+	[&"roll", &"acrobacias", &"agilidad"],
+	[&"air_flip", &"acrobacias", &""],
+	[&"slide", &"atleticismo", &""],
+	[&"wall_jump", &"parkour", &"fuerza"],
+	[&"climb", &"parkour", &"fuerza"],
+	[&"ledge_hang", &"parkour", &"fuerza"],
+]
+
+## [nivel mínimo, descripción] en orden ascendente.
+const _DESCRIPTIONS := [
+	[0.0, "Deficiente"], [10.0, "Pobre"], [20.0, "Mediocre"], [30.0, "Regular"],
+	[40.0, "Decente"], [50.0, "Buena"], [70.0, "Alta"], [100.0, "Excelente"],
+	[150.0, "Excepcional"], [250.0, "Extraordinaria"], [500.0, "Prodigiosa"],
+	[1000.0, "Legendaria"],
+]
+
+
+static func attribute_definitions() -> Dictionary:
+	var result := {}
+	for row in _ATTRIBUTES:
+		var def := AttrDef.new()
+		def.attribute_id = row[0]
+		def.display_name = row[1]
+		def.branch = row[2]
+		def.efficiency_factor = row[3]
+		result[row[0]] = def
+	return result
+
+
+static func action_definitions() -> Dictionary:
+	var result := {}
+	for row in _ACTIONS:
+		var def := ActionDef.new()
+		def.action_name = row[0]
+		def.primary_attribute = row[1]
+		def.secondary_attribute = row[2]
+		result[row[0]] = def
+	return result
+
+
+static func describe_level(level: float) -> String:
+	var label: String = _DESCRIPTIONS[0][1]
+	for row in _DESCRIPTIONS:
+		if level >= row[0]:
+			label = row[1]
+	return label

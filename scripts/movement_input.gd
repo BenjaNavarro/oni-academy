@@ -7,7 +7,7 @@ extends Node
 ## Se emite al comenzar a pulsar una acción (sin repeticiones del sistema operativo).
 signal action_pressed(action: StringName)
 ## Se emite al soltar una acción.
-signal action_released(action: StringName)
+signal action_released(wAaction: StringName)
 
 ## true si la fuente es un dispositivo real (teclado y ratón). Activa la cámara con
 ## ratón y su captura en el personaje; un bot lo deja en false.

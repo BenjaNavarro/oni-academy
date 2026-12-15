@@ -18,3 +18,12 @@ class_name CharacterProfile
 
 # Stamina
 @export var max_stamina: float = 100.0
+
+# Vitalidad
+@export var max_vitality: float = 100.0
+
+# Postura
+@export var max_posture: float = 100.0
+## Nivel inicial por atributo (id -> nivel), p. ej. { &"acrobacias": 40.0 }.
+## Los atributos omitidos parten de 0. Ver scripts/stats/stats_catalog.gd.
+@export var attribute_levels: Dictionary = {}

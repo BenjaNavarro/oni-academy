@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://7k3k0lnac1ub"]
 
 [sub_resource type="Animation" id="Animation_hvott"]
 resource_name = "dodge_back"

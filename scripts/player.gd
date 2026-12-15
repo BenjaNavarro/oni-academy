@@ -129,6 +129,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export var dash_speed = 25.0
 @export var dash_duration = 0.2
 @export var dash_cooldown_max = 1.0
+## Se descuenta al iniciar el dash hacia adelante (doble W). Sin stamina suficiente no se ejecuta.
+@export_range(0.0, 100.0, 1.0) var dash_stamina_cost := 8.0
 @export var double_tap_window = 0.3
 
 @export_group("Esquiva lateral y hacia atrás")
@@ -193,6 +195,54 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 ## Multiplicador de recarga mientras el personaje corre.
 @export_range(0.0, 1.0, 0.05) var running_stamina_recover_multiplier: float = 0.5
 @export var stamina_recover_delay: float = 1.0  # Segundos tras dejar de gastar
+
+# --- VITALIDAD ---
+@export_group("Vitalidad")
+@export var max_vitality: float = 100.0
+## Trauma recuperado por segundo (el daño por heridas solo se cura con tratamiento).
+@export var trauma_recovery_rate: float = 0.5
+@export_group("")
+
+# --- POSTURA ---
+@export_group("Postura")
+@export var max_posture: float = 100.0
+## Postura recuperada por segundo, tras la espera.
+@export var posture_recovery_rate: float = 25.0
+@export var posture_recovery_delay: float = 1.0
+@export_group("")
+
+# --- CHOQUES ---
+@export_group("Choques")
+## Velocidad contra la superficie por debajo de la cual el golpe no cuenta.
+@export_range(1.0, 20.0, 0.5, "suffix:m/s") var collision_min_speed: float = 4.0
+## Un dash o una esquiva a toda velocidad se tratan como máximo a esta velocidad.
+@export_range(5.0, 40.0, 0.5, "suffix:m/s") var collision_cap_speed: float = 16.0
+@export_range(1.0, 30.0, 0.5, "suffix:m/s") var collision_trauma_min_speed: float = 8.0
+@export var collision_trauma_per_speed: float = 5.0
+@export_range(1.0, 30.0, 0.5, "suffix:m/s") var collision_wound_min_speed: float = 15.0
+@export var collision_wounds_per_speed: float = 6.0
+@export_range(0.0, 30.0, 0.5, "suffix:m/s") var collision_posture_min_speed: float = 3.5
+@export var collision_posture_per_speed: float = 10.0
+## Tiempo mínimo entre dos choques.
+@export_range(0.0, 2.0, 0.05, "suffix:s") var collision_cooldown: float = 0.5
+## Espera antes de confirmar un choque; un agarre o salto de pared lo anula.
+@export_range(0.0, 0.5, 0.01, "suffix:s") var collision_grace: float = 0.1
+@export_group("")
+
+# --- DAÑO POR CAÍDA ---
+@export_group("Daño por caída")
+## Por debajo de esta velocidad de impacto no hay trauma.
+@export_range(5.0, 40.0, 0.5, "suffix:m/s") var fall_trauma_min_speed: float = 10.0
+@export var fall_trauma_per_speed: float = 6.0
+## Por encima de esta velocidad la caída también causa heridas.
+@export_range(5.0, 40.0, 0.5, "suffix:m/s") var fall_wound_min_speed: float = 18.0
+@export var fall_wounds_per_speed: float = 8.0
+## La postura se pierde desde esta velocidad, en aterrizajes fuertes.
+@export_range(0.0, 40.0, 0.5, "suffix:m/s") var fall_posture_min_speed: float = 6.0
+@export var fall_posture_per_speed: float = 12.0
+## Fracción de las consecuencias que quedan si se amortigua con una rodada.
+@export_range(0.0, 1.0, 0.05) var rolled_landing_factor: float = 0.4
+@export_group("")
 
 # --- NODOS ---
 @onready var collision_shape = $CollisionShape3D
@@ -356,6 +406,32 @@ var _bhop_landing_queued: bool:
 
 # El depurador y las acciones comparten un solo saldo por personaje.
 var _stamina_pool := preload("res://scripts/player/stamina_pool.gd").new(max_stamina)
+## Atributos y su efecto sobre costos y recursos. Se reemplaza en _ready con los niveles del perfil.
+const CharacterStats = preload("res://scripts/stats/character_stats.gd")
+var stats := CharacterStats.new()
+var _base_max_stamina := 100.0
+const VitalityPool = preload("res://scripts/stats/vitality_pool.gd")
+## Trauma, heridas y conciencia. Reemplazado en _ready según el perfil.
+var vitality := VitalityPool.new(100.0)
+var _base_max_vitality := 100.0
+const PosturePool = preload("res://scripts/stats/posture_pool.gd")
+const FallImpact = preload("res://scripts/stats/fall_impact.gd")
+## Equilibrio. Reemplazado en _ready según el perfil.
+var posture := PosturePool.new(100.0)
+const CollisionImpact = preload("res://scripts/player/collision_impact.gd")
+const RagdollController = preload("res://scripts/ragdoll/ragdoll_controller.gd")
+var _ragdoll := RagdollController.new()
+var _collision := CollisionImpact.new()
+## Velocidad contra la pared del último choque confirmado (m/s).
+var last_collision_speed := 0.0
+## Un choque confirmado: velocidad contra la superficie (m/s).
+signal collided(speed: float)
+var _base_max_posture := 100.0
+## Velocidad de impacto de la última caída con aterrizaje fuerte (m/s).
+var last_fall_speed := 0.0
+var is_off_balance: bool:
+	get:
+		return posture.is_broken
 var stamina: float:
 	get:
 		return _stamina_pool.current
@@ -378,8 +454,27 @@ var wants_uncrouch: bool:
 		_stance.wants_uncrouch = value
 @export var crouch_jump_boost = 2.5
 
-func _spend_stamina(cost: float) -> bool:
-	return _stamina_pool.try_spend(cost, stamina_recover_delay)
+## Costo efectivo: el costo base (nivel 0) reducido por el dominio de la acción.
+func action_cost(base_cost: float, action: StringName = &"") -> float:
+	return base_cost * stats.cost_factor(action)
+
+func _spend_stamina(cost: float, action: StringName = &"") -> bool:
+	# Un personaje inconsciente o muerto no ejecuta acciones.
+	if not vitality.is_conscious() or posture.is_broken:
+		return false
+	return _stamina_pool.try_spend(action_cost(cost, action), stamina_recover_delay)
+
+## Daño recibido: trauma (golpes), heridas persistentes y sangrado por segundo.
+func take_damage(trauma_amount: float, wound_amount := 0.0, bleed_rate := 0.0) -> void:
+	vitality.take_damage(trauma_amount, wound_amount, bleed_rate)
+
+## Los máximos parten del perfil y crecen con los atributos.
+func _apply_stats() -> void:
+	max_stamina = _base_max_stamina * stats.max_stamina_multiplier()
+	stamina = minf(stamina, max_stamina)
+	vitality.wake_ratio = stats.wake_ratio()
+	vitality.set_max(_base_max_vitality * stats.vitality_multiplier())
+	posture.set_max(_base_max_posture * stats.posture_max_multiplier())
 
 func _is_running_for_stamina_recovery() -> bool:
 	if is_dashing or is_diving or is_prone or is_sliding or is_rolling or is_ledge_hanging or is_ledge_climbing or is_hard_landing:
@@ -420,9 +515,37 @@ func _ready():
 		speed_base = profile.walk_speed
 		print("PROFILE ACTIVO: walk_speed = ", profile.walk_speed)
 		max_stamina = profile.max_stamina
+		max_vitality = profile.max_vitality
+		max_posture = profile.max_posture
+	_base_max_stamina = max_stamina
+	_base_max_vitality = max_vitality
+	_base_max_posture = max_posture
+	stats = CharacterStats.new(profile.attribute_levels if profile else {})
+	stats.changed.connect(_apply_stats)
+	_apply_stats()
 	stamina = max_stamina
+	_ragdoll.name = "Ragdoll"
+	add_child(_ragdoll)
+	_ragdoll.setup($visuals/mixamo_base/Armature/Skeleton3D, animation_player)
+	vitality.state_changed.connect(_on_vitality_state_changed)
+
+## Al morir, el cuerpo pasa a ragdoll y el jugador deja de controlar al personaje.
+func _on_vitality_state_changed(new_state: int) -> void:
+	if new_state != VitalityPool.State.DEAD:
+		return
+	print("[Ragdoll] muerte detectada")
+	collision_shape.set_deferred("disabled", true)
+	set_physics_process(false)
+	set_process_input(false)
+	_ragdoll.start(velocity)
+
 
 func _input(event):
+	# DEBUG: K mata al personaje para probar el ragdoll.
+	if OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_K:
+		print("[Ragdoll] K: matando (vitalidad máx. %.1f)" % vitality.max_vitality)
+		vitality.take_damage(0.0, vitality.max_vitality)
+		return
 	var yaw := _camera_controller.handle_input(event, movement_input.uses_device_input, mouse_sensitivity, not is_ledge_hanging and not is_ledge_climbing)
 	if yaw != 0.0:
 		rotate_y(yaw)
@@ -528,7 +651,7 @@ func _register_dodge_tap(action: StringName) -> void:
 	_dash.input.register_tap(action, double_tap_window, can_queue)
 
 func _start_dodge(action: StringName, delta: float) -> void:
-	if not _spend_stamina(dodge_stamina_cost):
+	if not _spend_stamina(dodge_stamina_cost, &"dodge"):
 		return
 	velocity = _dash.start_dodge(action, global_basis, get_gravity(), dodge_speed, dodge_duration, delta)
 	if animation_player and active_model_animation == "runtime/dodge_" + action.trim_prefix("move_"):
@@ -570,6 +693,8 @@ func _update_dash(delta: float) -> void:
 func start_dash():
 	# Guarda: si no estamos en el suelo, no hacemos nada
 	if not is_on_floor() or is_prone or is_diving:
+		return
+	if not _spend_stamina(dash_stamina_cost, &"dash"):
 		return
 	_stop_slide()
 	_stop_roll()
@@ -622,10 +747,15 @@ func _physics_process(delta):
 	_jump.tick(delta)
 	_update_recent_sprint(delta)
 
-	var rate := stamina_recover_rate
+	var rate := stamina_recover_rate * stats.stamina_recovery_multiplier()
 	if stamina_recover_timer <= 0.0 and _is_running_for_stamina_recovery():
 		rate *= running_stamina_recover_multiplier
 	_stamina_pool.tick(delta, rate, max_stamina)
+	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())
+	posture.tick(delta, posture_recovery_rate * stats.posture_recovery_multiplier())
+	var collision_speed := _collision.advance(delta)
+	if collision_speed > 0.0:
+		_apply_collision_impact(collision_speed)
 
 	if _update_hard_landing(delta):
 		update_animation_parameters(delta)
@@ -680,7 +810,9 @@ func _physics_process(delta):
 
 	# move_and_slide borra la velocidad vertical al tocar el suelo.
 	var falling_speed := -velocity.dot(up_direction) if not is_on_floor() else 0.0
+	var pre_move_velocity := velocity
 	move_and_slide()
+	_collision.scan(self, pre_move_velocity, collision_min_speed, collision_cap_speed, collision_cooldown, collision_grace)
 	# Al terminar el arco puede quedar el margen de colisión entre los pies y el suelo.
 	# Resolver ese contacto ahora para que no abra una ventana de bhop un paso después.
 	if is_dodging and is_zero_approx(dash_timer) and not is_on_floor() and velocity.y <= 0.0:
@@ -697,11 +829,12 @@ func _physics_process(delta):
 	_air.advance_step(delta, is_on_floor())
 	# Se usa el contacto de este mismo paso físico, no el del paso anterior.
 	handle_landing_detection(delta)
+	_apply_fall_impact(falling_speed)
 	_try_hard_landing(falling_speed)
 	_landing.advance_roll_window(delta, is_on_floor())
 	if _bhop_landing_queued and is_on_floor():
 		_bhop_landing_queued = false
-		if bhop_enabled and bhop_window_active and movement_input.is_held(&"sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= bhop_stamina_cost:
+		if bhop_enabled and bhop_window_active and movement_input.is_held(&"sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"):
 			if movement_input.is_held(&"jump"):
 				# Espacio sigue pulsado al aterrizar: puede ser una carga; se decide al soltar.
 				_begin_sprint_jump_pending(_bhop._bhop_queued_timing)
@@ -720,7 +853,7 @@ func _try_wall_jump() -> bool:
 	if _wall._wall_jump_control_remaining > 0.0 or (_stance.tween and _stance.tween.is_running()):
 		return false
 	var wall := _find_wall_jump_surface()
-	if wall.is_empty() or not _spend_stamina(jump_stamina_cost):
+	if wall.is_empty() or not _spend_stamina(jump_stamina_cost, &"jump"):
 		return false
 	var incoming := velocity
 	_reset_air_movement()
@@ -786,7 +919,7 @@ func try_bunny_hop():
 		handle_normal_jump_start()
 		return
 
-	if stamina < bhop_stamina_cost:
+	if stamina < action_cost(bhop_stamina_cost, &"bunny_hop"):
 		# Sin stamina: salto normal sin boost
 		handle_normal_jump_start()
 		return
@@ -822,7 +955,7 @@ func get_bhop_timing() -> String:
 	return _bhop.timing(is_on_floor(), _bhop_settings())
 
 func execute_bunny_hop(timing: String):
-	if not _spend_stamina(bhop_stamina_cost):
+	if not _spend_stamina(bhop_stamina_cost, &"bunny_hop"):
 		return
 	var launch := _bhop.launch(timing, movement_input.get_move_vector(), movement_input.is_held(&"sprint"), transform.basis, get_gravity(), _bhop_settings(), velocity)
 	velocity = launch.velocity
@@ -841,7 +974,7 @@ func play_bhop_feedback(timing: String):
 func handle_normal_jump_start():
 	if is_diving or is_prone:
 		return
-	if is_on_floor() and stamina < jump_stamina_cost:
+	if is_on_floor() and stamina < action_cost(jump_stamina_cost, &"jump"):
 		return
 	_stop_slide()
 	_stop_roll()
@@ -851,7 +984,7 @@ func handle_normal_jump_start():
 	if is_on_floor():
 		if is_crouching:
 			# Crouch Jump: saltar agachado
-			if not _spend_stamina(jump_stamina_cost):
+			if not _spend_stamina(jump_stamina_cost, &"jump"):
 				return
 			is_crouch_jumping = true
 			velocity.y = jump_base_force * 0.9
@@ -877,7 +1010,7 @@ func handle_jump_charge(delta):
 		if _jump.sprint_pending:
 			# Toque corto: ejecutar el salto de sprint / bunny hop.
 			_jump.sprint_pending = false
-			if movement_input.is_held(&"sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= bhop_stamina_cost:
+			if movement_input.is_held(&"sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"):
 				is_charging = false
 				jump_charge = 0.0
 				execute_bunny_hop(_jump.sprint_timing)
@@ -892,7 +1025,7 @@ func handle_jump_charge(delta):
 		jump_charge = 0.0
 
 func release_jump_charge():
-	var released := _jump.release(velocity, transform.basis, movement_input.get_move_vector(), _stamina_pool, jump_stamina_cost, charged_jump_stamina_cost, stamina_recover_delay, jump_base_force, speed_base, profile)
+	var released := _jump.release(velocity, transform.basis, movement_input.get_move_vector(), _stamina_pool, action_cost(jump_stamina_cost, &"jump"), action_cost(charged_jump_stamina_cost, &"charged_jump"), stamina_recover_delay, jump_base_force, speed_base, profile)
 	if not released.accepted:
 		return
 	velocity = released.velocity
@@ -1131,6 +1264,32 @@ func _anticipates_hard_landing(window: float) -> bool:
 
 func _landing_roll_direction() -> Vector2:
 	return _landing.roll_direction(movement_input.get_move_vector(), global_basis, velocity)
+
+## Daño y pérdida de postura al chocar contra una pared u obstáculo. Un agarre de
+## cornisa o un salto de pared durante la espera lo anulan: son contactos buscados.
+func _apply_collision_impact(speed: float) -> void:
+	if is_ledge_hanging or is_ledge_climbing or _wall._wall_jump_control_remaining > 0.0 or _wall._wall_jump_animation_remaining > 0.0:
+		return
+	last_collision_speed = speed
+	var impact := FallImpact.evaluate(speed, collision_trauma_min_speed, collision_trauma_per_speed, collision_wound_min_speed, collision_wounds_per_speed, collision_posture_min_speed, collision_posture_per_speed)
+	if impact.trauma > 0.0 or impact.wounds > 0.0:
+		take_damage(impact.trauma, impact.wounds)
+	posture.lose(impact.posture, posture_recovery_delay)
+	collided.emit(speed)
+
+## Daño y pérdida de postura al aterrizar. Debe evaluarse antes de _try_hard_landing,
+## porque la rodada reinicia la ventana de amortiguación.
+func _apply_fall_impact(falling_speed: float) -> void:
+	if not is_on_floor() or falling_speed < hard_landing_min_speed:
+		return
+	last_fall_speed = falling_speed
+	var factor := stats.fall_damage_factor()
+	if not is_zero_approx(_landing.roll_time_left):
+		factor *= rolled_landing_factor
+	var impact := FallImpact.evaluate(falling_speed, fall_trauma_min_speed, fall_trauma_per_speed, fall_wound_min_speed, fall_wounds_per_speed, fall_posture_min_speed, fall_posture_per_speed, factor)
+	if impact.trauma > 0.0 or impact.wounds > 0.0:
+		take_damage(impact.trauma, impact.wounds)
+	posture.lose(impact.posture, posture_recovery_delay)
 
 func _try_hard_landing(falling_speed: float) -> void:
 	if not is_on_floor() or falling_speed < hard_landing_min_speed or is_diving or is_prone:
