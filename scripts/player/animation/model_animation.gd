@@ -11,7 +11,6 @@ const GAIT_PHASE_OFFSETS := {
 	"jump_charge_run": 0.2833333, "jump_charge_run_backwards": 0.2833333,
 	"jump_charge_strafe_left": 0.0, "jump_charge_strafe_right": 0.5,
 	"crouch_walk": 0.0, "crouch_walk_backwards": 0.0, "crouch_run": 0.2833333, "crouch_run_backwards": 0.2833333,
-	"prone_crawl": 0.0,
 	"strafe_left": 0.0, "strafe_right": 0.5,
 	"crouch_strafe_left": 0.0, "crouch_strafe_right": 0.5,
 }
@@ -79,6 +78,7 @@ class Frame extends RefCounted:
 	var anticipates_landing: bool
 	var landing_time: float
 
+var _prone_turn := preload("res://scripts/player/animation/prone_turn.gd").new()
 var animation_player: AnimationPlayer
 var active_model_animation: String = ""
 var anim_speed_scale: float = 1.0
@@ -87,6 +87,10 @@ var _moving_backwards: bool = false
 var _strafe_direction: int = 0
 var _diagonal_direction: int = 0
 var _jedi_visual_hold: float = 0.0
+
+func setup(animations: AnimationPlayer, rig: Skeleton3D) -> void:
+	animation_player = animations
+	_prone_turn.setup(animations, rig)
 
 func update_direction(velocity: Vector3, basis: Basis, h_speed: float) -> void:
 	# Dirección local del desplazamiento, también válida con la cámara girada.
@@ -151,10 +155,10 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		clip_name = "ledge_reach"
 	elif f.is_jedi_sprinting or _jedi_visual_hold > 0.0:
 		clip_name = "jedi_sprint"
-	elif f.is_prone and f._dive_lie_active:
-		clip_name = f._dive_lying_clip
 	elif f.is_prone:
-		clip_name = "prone_crawl" if f.grounded and h_speed > 0.1 else "prone"
+		clip_name = f._dive_lying_clip if f._dive_lie_active else "prone"
+		if f.grounded and h_speed > 0.1:
+			clip_name += "_crawl"
 	elif not f.grounded:
 		clip_name = "jump" if f.vertical_speed > 0.15 else "fall"
 		# Bajar los pies justo antes del apoyo, sin empezar a rodar en el aire.
@@ -200,13 +204,23 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 			if clip_name in REVERSED_GAITS:
 				next_phase = -next_phase
 			next_time = fposmod(next_phase, 1.0) * animation_player.get_animation(animation_name).length
-		animation_player.play(animation_name, _animation_blend_time(f, previous_clip, clip_name))
+		var blend := _animation_blend_time(f, previous_clip, clip_name)
+		if _prone_turn.begin(previous_clip, clip_name):
+			# El giro mezcla desde la pose visible después de evaluar el nuevo clip.
+			blend = 0.0
+		animation_player.play(animation_name, blend)
 		if next_time >= 0.0:
 			# Sin aplicar la pose de golpe: se conserva la mezcla con el clip saliente.
 			animation_player.seek(next_time, false)
 		active_model_animation = animation_name
 
 func _update_playback(f: Frame, clip_name: String, animation_name: String, previous_clip: String, h_speed: float, delta: float) -> void:
+	if clip_name.begins_with("prone") and clip_name.ends_with("_crawl"):
+		# El ciclo sigue la velocidad real y se recorre al revés al retroceder.
+		anim_speed_scale = clampf(h_speed / maxf(f.prone_speed, 0.1), 0.5, 1.8)
+		animation_player.speed_scale = -anim_speed_scale if _moving_backwards else anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
 	if clip_name.begins_with("ledge_shimmy_"):
 		var length := animation_player.get_animation(animation_name).length
 		anim_speed_scale = absf(f.shimmy_rate) * length
@@ -292,8 +306,6 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 			target_speed = f.speed_run
 		elif clip_name.begins_with("crouch_"):
 			target_speed = f.crouch_speed
-		elif clip_name == "prone_crawl":
-			target_speed = f.prone_speed
 		var minimum_scale := (0.5 if clip_name in ["crouch_run", "crouch_run_backwards"] else 0.75) * minf(f.slope_multiplier, 1.0)
 		target_scale = clampf(h_speed / maxf(target_speed, 0.1), minimum_scale, 1.8)
 	if GAIT_PHASE_OFFSETS.has(clip_name):
@@ -348,7 +360,7 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 		# El último cuadro de la subida es la pose inicial de idle en el destino.
 		return 0.0
 	if previous_clip.begins_with("prone_s") or next_clip.begins_with("prone_s"):
-		# Girar entre boca abajo, de lado y boca arriba sin saltos.
+		# Entrada o salida de una postura tumbada desde otra acción.
 		return 0.22
 	if next_clip.begins_with("dive"):
 		return 0.08

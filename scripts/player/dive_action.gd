@@ -97,14 +97,12 @@ func lying_clip_for_view(current: String, body_yaw: float, settings: Settings) -
 
 # Mantener el modelo en la dirección del lanzamiento aunque el jugador gire la cámara.
 
-func update_body_yaw(visuals: Node3D, body_yaw: float, moving: bool, is_prone: bool, grounded: bool, is_crouching: bool, wall_animation_remaining: float, wall_model_yaw: float, delta: float) -> void:
+func update_body_yaw(visuals: Node3D, body_yaw: float, is_prone: bool, grounded: bool, is_crouching: bool, wall_animation_remaining: float, wall_model_yaw: float, delta: float) -> void:
 	if not is_diving:
-		# Levantarse o arrastrarse orienta el cuerpo con la cámara.
-		if not is_prone or moving:
+		# WASD desplaza el cuerpo sin cambiar el eje sobre el que gira al mirar.
+		if not is_prone:
 			_dive_lie_active = false
 		elif not _dive_lie_active and grounded:
-			# Quieto en prone (con o sin zambullida): el cuerpo queda fijo donde está y
-			# mirar alrededor lo hace girar sobre los hombros en vez de rotar todo el cuerpo.
 			_dive_lie_active = true
 			_dive_body_yaw = wrapf(body_yaw + visuals.rotation.y, -PI, PI)
 			_dive_lying_clip = "prone"

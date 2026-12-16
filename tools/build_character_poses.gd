@@ -75,7 +75,7 @@ const LYING_SUPINE_HIP_CLEARANCE := 0.12
 const LYING_SIDE_TORSO_LIFT := 10.0
 const LYING_SUPINE_CURL := 40.0
 const LYING_AIM_REACH := 0.50
-const LYING_AIM_REACH_SUPINE := 0.55
+const LYING_AIM_REACH_SUPINE := 0.465
 const LYING_AIM_HEIGHT_SUPINE := 0.20
 
 func bound_time(i: int) -> float:
@@ -114,9 +114,14 @@ func pose_lying(kind: String, t: float, duration: float):
 	for i in range(skeleton.get_bone_count()):
 		skeleton.set_bone_pose_position(i, base_pose[i].origin)
 		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
-	var roll: float = LYING_ROLLS[kind]
-	var supine := kind == "prone_supine"
-	var breath := sin(TAU * t / duration) * 0.6
+	var pose_name := kind.trim_suffix("_crawl")
+	var roll: float = LYING_ROLLS[pose_name]
+	var supine := pose_name == "prone_supine"
+	var crawling := kind.ends_with("_crawl")
+	var phase := TAU * t / duration
+	var breath := sin(phase) * 0.6
+	var effort := sin(phase) if crawling else 0.0
+	var push := effort * effort
 	var hips := skeleton.find_bone("mixamorig_Hips")
 	# Tumbar el cuerpo a lo largo de +Z y girarlo sobre ese eje.
 	rotate_world("Hips", 90.0)
@@ -135,11 +140,19 @@ func pose_lying(kind: String, t: float, duration: float):
 		rotate_world_axis("Spine1", Vector3.BACK, -signf(roll) * LYING_SIDE_TORSO_LIFT + breath)
 		rotate_world_axis("Neck", Vector3.BACK, -signf(roll) * 14.0)
 		rotate_world_axis("Head", Vector3.BACK, -signf(roll) * 8.0)
+	if crawling:
+		# Contrapeso del torso cuando se recoge una pierna para el siguiente apoyo.
+		rotate_world_axis("Spine1", Vector3.UP, 5.0 * effort)
+		rotate_world_axis("Spine2", Vector3.BACK, 3.0 * effort)
+		rotate_world_axis("Neck", Vector3.UP, -4.0 * effort)
 	# Apoyar en el piso: la cadera del lado de abajo queda a LYING_HIP_CLEARANCE.
 	var down_side := "Right" if roll > 0.0 else "Left"
 	var support_y: float = world_pos(down_side + "UpLeg").y if not supine else (world_pos("LeftUpLeg").y + world_pos("RightUpLeg").y) * 0.5
 	var hips_target := LYING_SUPINE_HIP_CLEARANCE if supine else LYING_HIP_CLEARANCE
 	skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * Vector3(0.0, hips_target - support_y, 0.0))
+	if crawling:
+		var sway := Vector3(0.018 * effort, 0.022 * push, 0.0) if supine else Vector3(0.0, 0.015 * push, 0.022 * effort)
+		skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + skeleton.global_basis.inverse() * sway)
 	var shoulders := (world_pos("LeftArm") + world_pos("RightArm")) * 0.5
 	var aim: Vector3
 	if supine:
@@ -152,22 +165,43 @@ func pose_lying(kind: String, t: float, duration: float):
 		var leg_length := hip_joint.distance_to(world_pos(side + "Leg")) + world_pos(side + "Leg").distance_to(world_pos(side + "Foot"))
 		var foot: Vector3
 		var knee_pole: Vector3
+		# Medio ciclo de apoyo y medio de recobro, en oposición entre ambos pies.
+		var stride := side_sign * cos(phase) if crawling else 0.0
+		var recovery := maxf(0.0, -side_sign * effort)
 		if supine:
-			foot = Vector3(side_sign * 0.17, 0.11, hip_joint.z - leg_length * 0.97)
-			knee_pole = Vector3.UP
+			# Al rotar 180 grados, la izquierda anatómica queda en -X del rig.
+			var extension := 0.73 if crawling else 0.91
+			foot = Vector3(-side_sign * 0.155, 0.078 + 0.065 * recovery, hip_joint.z - leg_length * extension - 0.17 * stride)
+			knee_pole = Vector3(-side_sign * 0.12, 1.0, 0.0)
 		elif side == down_side:
 			# Pierna de abajo estirada.
-			foot = Vector3(hip_joint.x, 0.09, hip_joint.z - leg_length * 0.96)
+			foot = Vector3(hip_joint.x, 0.12, hip_joint.z - leg_length * 0.96)
 			knee_pole = look
 		else:
 			# Pierna de arriba flexionada, con la rodilla hacia el pecho y el pie apoyado por detrás.
 			foot = Vector3(hip_joint.x + look.x * 0.10, 0.10, hip_joint.z - leg_length * 0.78)
 			knee_pole = look + Vector3(0.0, 0.0, 0.3)
+		if crawling and not supine:
+			foot += look * (0.135 * stride) + Vector3(0.0, 0.045 * recovery, 0.07 * (1.0 - stride))
 		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, knee_pole)
-		# Manos juntas al frente, como apuntando; la de abajo un poco más baja.
-		var hand := aim + Vector3(side_sign * 0.035, 0.0, 0.0) if supine else aim + Vector3(0.0, (0.035 if side != down_side else -0.035), 0.0)
-		var elbow_pole := Vector3(side_sign, -0.2, -0.4).normalized() if supine else (Vector3.DOWN + Vector3(0.0, 0.0, -0.6)).normalized()
+		# Cada mano sigue su hombro, también en decúbito supino.
+		var hand: Vector3
+		var elbow_pole: Vector3
+		if supine:
+			# Recoger la mano al levantar la rodilla de ese mismo lado.
+			var tuck := 0.5 * (1.0 - stride) if crawling else 0.0
+			hand = aim + Vector3(-side_sign * 0.135, 0.05 * tuck, 0.095 * tuck)
+			elbow_pole = Vector3(-side_sign, -0.8, 0.0).normalized()
+		else:
+			hand = aim + Vector3(0.0, 0.07 if side != down_side else -0.07, 0.025 * side_sign)
+			if crawling:
+				hand += look * (-0.055 + 0.055 * stride) + Vector3.UP * (0.04 * recovery)
+			elbow_pole = Vector3(0.0, -0.32, -0.9).normalized()
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, elbow_pole)
+		# Alinear los dedos con la mirada, sin que vuelvan a cruzarse al doblar el codo.
+		var fingers := world_pos(side + "Hand").direction_to(world_pos(side + "HandMiddle3"))
+		var pointing := Vector3(-0.1 * side_sign, 0.24, -1.0).normalized() if supine else look
+		set_world_rotation(side + "Hand", (Quaternion(fingers, pointing) * world_rotation(side + "Hand")).normalized())
 		# Pies: boca arriba con los dedos hacia arriba; de lado, empeine estirado y girado con el cuerpo.
 		var foot_turn := Quaternion(Vector3.RIGHT, deg_to_rad(-80.0)) if supine else Quaternion(Vector3.BACK, deg_to_rad(roll)) * Quaternion(Vector3.RIGHT, deg_to_rad(PRONE_FOOT_PLANTAR_DEGREES))
 		set_world_rotation(side + "Foot", (foot_turn * base_rotations[side + "Foot"]).normalized())
@@ -716,7 +750,7 @@ func pose(kind: String, t: float, duration: float):
 	if MOVING_CHARGE_BASE_GAITS.has(kind):
 		pose_moving_jump_charge(kind, t, duration)
 		return
-	if LYING_ROLLS.has(kind):
+	if LYING_ROLLS.has(kind.trim_suffix("_crawl")):
 		pose_lying(kind, t, duration)
 		return
 	if kind == "walking_backwards":
@@ -1038,7 +1072,10 @@ func build():
 	elif jedi_only:
 		kinds = ["jedi_sprint"]
 	elif prone_only:
-		kinds = ["prone", "prone_crawl", "prone_side_left", "prone_side_right", "prone_supine"]
+		kinds = ["prone", "prone_crawl"]
+		for lying_pose in LYING_ROLLS:
+			kinds.append(lying_pose)
+			kinds.append(lying_pose + "_crawl")
 	elif slide_only:
 		kinds = ["crouch_run", "slide"]
 	elif roll_only:
@@ -1053,6 +1090,7 @@ func build():
 			skeleton.reset_bone_poses()
 		var clip: Animation = source.duplicate()
 		clip.resource_name = kind
+		var lying_crawl := kind.begins_with("prone_s") and kind.ends_with("_crawl")
 		var shimmy := kind.begins_with("ledge_shimmy_")
 		var wall_jump := kind.begins_with("wall_jump_")
 		var air_flip := AIR_FLIP_AXES.has(kind)
@@ -1060,6 +1098,8 @@ func build():
 			clip.length = 0.30
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
+		elif lying_crawl:
+			clip.length = 1.0
 		elif shimmy:
 			clip.length = 0.60
 		elif wall_run_only:
@@ -1084,7 +1124,7 @@ func build():
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if dodge_only or wall_run_only or shimmy or kind in ["roll_left", "roll_right", "roll_back"]:
+		if dodge_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1100,7 +1140,7 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if diagonal_only or roll_only or dodge_only or wall_run_only or shimmy:
+		if diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind.begins_with("prone_s"):
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)

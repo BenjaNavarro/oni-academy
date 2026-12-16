@@ -13,6 +13,12 @@ Las mecánicas actuales incluyen:
 
 La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
 
+## Movimiento tumbado
+
+Pulsa **Z** una vez para tumbarte y otra vez para levantarte. Al soltar la tecla conservas la postura. Si el techo es bajo, el personaje se agacha o permanece tumbado según el espacio disponible.
+
+Mueve el mouse para girar sobre un costado o quedar boca arriba. **WASD** desplaza al personaje en relación con la vista sin cambiar su postura. Con **S** puedes retroceder sobre la espalda. **Z en el aire** y **Espacio + Z** siguen lanzando la zambullida. Al aterrizar puedes levantarte con **Z** o **Espacio**.
+
 ## Rodada lateral en carrera
 
 Corre de lado con **Shift + A** o **Shift + D** y pulsa **C** al superar la velocidad de marcha. El personaje rueda de costado con el pecho al frente. El impulso comienza a **5,72 m/s** y el giro dura **0,60 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.

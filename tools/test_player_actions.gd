@@ -233,6 +233,9 @@ func _run() -> void:
 	await dispose(world)
 	if not baseline:
 		await test_ledge_shimmy()
+		await test_prone_turn()
+		await test_prone_crawl()
+		await test_prone_inputs()
 	print("Pruebas de acciones. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
 
@@ -295,4 +298,157 @@ func test_ledge_shimmy() -> void:
 			for frame in 8:
 				await physics_frame
 			check(not p.is_ledge_hanging and p.velocity.y < 0.0, "S suelta la cornisa en movimiento")
+		await dispose(world)
+
+func _joint_position(rig: Skeleton3D, joint: String) -> Vector3:
+	return rig.global_transform * rig.get_bone_global_pose(rig.find_bone("mixamorig_" + joint)).origin
+
+func _hip_angle(rig: Skeleton3D) -> float:
+	var axis := _joint_position(rig, "RightUpLeg") - _joint_position(rig, "LeftUpLeg")
+	return atan2(axis.y, axis.x)
+
+func test_prone_turn() -> void:
+	var world := fixture()
+	var p = world.get_node("Player")
+	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	for frame in 6:
+		await physics_frame
+	_tap_prone(p)
+	for frame in 36:
+		await physics_frame
+	var origin: Vector3 = p.position
+	# Probar la trayectoria visible, no solo el nombre de la animación final.
+	for direction in [-1, 1]:
+		var side := "runtime/prone_side_left" if direction < 0 else "runtime/prone_side_right"
+		var clips := [side, "runtime/prone_supine", side, "runtime/prone"]
+		for step in 4:
+			var degrees: int = [90, 180, 90, 0][step] * direction
+			var previous := _hip_angle(rig)
+			var travel := 0.0
+			var lowest := INF
+			p.rotation.y = deg_to_rad(degrees)
+			for frame in 22:
+				await physics_frame
+				var angle := _hip_angle(rig)
+				travel += absf(angle_difference(previous, angle))
+				previous = angle
+				for joint in ["LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"]:
+					lowest = minf(lowest, _joint_position(rig, joint).y - p.global_position.y)
+			check(p.active_model_animation == clips[step], "Postura tumbada según la mirada: " + str(degrees))
+			check(absf(rad_to_deg(travel) - 90.0) < 8.0, "Giro corto sobre el hombro: " + str(rad_to_deg(travel)))
+			check(lowest > 0.0, "Las extremidades no atraviesan el piso: " + str(lowest))
+	# Invertir a media vuelta debe continuar desde la pose que ya estaba en pantalla.
+	p.rotation.y = -PI * 0.5
+	for frame in 7:
+		await physics_frame
+	var halfway := _hip_angle(rig)
+	p.rotation.y = 0.0
+	await physics_frame
+	check(absf(angle_difference(halfway, _hip_angle(rig))) < deg_to_rad(15.0), "Invertir la mirada sin salto de pose")
+	for frame in 20:
+		await physics_frame
+	check(p.position.is_equal_approx(origin) and p.is_prone and absf(_hip_angle(rig)) < deg_to_rad(5.0), "Vuelve boca abajo sin desplazarse")
+	p.movement_input.move = Vector2.UP
+	for frame in 12:
+		await physics_frame
+	check(p.active_model_animation == "runtime/prone_crawl", "Puede arrastrarse después de girar")
+	_tap_prone(p)
+	p.movement_input.move = Vector2.ZERO
+	for frame in 18:
+		await physics_frame
+	check(not p.is_prone, "Puede levantarse después de girar")
+	await dispose(world)
+
+func _tap_prone(p: CharacterBody3D) -> void:
+	p.movement_input.action_pressed.emit(&"prone")
+	p.movement_input.action_released.emit(&"prone")
+
+func test_prone_crawl() -> void:
+	var world := fixture()
+	var p = world.get_node("Player")
+	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	for frame in 6:
+		await physics_frame
+	_tap_prone(p)
+	for frame in 30:
+		await physics_frame
+	check(p.is_prone and not p.movement_input.is_held(&"prone"), "Un toque de Z mantiene la postura")
+	var poses := {0: "prone", 90: "prone_side_right", 180: "prone_supine", -90: "prone_side_left"}
+	for degrees in poses:
+		p.rotation.y = deg_to_rad(degrees)
+		for frame in 20:
+			await physics_frame
+		var rest := "runtime/" + str(poses[degrees])
+		var body_axis: Vector3 = p.visuals.global_basis.z
+		var roll := _hip_angle(rig)
+		for direction in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
+			var start: Vector3 = p.position
+			p.movement_input.move = direction
+			var min_gap := INF
+			var stable := true
+			for frame in 48:
+				await physics_frame
+				stable = stable and absf(angle_difference(roll, _hip_angle(rig))) < deg_to_rad(12.0)
+				if degrees == 180:
+					for joint in ["Hand", "HandMiddle3", "Foot"]:
+						var across := _joint_position(rig, "Left" + joint) - _joint_position(rig, "Right" + joint)
+						min_gap = minf(min_gap, across.x)
+			var expected: Vector3 = p.global_basis * Vector3(direction.x, 0, direction.y)
+			check((p.position - start).dot(expected) > 0.4, "Desplazamiento relativo a la vista en " + rest)
+			check(stable and p.visuals.global_basis.z.dot(body_axis) > 0.999 and p.active_model_animation == rest + "_crawl", "Conserva orientación y postura en " + rest)
+			if degrees == 180:
+				check(min_gap > 0.18, "Manos, dedos y pies separados boca arriba")
+			p.movement_input.move = Vector2.ZERO
+			# A velocidad plena, la inercia de suelo tarda medio segundo en disiparse.
+			for frame in 48:
+				await physics_frame
+			check(p.get_horizontal_speed() < 0.01 and p.active_model_animation == rest, "Reposo en la misma postura: " + rest)
+	# Girar con el mouse mientras se retrocede tampoco obliga a soltar la dirección.
+	p.movement_input.move = Vector2.DOWN
+	for frame in 20:
+		await physics_frame
+	p.rotation.y = PI
+	for frame in 32:
+		await physics_frame
+	check(p.active_model_animation == "runtime/prone_supine_crawl" and absf(_hip_angle(rig)) > 2.9, "Puede girar a la espalda en movimiento")
+	p.movement_input.move = Vector2.ZERO
+	_tap_prone(p)
+	for frame in 18:
+		await physics_frame
+	check(not p.is_prone and not p.is_crouching, "El segundo toque de Z levanta")
+	await dispose(world)
+	world = fixture()
+	p = world.get_node("Player")
+	for frame in 6:
+		await physics_frame
+	_tap_prone(p)
+	for frame in 20:
+		await physics_frame
+	box(world, Vector3(0, 1.1, 0), Vector3(3, 0.2, 3))
+	for frame in 2:
+		await physics_frame
+	_tap_prone(p)
+	check(p.is_prone, "Z no permite atravesar un techo bajo")
+	await dispose(world)
+
+func test_prone_inputs() -> void:
+	for mode in ["z_first", "jump_first", "air"]:
+		var world := fixture(Vector3(0, 1.5, 0) if mode == "air" else Vector3(0, 0.01, 0))
+		var p = world.get_node("Player")
+		var input = p.movement_input
+		for frame in 6:
+			await physics_frame
+		if mode == "jump_first":
+			input.held.assign([&"jump"])
+			input.action_pressed.emit(&"jump")
+		_tap_prone(p)
+		if mode == "z_first":
+			input.action_pressed.emit(&"jump")
+		input.held.clear()
+		check(p.is_diving, "Se conserva la zambullida: " + mode)
+		for frame in 115:
+			await physics_frame
+		check(p.is_prone and not p.is_diving and p.is_on_floor(), "Permanece tumbado al aterrizar: " + mode)
+		_tap_prone(p)
+		check(not p.is_prone and not p.is_diving, "Z levanta tras la zambullida: " + mode)
 		await dispose(world)

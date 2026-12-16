@@ -324,8 +324,6 @@ var is_diving: bool:
 var dive_cooldown: float:
 	get:
 		return _dive.dive_cooldown
-# Prone quieto: el modelo queda fijo (en la dirección del lanzamiento tras una zambullida) y gira sobre los hombros según la mirada.
-# Tras la zambullida se queda en prone sin mantener Z; Espacio lo levanta.
 
 var dash_timer: float:
 	get:
@@ -521,7 +519,7 @@ func _ready():
 	_camera_controller.setup(self, camera_mount, camera_arm, player_camera, get_rid())
 	floor_snap_length = slope_floor_snap
 	PoseLibrary.install(animation_player, animation_tree)
-	_model_animation.animation_player = animation_player
+	_model_animation.setup(animation_player, $visuals/mixamo_base/Armature/Skeleton3D)
 	_traversal.setup(self, collision_shape)
 	_ledge.setup(self, collision_shape, animation_player, _traversal, _reset_air_movement, _on_ledge_climb_finished)
 	_turn_in_place.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
@@ -606,6 +604,11 @@ func _on_action_pressed(action: StringName) -> void:
 	# Espacio + Z en cualquier orden, incluso si se pulsan con una breve separación.
 	var jump_pressed: bool = action == &"jump"
 	var prone_pressed: bool = action == &"prone"
+	# Una pulsación de Z cambia la postura. Soltar la tecla no afecta el estado.
+	if prone_pressed and is_prone:
+		if not is_diving and is_on_floor():
+			_stand_up_from_prone()
+		return
 	# Tumbado tras una zambullida: Espacio solo levanta (sin saltar ni encadenar otra zambullida).
 	if jump_pressed and _dive._prone_locked and not is_diving:
 		if is_on_floor():
@@ -616,7 +619,11 @@ func _on_action_pressed(action: StringName) -> void:
 		if combo_active and _start_dive():
 			return
 		# Z durante un salto (p. ej. corriendo y saltando): lanzarse sin exigir Espacio a la vez.
-		if prone_pressed and not is_on_floor() and not is_prone and _start_dive():
+		if prone_pressed:
+			if is_on_floor():
+				_enter_prone()
+			else:
+				_start_dive()
 			return
 
 	# --- CROUCH ---
@@ -777,7 +784,7 @@ func _lying_clip_for_view(current: String) -> String:
 	return _dive.lying_clip_for_view(current, rotation.y, _dive_settings())
 
 func _update_dive_body_yaw(delta: float) -> void:
-	_dive.update_body_yaw(visuals, rotation.y, movement_input.get_move_vector() != Vector2.ZERO, is_prone, is_on_floor(), is_crouching, _wall._wall_jump_animation_remaining, _wall._wall_jump_model_yaw, delta)
+	_dive.update_body_yaw(visuals, rotation.y, is_prone, is_on_floor(), is_crouching, _wall._wall_jump_animation_remaining, _wall._wall_jump_model_yaw, delta)
 
 func _physics_process(delta):
 	# Algunas fuentes de entrada solo informan que se soltó Espacio durante el paso de física.
@@ -825,7 +832,6 @@ func _physics_process(delta):
 		velocity += get_gravity() * delta
 	velocity = _dive.advance_flight(velocity, delta, dive_duration, dive_speed)
 
-	_update_prone_state()
 	_update_slide_state(delta)
 	_update_roll_state(delta)
 	_update_air_flip_state(delta)
@@ -1281,40 +1287,24 @@ func apply_crouch(crouched: bool):
 func _apply_stance(height: float, center_y: float, camera_y: float) -> void:
 	_stance.apply(height, center_y, camera_y)
 
-func _update_prone_state() -> void:
-	if is_diving:
-		return
-	if movement_input.is_held(&"prone"):
-		if not is_prone:
-			# Z en el aire lanza la zambullida, sin importar si este paso llegó antes que _input.
-			if not is_on_floor() and _start_dive():
-				return
-			is_prone = true
-			_stop_slide()
-			_stop_roll()
-			_stop_air_flip()
-			_air.running_step = false
-			is_crouching = false
-			wants_uncrouch = false
-			is_dashing = false
-			is_charging = false
-			is_crouch_jumping = false
-			jump_charge = 0.0
-			bhop_speed_bonus = 0.0
-			bhop_chain_count = 0
-			if is_on_floor():
-				var horizontal_velocity := Vector2(velocity.x, velocity.z).limit_length(prone_speed)
-				velocity.x = horizontal_velocity.x
-				velocity.z = horizontal_velocity.y
-			_apply_stance(prone_height, prone_height * 0.5, 0.55)
-		return
-	if not is_prone:
-		_dive._prone_locked = false
-		return
-	# Tras la zambullida no se levanta al soltar Z: espera a que se pulse Espacio.
-	if _dive._prone_locked:
-		return
-	_stand_up_from_prone()
+func _enter_prone() -> void:
+	is_prone = true
+	_stop_slide()
+	_stop_roll()
+	_stop_air_flip()
+	_air.running_step = false
+	is_crouching = false
+	wants_uncrouch = false
+	is_dashing = false
+	is_charging = false
+	is_crouch_jumping = false
+	jump_charge = 0.0
+	bhop_speed_bonus = 0.0
+	bhop_chain_count = 0
+	var horizontal_velocity := Vector2(velocity.x, velocity.z).limit_length(prone_speed)
+	velocity.x = horizontal_velocity.x
+	velocity.z = horizontal_velocity.y
+	_apply_stance(prone_height, prone_height * 0.5, 0.55)
 
 # Salir de prone: agachado si se mantiene C o no cabe de pie; de pie si hay espacio.
 

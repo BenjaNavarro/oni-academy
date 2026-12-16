@@ -21,6 +21,7 @@ var grounded_idle := false
 var _rig: Skeleton3D
 var _to_body: Transform3D
 var _to_rig: Transform3D
+var _up_in_rig: Vector3
 var _hips: int
 var _spine: int
 var _left: Leg
@@ -36,6 +37,7 @@ func setup(body: Node3D, rig: Skeleton3D) -> void:
 	_rig = rig
 	_to_body = body.global_transform.affine_inverse() * rig.global_transform
 	_to_rig = _to_body.affine_inverse()
+	_up_in_rig = (_to_rig.basis * Vector3.UP).normalized()
 	_hips = rig.find_bone("mixamorig_Hips")
 	_spine = rig.find_bone("mixamorig_Spine")
 	_left = Leg.new(rig, "Left")
@@ -113,14 +115,15 @@ func _apply_pose() -> void:
 	var right := _foot_target(_right, right_angle, arc if _swing == _right else 0.0)
 	# Transferir el peso al apoyo mientras el pecho sigue la mirada.
 	var hips := _to_body * _rig.get_bone_global_pose(_hips)
-	var spine := _rig.get_bone_global_pose(_spine).basis
 	var twist := (left_angle + right_angle) * 0.30
 	var support := 1.0 if _swing == _left else -1.0
 	hips.origin += Vector3(0.045 * support, -0.025, 0.0) * arc
 	hips.basis = Basis(Vector3.UP, twist) * hips.basis
 	_rig.set_bone_global_pose(_hips, _to_rig * hips)
 	var chest := _rig.get_bone_global_pose(_spine)
-	chest.basis = chest.basis.slerp(spine, 0.8)
+	# Compensar el 80 % del giro de cadera sobre el mismo eje vertical.
+	# Así se conserva la escala sin convertir una base escalada en cuaternión.
+	chest.basis = Basis(_up_in_rig, -0.8 * twist) * chest.basis
 	_rig.set_bone_global_pose(_spine, chest)
 	_place_leg(_left, left)
 	_place_leg(_right, right)
