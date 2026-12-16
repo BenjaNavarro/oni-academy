@@ -10,14 +10,19 @@ class Leg:
 	var thigh: int
 	var knee: int
 	var foot: int
+	var toe: int
+	var tip: int
 	var lag := 0.0
 
 	func _init(rig: Skeleton3D, side: String) -> void:
 		foot = rig.find_bone("mixamorig_" + side + "Foot")
+		toe = rig.find_bone("mixamorig_" + side + "ToeBase")
+		tip = rig.find_bone("mixamorig_" + side + "Toe_End")
 		knee = rig.get_bone_parent(foot)
 		thigh = rig.get_bone_parent(knee)
 
 var grounded_idle := false
+var _kneel_blend := false
 var _rig: Skeleton3D
 var _to_body: Transform3D
 var _to_rig: Transform3D
@@ -45,6 +50,18 @@ func setup(body: Node3D, rig: Skeleton3D) -> void:
 	active = false
 	rig.add_child(self)
 
+func set_ground_pose(standing: bool, kneel_blend: bool) -> void:
+	grounded_idle = standing and not kneel_blend
+	if kneel_blend and not _kneel_blend:
+		_yaw = 0.0
+		_left.lag = 0.0
+		_right.lag = 0.0
+		_swing = null
+		_support_remaining = 0.0
+		influence = 1.0
+		active = true
+	_kneel_blend = kneel_blend
+
 func add_yaw(yaw: float) -> void:
 	if grounded_idle and yaw != 0.0:
 		_yaw += yaw
@@ -52,6 +69,10 @@ func add_yaw(yaw: float) -> void:
 		active = true
 
 func _process_modification_with_delta(delta: float) -> void:
+	if _kneel_blend:
+		_clear_floor(_left)
+		_clear_floor(_right)
+		return
 	if grounded_idle:
 		_advance_step(delta)
 	else:
@@ -135,6 +156,17 @@ func _foot_target(leg: Leg, angle: float, swing: float) -> Transform3D:
 		var pitch := -0.35 * absf(swing) * cos(PI * _phase)
 		foot.basis = Basis(Vector3.RIGHT, pitch) * foot.basis
 	return _to_rig * foot.rotated(Vector3.UP, angle)
+
+# El talón se eleva al arrodillarse. Comprobar ambos extremos de la punta
+# permite conservar la inclinación del pie y corregir solo la penetración.
+func _clear_floor(leg: Leg) -> void:
+	var toe := _to_body * _rig.get_bone_global_pose(leg.toe).origin
+	var tip := _to_body * _rig.get_bone_global_pose(leg.tip).origin
+	var lift := -minf(toe.y, tip.y)
+	if lift > 0.0:
+		var target := _rig.get_bone_global_pose(leg.foot)
+		target.origin += _to_rig.basis * Vector3.UP * lift
+		_place_leg(leg, target)
 
 # IK de dos segmentos. Conservar la dirección de flexión de la pose de pie o agachada.
 func _place_leg(leg: Leg, target: Transform3D) -> void:

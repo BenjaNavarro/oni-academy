@@ -82,6 +82,7 @@ var _prone_turn := preload("res://scripts/player/animation/prone_turn.gd").new()
 var animation_player: AnimationPlayer
 var active_model_animation: String = ""
 var anim_speed_scale: float = 1.0
+var kneel_blend_left := 0.0
 var _stride_cycles_per_second: float = 0.0
 var _moving_backwards: bool = false
 var _strafe_direction: int = 0
@@ -113,6 +114,7 @@ func _active_base_clip() -> String:
 func update(f: Frame, h_speed: float, delta: float) -> void:
 	if animation_player == null or not animation_player.has_animation_library("runtime"):
 		return
+	kneel_blend_left = maxf(0.0, kneel_blend_left - delta)
 	var clip_name := _select_clip(f, h_speed)
 	var animation_name := "runtime/" + clip_name
 	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
@@ -177,7 +179,7 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 			else:
 				clip_name = "crouch_walk_backwards" if _moving_backwards else "crouch_walk"
 		else:
-			clip_name = "crouched"
+			clip_name = "crouch_kneel"
 	elif f.is_charging:
 		clip_name = _locomotion_clip_for_speed(f, gait_speed, true) if h_speed > 0.1 else "jump_charge"
 	elif h_speed > 0.1:
@@ -208,6 +210,10 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		if _prone_turn.begin(previous_clip, clip_name):
 			# El giro mezcla desde la pose visible después de evaluar el nuevo clip.
 			blend = 0.0
+		# Al mezclar rotaciones, la punta del pie atrasado describe un arco bajo el suelo.
+		var entering := clip_name == "crouch_kneel"
+		var leaving := previous_clip == "crouch_kneel" and (clip_name == "idle" or GAIT_PHASE_OFFSETS.has(clip_name))
+		kneel_blend_left = blend if entering or leaving else 0.0
 		animation_player.play(animation_name, blend)
 		if next_time >= 0.0:
 			# Sin aplicar la pose de golpe: se conserva la mezcla con el clip saliente.
@@ -392,6 +398,10 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 		return 0.12
 	if previous_clip == "slide" or previous_clip.begins_with("roll_"):
 		return 0.16
+	if next_clip == "crouch_kneel":
+		return 0.32 if previous_clip == "idle" else 0.22
+	if previous_clip == "crouch_kneel" and next_clip == "idle":
+		return 0.28
 	if next_clip in ["crouch_run", "crouch_run_backwards"]:
 		return 0.12
 	if next_clip in ["jump", "fall", "crouch_jump", "crouch_fall"]:

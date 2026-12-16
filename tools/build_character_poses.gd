@@ -714,6 +714,34 @@ func blend_roll_exit(gait: String, p: float) -> void:
 		for i in skeleton.get_bone_count():
 			skeleton.set_bone_pose(i, rolled[i].interpolate_with(skeleton.get_bone_pose(i), exit_weight))
 
+# Reposo agachado. La espinilla derecha queda atrás y el pie izquierdo sostiene
+# el peso delante. La respiración solo mueve el torso, sin desplazar los apoyos.
+func pose_kneel(cycle: float) -> void:
+	var hip := world_pos("RightUpLeg")
+	var thigh := hip.distance_to(world_pos("RightLeg"))
+	var shin := world_pos("RightLeg").distance_to(world_pos("RightFoot"))
+	var knee := Vector3(-0.14, 0.0605, -0.045)
+	var offset := Vector3(-0.015, 0.0, 0.0)
+	var horizontal := (hip + offset - knee).slide(Vector3.UP)
+	offset.y = knee.y + sqrt(thigh * thigh - horizontal.length_squared()) - hip.y
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * offset)
+
+	var ankle := Vector3(-0.185, 0.146, knee.z)
+	ankle.z -= sqrt(shin * shin - ankle.distance_squared_to(knee))
+	solve_limb("RightUpLeg", "RightLeg", "RightFoot", ankle, knee - world_pos("RightUpLeg"))
+	rotate_world("RightFoot", 79.0)
+	rotate_world("RightToeBase", -67.0)
+	solve_limb("LeftUpLeg", "LeftLeg", "LeftFoot", Vector3(0.165, 0.0875, 0.335), Vector3(0.18, 0, 1))
+
+	rotate_world("Spine", 18.0 + sin(cycle) * 0.9)
+	rotate_world("Spine1", 7.0)
+	rotate_world("Neck", -14.0)
+	rotate_world("Head", -8.0)
+	solve_limb("LeftArm", "LeftForeArm", "LeftHand", Vector3(0.20, 0.626, 0.475), Vector3(0.25, -1, -0.35))
+	rotate_world("LeftHand", 32.0)
+	solve_limb("RightArm", "RightForeArm", "RightHand", Vector3(-0.255, 0.48, 0.23), Vector3(-0.4, -1, -0.5))
+
 func pose(kind: String, t: float, duration: float):
 	if kind in ["roll_forward", "roll_back"]:
 		pose_longitudinal_roll(t, duration, kind == "roll_back")
@@ -834,6 +862,9 @@ func pose(kind: String, t: float, duration: float):
 	for i in range(skeleton.get_bone_count()):
 		skeleton.set_bone_pose_position(i, base_pose[i].origin)
 		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+	if kind == "crouch_kneel":
+		pose_kneel(TAU * t / duration)
+		return
 	if kind.begins_with("wall_run_"):
 		pose_wall_run(kind, t / duration)
 		return
@@ -1081,7 +1112,7 @@ func build():
 	elif roll_only:
 		kinds = ["roll_left", "roll_right", "roll_forward", "roll_back", "crouch_run_backwards"]
 	elif crouch_only:
-		kinds = ["crouched", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"]
+		kinds = ["crouched", "crouch_kneel", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"]
 	else:
 		kinds = ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "strafe_left", "strafe_right", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]
 	for kind in kinds:
@@ -1098,6 +1129,8 @@ func build():
 			clip.length = 0.30
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
+		elif kind == "crouch_kneel":
+			clip.length = 2.8
 		elif lying_crawl:
 			clip.length = 1.0
 		elif shimmy:
@@ -1140,7 +1173,7 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind.begins_with("prone_s"):
+		if diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)

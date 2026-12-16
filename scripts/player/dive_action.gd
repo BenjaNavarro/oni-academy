@@ -2,6 +2,8 @@ extends RefCounted
 ## Zambullida: impulso, combo, vuelo y orientación de la pose tumbada.
 
 const COMBO_WINDOW_MSEC := 180
+const CRAWL_TURN_TIME := 0.36
+
 class Settings extends RefCounted:
 	var dive_speed: float
 	var dive_upward_force: float
@@ -20,6 +22,8 @@ var _dive_elapsed: float = 0.0
 var _dive_lie_active: bool = false
 var _prone_locked: bool = false
 var _dive_body_yaw: float = 0.0
+var _crawl_turn_from := 0.0
+var _crawl_turn_left := 0.0
 var _dive_flight_clip: String = "dive"
 var _dive_lying_clip: String = "prone"
 var _last_jump_press_msec: int = -1000000
@@ -48,6 +52,7 @@ func launch(velocity: Vector3, basis: Basis, body_yaw: float, input_dir: Vector2
 	_dive_elapsed = 0.0
 	_last_jump_press_msec = -1000000
 	_last_prone_press_msec = -1000000
+	_crawl_turn_left = 0.0
 	_dive_body_yaw = atan2(-direction.x, -direction.z)
 	_dive_lie_active = true
 	_dive_lying_clip = lying_clip_for_view("", body_yaw, settings)
@@ -95,19 +100,35 @@ func lying_clip_for_view(current: String, body_yaw: float, settings: Settings) -
 		return "prone_side_right" if angle > 0.0 else "prone_side_left"
 	return "prone"
 
-# Mantener el modelo en la dirección del lanzamiento aunque el jugador gire la cámara.
+func update_lying_view(body_yaw: float, forward: bool, settings: Settings) -> void:
+	_dive_lying_clip = lying_clip_for_view(_dive_lying_clip, body_yaw, settings)
+	if is_diving or not forward or _dive_lying_clip not in ["prone_side_left", "prone_side_right"]:
+		return
+	# Reorientar el eje de reposo una sola vez. La mezcla del esqueleto gira el
+	# pecho hacia el suelo mientras el modelo apunta hacia la nueva dirección.
+	_crawl_turn_from = _visible_yaw()
+	_crawl_turn_left = CRAWL_TURN_TIME
+	_dive_body_yaw = body_yaw
+	_dive_lying_clip = "prone"
+
+func _visible_yaw() -> float:
+	if _crawl_turn_left <= 0.0:
+		return _dive_body_yaw
+	var weight := smoothstep(0.0, CRAWL_TURN_TIME, _crawl_turn_left)
+	return lerp_angle(_dive_body_yaw, _crawl_turn_from, weight)
 
 func update_body_yaw(visuals: Node3D, body_yaw: float, is_prone: bool, grounded: bool, is_crouching: bool, wall_animation_remaining: float, wall_model_yaw: float, delta: float) -> void:
 	if not is_diving:
-		# WASD desplaza el cuerpo sin cambiar el eje sobre el que gira al mirar.
 		if not is_prone:
 			_dive_lie_active = false
+			_crawl_turn_left = 0.0
 		elif not _dive_lie_active and grounded:
 			_dive_lie_active = true
 			_dive_body_yaw = wrapf(body_yaw + visuals.rotation.y, -PI, PI)
 			_dive_lying_clip = "prone"
 	if _dive_lie_active:
-		visuals.rotation.y = wrapf(_dive_body_yaw - body_yaw, -PI, PI)
+		_crawl_turn_left = maxf(0.0, _crawl_turn_left - delta)
+		visuals.rotation.y = wrapf(_visible_yaw() - body_yaw, -PI, PI)
 	elif wall_animation_remaining > 0.0 and not is_crouching and not is_prone:
 		visuals.rotation.y = wrapf(wall_model_yaw - body_yaw, -PI, PI)
 	elif visuals.rotation.y != 0.0:

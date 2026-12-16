@@ -29,10 +29,13 @@ func setup(player: AnimationPlayer, rig: Skeleton3D) -> void:
 	_target.resize(_joints.size())
 
 func begin(previous: String, next: String) -> bool:
+	# Si se suelta W a mitad del giro, el clip de arrastre aún no representa
+	# la postura visible. Retomar desde los huesos antes de pasar al reposo.
+	var turning := _player != null and _player.mixer_applied.is_connected(_apply)
 	_cancel()
 	if not previous.begins_with("prone") or not next.begins_with("prone"):
 		return false
-	if previous in ["prone", "prone_crawl"] and next in ["prone", "prone_crawl"]:
+	if not turning and previous in ["prone", "prone_crawl"] and next in ["prone", "prone_crawl"]:
 		return false
 	# Capturar lo que se ve, incluso si se invirtió la mirada a mitad del giro.
 	for i in _from_rotations.size():

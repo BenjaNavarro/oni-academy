@@ -235,6 +235,7 @@ func _run() -> void:
 		await test_ledge_shimmy()
 		await test_prone_turn()
 		await test_prone_crawl()
+		await test_forward_from_side()
 		await test_prone_inputs()
 	print("Pruebas de acciones. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
@@ -382,6 +383,8 @@ func test_prone_crawl() -> void:
 		var body_axis: Vector3 = p.visuals.global_basis.z
 		var roll := _hip_angle(rig)
 		for direction in [Vector2.DOWN, Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
+			if abs(degrees) == 90 and direction == Vector2.UP:
+				continue  # W cambia el eje y se prueba en test_forward_from_side.
 			var start: Vector3 = p.position
 			p.movement_input.move = direction
 			var min_gap := INF
@@ -430,6 +433,63 @@ func test_prone_crawl() -> void:
 	_tap_prone(p)
 	check(p.is_prone, "Z no permite atravesar un techo bajo")
 	await dispose(world)
+
+func test_forward_from_side() -> void:
+	for sign_yaw in [-1.0, 1.0]:
+		var world := fixture()
+		var p = world.get_node("Player")
+		var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+		# Ambos sentidos cruzan el límite entre +180 y -180 grados.
+		p.rotation.y = deg_to_rad(150.0 * sign_yaw)
+		for frame in 10:
+			await physics_frame
+		_tap_prone(p)
+		for frame in 28:
+			await physics_frame
+		p.rotate_y(PI * 0.5 * sign_yaw)
+		for frame in 24:
+			await physics_frame
+		var side := "runtime/prone_side_left" if sign_yaw < 0.0 else "runtime/prone_side_right"
+		check(p.active_model_animation == side, "Comienza tumbado de costado")
+		var start: Vector3 = p.position
+		var forward: Vector3 = -p.global_basis.z.normalized()
+		var previous: Vector3 = -p.visuals.global_basis.z.normalized()
+		var turn := 0.0
+		var max_step := 0.0
+		var lowest := INF
+		p.movement_input.move = Vector2.UP
+		for frame in 46:
+			await physics_frame
+			var facing: Vector3 = -p.visuals.global_basis.z.normalized()
+			var step := previous.angle_to(facing)
+			turn += step
+			max_step = maxf(max_step, step)
+			previous = facing
+			for joint in ["LeftHand", "RightHand", "LeftFoot", "RightFoot", "Head"]:
+				lowest = minf(lowest, _joint_position(rig, joint).y - p.global_position.y)
+		check(p.active_model_animation == "runtime/prone_crawl" and p.is_prone, "W pasa del costado al arrastre boca abajo")
+		check(absf(rad_to_deg(turn) - 90.0) < 2.0 and max_step < deg_to_rad(12.0), "El cuerpo gira sin saltos por el arco corto")
+		check(p.global_basis.z.dot(-forward) > 0.999 and previous.dot(forward) > 0.999 and (p.position - start).dot(forward) > 0.4, "Avanza hacia la mirada sin cambiar la cámara")
+		check(lowest > 0.0, "La transición mantiene manos, pies y cabeza sobre el suelo")
+		p.movement_input.move = Vector2.ZERO
+		for frame in 55:
+			await physics_frame
+		check(p.active_model_animation == "runtime/prone" and p.visuals.global_basis.z.dot(-forward) > 0.999, "Al soltar W descansa boca abajo")
+		# Un solo cuadro de W interrumpe el arrastre antes de completar el giro.
+		p.rotate_y(-PI * 0.5 * sign_yaw)
+		for frame in 28:
+			await physics_frame
+		var hips := rig.find_bone("mixamorig_Hips")
+		var last_pose := rig.get_bone_pose_rotation(hips)
+		var peak := 0.0
+		for frame in 44:
+			p.movement_input.move = Vector2.UP if frame == 0 else Vector2.ZERO
+			await physics_frame
+			var pose := rig.get_bone_pose_rotation(hips)
+			peak = maxf(peak, last_pose.angle_to(pose))
+			last_pose = pose
+		check(peak < deg_to_rad(15.0) and p.active_model_animation == "runtime/prone", "Un toque de W termina el giro sin saltos")
+		await dispose(world)
 
 func test_prone_inputs() -> void:
 	for mode in ["z_first", "jump_first", "air"]:

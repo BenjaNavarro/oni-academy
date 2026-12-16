@@ -780,10 +780,10 @@ func _finish_dive() -> void:
 	is_prone = true
 	_apply_stance(prone_height, prone_height * 0.5, 0.55)
 
-func _lying_clip_for_view(current: String) -> String:
-	return _dive.lying_clip_for_view(current, rotation.y, _dive_settings())
-
 func _update_dive_body_yaw(delta: float) -> void:
+	if is_diving or (is_prone and _dive._dive_lie_active):
+		var forward := is_on_floor() and movement_input.get_move_vector().y < -0.1
+		_dive.update_lying_view(rotation.y, forward, _dive_settings())
 	_dive.update_body_yaw(visuals, rotation.y, is_prone, is_on_floor(), is_crouching, _wall._wall_jump_animation_remaining, _wall._wall_jump_model_yaw, delta)
 
 func _physics_process(delta):
@@ -1484,8 +1484,9 @@ func update_animation_parameters(delta: float):
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	_update_model_animation(h_speed, delta)
-	# La anticipación de una caída también usa "crouched", pero aún no hay apoyo.
-	_turn_in_place.grounded_idle = is_on_floor() and active_model_animation in ["runtime/idle", "runtime/crouched"]
+	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
+	_turn_in_place.set_ground_pose(is_on_floor() and active_model_animation == "runtime/idle",
+		is_on_floor() and _model_animation.kneel_blend_left > 0.0)
 
 	# Si existe AnimationTree configurado, sincronizamos parámetros de forma segura
 	if animation_tree and animation_tree.active:
@@ -1510,8 +1511,6 @@ func set_anim_param(param_path: String, value: Variant):
 # Las diagonales conservan la fase y el sentido del ciclo base, con su propia duración.
 
 func _update_model_animation(h_speed: float, delta: float) -> void:
-	if is_diving or (is_prone and _dive._dive_lie_active):
-		_dive._dive_lying_clip = _lying_clip_for_view(_dive._dive_lying_clip)
 	var frame := ModelAnimation.Frame.new()
 	frame.vertical_speed = velocity.y
 	frame.speed_base = speed_base

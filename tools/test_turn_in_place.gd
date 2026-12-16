@@ -5,6 +5,7 @@ var _skeleton: Skeleton3D
 var _samples := 0
 var _lowest_head := INF
 var _step_height := 0.0
+var _lowest_toe := INF
 
 # Leer la pose modificada antes de que Skeleton3D restaure los huesos.
 func _sample_turn() -> void:
@@ -42,5 +43,49 @@ func _run() -> void:
 	check(_samples > 100 and _step_height > 0.045, "Los pies dan pasos al volver a girar de pie")
 	check(_lowest_head > standing_height - 0.08, "El torso sigue erguido durante los pasos de giro")
 	await dispose(world)
-	print("Giro de pie: %d comprobaciones, %d fallos" % [checks, failures])
+	await _test_kneel()
+	print("Giro de pie y apoyo de rodilla: %d comprobaciones, %d fallos" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _sample_feet() -> void:
+	for bone in ["LeftToeBase", "LeftToe_End", "RightToeBase", "RightToe_End"]:
+		_lowest_toe = minf(_lowest_toe, _joint_position(_skeleton, bone).y)
+
+func _test_kneel() -> void:
+	var world := fixture()
+	var p = world.get_node("Player")
+	p.movement_input.uses_device_input = true
+	_skeleton = p._turn_in_place.get_parent()
+	for frame in 12:
+		await physics_frame
+	_skeleton.skeleton_updated.connect(_sample_feet)
+	p.movement_input.held.assign([&"crouch"])
+	p.movement_input.action_pressed.emit(&"crouch")
+	for frame in 30:
+		await physics_frame
+	check(p.active_model_animation == "runtime/crouch_kneel", "C en reposo apoya una rodilla")
+	var mouse := InputEventMouseMotion.new()
+	var supported := true
+	for frame in 180:
+		mouse.relative = Vector2(12 if frame < 90 else -12, 0)
+		p._input(mouse)
+		await physics_frame
+		# El centro de la articulación queda a un radio del suelo.
+		var knee := _joint_position(_skeleton, "RightLeg").y
+		supported = supported and absf(knee - 0.061) < 0.005 and _joint_position(_skeleton, "LeftLeg").y > 0.45
+	check(supported, "La respiración y el giro mantienen el apoyo de una sola rodilla")
+	p.movement_input.move = Vector2.UP
+	for frame in 38:
+		await physics_frame
+	check(p.active_model_animation == "runtime/crouch_walk", "La rodilla se despega al caminar")
+	p.movement_input.move = Vector2.ZERO
+	for frame in 65:
+		await physics_frame
+	check(absf(_joint_position(_skeleton, "RightLeg").y - 0.061) < 0.005, "Recupera el apoyo al detenerse")
+	p.movement_input.held.clear()
+	p.movement_input.action_released.emit(&"crouch")
+	for frame in 28:
+		await physics_frame
+	check(p.active_model_animation == "runtime/idle" and _joint_position(_skeleton, "RightLeg").y > 0.45, "Se levanta al soltar C")
+	check(_lowest_toe > -0.005 and _lowest_toe < 0.01, "Las puntas de los pies respetan el suelo durante la transición")
+	await dispose(world)
