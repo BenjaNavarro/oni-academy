@@ -81,8 +81,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.2, 1.2, 0.05, "suffix:s") var roll_duration: float = 0.8
 @export_range(1.0, 15.0, 0.5) var roll_deceleration: float = 4.0
 ## Al agacharse en carrera lateral, impulso inicial y duración del giro completo.
-@export_range(3.0, 9.5, 0.1, "suffix:m/s") var sprint_roll_speed := 7.9
-@export_range(0.2, 0.8, 0.05, "suffix:s") var sprint_roll_duration := 0.45
+@export_range(3.0, 9.5, 0.01, "suffix:m/s") var sprint_roll_speed := 5.72
+@export_range(0.2, 0.8, 0.05, "suffix:s") var sprint_roll_duration := 0.60
 @export_group("Air Flip")
 @export_range(0.25, 1.0, 0.05, "suffix:s") var air_flip_duration: float = 0.50
 @export_group("Sprint Jump")
@@ -97,6 +97,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_group("Ledge Grab")
 ## Alcance horizontal extra más allá del radio del personaje.
 @export_range(0.1, 0.8, 0.05, "suffix:m") var ledge_grab_reach: float = 0.4
+## Velocidad al desplazarse de lado mientras se mantiene el agarre.
+@export_range(0.1, 1.5, 0.05, "suffix:m/s") var ledge_shimmy_speed := 0.65
 @export_group("")
 
 @export_group("Wall Jump")
@@ -967,7 +969,8 @@ func _find_wall_surface(rays: Array[Vector3] = []) -> Dictionary:
 # =============================================================================
 
 func _update_ledge_grab(delta: float) -> bool:
-	return _ledge.update(delta, _can_attempt_traversal(), ledge_grab_reach)
+	var lateral_speed := movement_input.get_move_vector().x * ledge_shimmy_speed if is_ledge_hanging else 0.0
+	return _ledge.update(delta, _can_attempt_traversal(), ledge_grab_reach, lateral_speed)
 
 func _can_attempt_traversal() -> bool:
 	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping:
@@ -1560,7 +1563,9 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame.is_charging = is_charging
 	frame.is_ledge_hanging = is_ledge_hanging
 	frame._ledge_reach_remaining = _ledge._ledge_reach_remaining
-	frame._ledge_hang_time = _ledge._ledge_hang_time
+	frame.ledge_grabbing = _ledge.grab_remaining > 0.0
+	frame.shimmy_rate = _ledge.shimmy_rate
+	frame.shimmy_phase = _ledge.shimmy_phase
 	frame.is_ledge_climbing = is_ledge_climbing
 	frame._ledge_climb_duration = _ledge._ledge_climb_duration
 	frame.wall_run_side = _wall_run.side

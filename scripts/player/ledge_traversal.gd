@@ -4,6 +4,12 @@ const TraversalQueries = preload("res://scripts/player/traversal_queries.gd")
 const LEDGE_CLEARANCE = TraversalQueries.LEDGE_CLEARANCE
 const LOW_LEDGE_CLIMB_DURATION := 0.43
 const LEDGE_HANG_DEPTH := 1.88
+## Distancia local de un ciclo completo de las dos manos, compartida con el generador.
+const SHIMMY_STRIDE := 0.40
+const SHIMMY_HAND_CLEARANCE := 0.41
+## Ciclos por segundo con signo. Cero cuando se detiene o pierde el agarre.
+var shimmy_rate := 0.0
+var shimmy_phase := 0.0
 var _body: CharacterBody3D
 var collision_shape: CollisionShape3D
 var animation_player: AnimationPlayer
@@ -17,7 +23,7 @@ var _ledge_drop_requested: bool = false
 var _ledge_wall: Node3D
 var _ledge_edge: Vector3
 var _ledge_normal: Vector3
-var _ledge_hang_time: float = 0.0
+var grab_remaining := 0.0
 var is_ledge_climbing: bool = false
 var _ledge_climb_elapsed: float = 0.0
 var _ledge_climb_duration: float = 1.1
@@ -32,7 +38,7 @@ func setup(body: CharacterBody3D, shape: CollisionShape3D, animations: Animation
 	_reset_air = reset_air
 	_finished = finished
 
-func update(delta: float, can_attempt: bool, reach: float) -> bool:
+func update(delta: float, can_attempt: bool, reach: float, lateral_speed: float) -> bool:
 	_ledge_reach_remaining = maxf(_ledge_reach_remaining - delta, 0.0)
 	var use_requested := _ledge_use_requested
 	_ledge_use_requested = false
@@ -48,17 +54,45 @@ func update(delta: float, can_attempt: bool, reach: float) -> bool:
 		if _ledge_reach_remaining <= 0.0 and animation_player and animation_player.has_animation("runtime/ledge_reach"):
 			_ledge_reach_remaining = animation_player.get_animation("runtime/ledge_reach").length
 		return false
-	_ledge_hang_time += delta
+	grab_remaining = maxf(grab_remaining - delta, 0.0)
 
 	if _ledge_drop_requested or not is_instance_valid(_ledge_wall):
 		_ledge_drop_requested = false
 		_ledge_wall = null
 		is_ledge_hanging = false
+		grab_remaining = 0.0
+		shimmy_rate = 0.0
 		return false
 
 	if use_requested:
 		_try_climb_ledge()
+	if not is_ledge_climbing and grab_remaining <= 0.0:
+		_update_shimmy(delta, lateral_speed)
 	return true
+
+func _update_shimmy(delta: float, lateral_speed: float) -> void:
+	var previous_rate := shimmy_rate
+	shimmy_rate = 0.0
+	if is_zero_approx(lateral_speed):
+		return
+	var scale_x := _body.global_basis.x.length()
+	var direction := Vector3.UP.cross(_ledge_normal) * signf(lateral_speed)
+	var motion := direction * absf(lateral_speed) * delta
+	var edge := _ledge_edge + motion
+	# La mano que avanza necesita apoyo incluso cuando el centro todavía tiene pared.
+	var hand := edge + direction * SHIMMY_HAND_CLEARANCE * scale_x
+	if not _queries.ledge_support(hand, _ledge_normal):
+		return
+	var wall := _queries.ledge_support(edge, _ledge_normal)
+	if not wall or _body.test_move(_body.global_transform, motion):
+		return
+	_body.global_position += motion
+	_ledge_edge = edge
+	_ledge_wall = wall
+	shimmy_rate = lateral_speed / (SHIMMY_STRIDE * scale_x)
+	if signf(previous_rate) != signf(shimmy_rate):
+		shimmy_phase = 0.0
+	shimmy_phase = fposmod(shimmy_phase + absf(shimmy_rate) * delta, 1.0)
 
 func _try_grab_ledge(reach: float) -> bool:
 	var shape := collision_shape.shape as CylinderShape3D
@@ -103,7 +137,9 @@ func _try_hang_from_ledge(ledge: Dictionary, radius: float) -> bool:
 	_ledge_edge = edge
 	_ledge_normal = normal
 	is_ledge_hanging = true
-	_ledge_hang_time = 0.0
+	grab_remaining = 0.0
+	if animation_player and animation_player.has_animation("runtime/ledge_grab"):
+		grab_remaining = animation_player.get_animation("runtime/ledge_grab").length
 	_reset_air.call()
 	return true
 
@@ -120,6 +156,8 @@ func _try_climb_ledge() -> void:
 
 func _start_ledge_climb(landing: Vector3, duration: float) -> void:
 	_ledge_drop_requested = false
+	grab_remaining = 0.0
+	shimmy_rate = 0.0
 	_ledge_climb_from = _body.global_position
 	_ledge_climb_to = landing
 	_ledge_climb_elapsed = 0.0

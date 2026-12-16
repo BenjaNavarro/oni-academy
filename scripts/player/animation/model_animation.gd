@@ -57,7 +57,9 @@ class Frame extends RefCounted:
 	var is_charging: bool
 	var is_ledge_hanging: bool
 	var _ledge_reach_remaining: float
-	var _ledge_hang_time: float
+	var ledge_grabbing: bool
+	var shimmy_rate: float
+	var shimmy_phase: float
 	var is_ledge_climbing: bool
 	var _ledge_climb_duration: float
 	var wall_run_side: int
@@ -124,12 +126,13 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	elif f.is_ledge_climbing:
 		clip_name = "ledge_climb" if f.is_ledge_hanging else "running_jump_right"
 	elif f.is_ledge_hanging:
-		if animation_player.has_animation("runtime/ledge_grab") and f._ledge_hang_time < animation_player.get_animation("runtime/ledge_grab").length:
-			clip_name = "ledge_grab"
-		elif animation_player.has_animation("runtime/ledge_hang"):
-			clip_name = "ledge_hang"
-		else:
-			clip_name = "fall"
+		if f.ledge_grabbing:
+			return "ledge_grab"
+		if f.shimmy_rate != 0.0:
+			var shimmy := "ledge_shimmy_left" if f.shimmy_rate < 0.0 else "ledge_shimmy_right"
+			if animation_player.has_animation("runtime/" + shimmy):
+				return shimmy
+		clip_name = "ledge_hang" if animation_player.has_animation("runtime/ledge_hang") else "fall"
 	elif f.is_diving:
 		clip_name = f._dive_flight_clip if f._dive_elapsed <= f.dive_duration else f._dive_lying_clip
 	elif f.is_dashing:
@@ -204,6 +207,13 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		active_model_animation = animation_name
 
 func _update_playback(f: Frame, clip_name: String, animation_name: String, previous_clip: String, h_speed: float, delta: float) -> void:
+	if clip_name.begins_with("ledge_shimmy_"):
+		var length := animation_player.get_animation(animation_name).length
+		anim_speed_scale = absf(f.shimmy_rate) * length
+		animation_player.speed_scale = anim_speed_scale
+		animation_player.seek(f.shimmy_phase * length, false)
+		_stride_cycles_per_second = 0.0
+		return
 	if clip_name.begins_with("wall_run_"):
 		# Cada apoyo físico alterna el pie, incluso al anticipar o retrasar un toque.
 		anim_speed_scale = animation_player.get_animation(animation_name).length / (2.0 * f.wall_run_step_time)
@@ -329,6 +339,8 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 		return 0.06
 	if next_clip == "ledge_climb":
 		return 0.08
+	if next_clip.begins_with("ledge_shimmy_") or previous_clip.begins_with("ledge_shimmy_"):
+		return 0.10
 	if previous_clip == "ledge_grab" and next_clip == "ledge_hang":
 		# El enganche termina en la primera pose del colgado.
 		return 0.05

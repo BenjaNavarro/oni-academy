@@ -231,5 +231,68 @@ func _run() -> void:
 		sample("low_ledge", frame, p)
 	check(saw_low_climb and p.is_on_floor() and p.position.y > 0.7, "Subida directa de escalón bajo")
 	await dispose(world)
+	if not baseline:
+		await test_ledge_shimmy()
 	print("Pruebas de acciones. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
+
+func test_ledge_shimmy() -> void:
+	for mode in ["edge", "gap", "obstacle", "height", "seam"]:
+		var world := fixture(Vector3(0, 1.12, 0))
+		var p = world.get_node("Player")
+		box(world, Vector3(0, 1.5, -1.7), Vector3(3, 3, 2))
+		if mode == "obstacle":
+			box(world, Vector3(1.2, 1.5, -0.2), Vector3(0.2, 3, 0.5))
+		if mode == "height":
+			box(world, Vector3(3.0, 1.35, -1.7), Vector3(3.0, 2.7, 2.0))
+		if mode in ["gap", "seam"]:
+			var x := 3.0 if mode == "seam" else 3.18
+			box(world, Vector3(x, 1.5, -1.7), Vector3(3, 3, 2))
+			world.rotation.y = deg_to_rad(37.0)
+		for frame in 2:
+			await physics_frame
+		p.movement_input.action_pressed.emit(&"use")
+		p.movement_input.move = Vector2.RIGHT
+		for frame in 10:
+			await physics_frame
+		check(p.is_ledge_hanging and absf(p.position.x) < 0.001 and p.active_model_animation == "runtime/ledge_grab", "Termina el enganche antes de avanzar")
+		var start: Vector3 = p.position
+		for frame in 45:
+			await physics_frame
+		check(p.position.x > 0.25 and p.active_model_animation == "runtime/ledge_shimmy_right", "D avanza con la mano derecha")
+		p.movement_input.move = Vector2.ZERO
+		var stopped: Vector3 = p.position
+		for frame in 12:
+			await physics_frame
+		check(p.position.is_equal_approx(stopped) and p.active_model_animation == "runtime/ledge_hang", "Soltar dirección mantiene el agarre")
+		p.movement_input.move = Vector2.RIGHT
+		for frame in 150:
+			await physics_frame
+		check(p.is_ledge_hanging and absf(p.position.z - start.z) < 0.001 and absf(p.position.y - start.y) < 0.001, "Conserva altura y distancia al muro: " + mode)
+		if mode == "seam":
+			var target_x: float = p.position.x
+			check(target_x > 1.8, "Cruza una junta sin hueco en una pared girada")
+			p.movement_input.action_pressed.emit(&"use")
+			await physics_frame
+			p.movement_input.move = Vector2.ZERO
+			for frame in 84:
+				await physics_frame
+			check(p.is_on_floor() and p.position.y > 2.9 and absf(p.position.x - target_x) < 0.01, "Sube al nuevo bloque en la posición alcanzada")
+		else:
+			var limit := 0.60 if mode == "obstacle" else 1.09
+			check(absf(p.position.x - limit) < 0.03 and p.active_model_animation == "runtime/ledge_hang", "Se detiene sin perder el agarre: " + mode)
+			p.movement_input.move = Vector2.LEFT
+			for frame in 20:
+				await physics_frame
+			check(p.position.x < limit - 0.15 and p.active_model_animation == "runtime/ledge_shimmy_left", "A permite retroceder desde el límite")
+			var left_x: float = p.position.x
+			p.movement_input.move = Vector2.RIGHT
+			for frame in 6:
+				await physics_frame
+			check(p.position.x > left_x and p.active_model_animation == "runtime/ledge_shimmy_right", "Invierte el movimiento sin soltar la cornisa")
+			p.movement_input.action_pressed.emit(&"move_back")
+			p.movement_input.move = Vector2.ZERO
+			for frame in 8:
+				await physics_frame
+			check(not p.is_ledge_hanging and p.velocity.y < 0.0, "S suelta la cornisa en movimiento")
+		await dispose(world)

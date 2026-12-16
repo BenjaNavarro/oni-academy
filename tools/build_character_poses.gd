@@ -176,6 +176,7 @@ func pose_lying(kind: String, t: float, duration: float):
 # Medidas en unidades del rig, que coinciden con el espacio local del jugador (escala x2). Deben coincidir
 # con player.gd: la cara superior del borde queda a LEDGE_TOP sobre los pies (LEDGE_HANG_DEPTH) y la pared
 # a LEDGE_BODY_RADIUS delante del cuerpo (radio del cilindro 0.5 + LEDGE_CLEARANCE / 2).
+const SHIMMY_STRIDE := preload("res://scripts/player/ledge_traversal.gd").SHIMMY_STRIDE
 const LEDGE_TOP := 1.88
 const LEDGE_BODY_RADIUS := 0.5225
 # Las poses se escriben con la pared a LEDGE_WALL_Z del modelo (pecho casi contra ella); el modelo se
@@ -239,6 +240,26 @@ func pose_ledge(kind: String, t: float, duration: float):
 	if kind == "ledge_hang":
 		hips_delta.z += 0.012 * sin(cycle)
 		torso.x += 1.0 * sin(cycle)
+	elif kind.begins_with("ledge_shimmy_"):
+		# En el rig, +X apunta a la izquierda. El cuerpo ya se desplaza en física.
+		var direction := 1.0 if kind.ends_with("_left") else -1.0
+		var pull := sin(PI * p)
+		var lift := sin(cycle)
+		hips_delta += Vector3(-direction * 0.026 * lift, 0.055 * pull + 0.036 * lift * lift, -0.045 * pull)
+		torso += Vector3(3.0, 1.0, -3.0) * pull
+		rotate_world_axis("Spine2", Vector3.BACK, direction * 5.0 * lift)
+		rotate_world_axis("Neck", Vector3.UP, direction * 13.0 * pull)
+		for side in ["Left", "Right"]:
+			var side_sign := 1.0 if side == "Left" else -1.0
+			var start := 0.0 if side_sign == direction else 0.5
+			# Una palma queda fija en el mundo mientras la otra se eleva y busca apoyo.
+			var reach := smoothstep(start + 0.02, start + 0.48, p)
+			var arc := sin(PI * reach)
+			hands[side] += Vector3(direction * SHIMMY_STRIDE * (reach - p), 0.055 * arc, -0.048 * arc)
+			var step := smoothstep(start, start + 0.5, p)
+			var tuck := sin(PI * step)
+			feet[side] += Vector3(direction * SHIMMY_STRIDE * (step - p), 0.15 * tuck + 0.045 * pull, -0.09 * tuck)
+			knee_poles[side] = Vector3(side_sign * (1.4 * tuck + 0.85 * pull), 0.0, 1.0).normalized()
 	elif kind == "ledge_grab":
 		# Enganche: llega con las rodillas recogidas y los brazos absorben la caída hasta colgar.
 		var g := smoothstep(0.0, 1.0, p)
@@ -1000,7 +1021,7 @@ func build():
 	elif wall_jump_only:
 		kinds = ["wall_jump_left", "wall_jump_right", "wall_jump_front", "wall_jump_back"]
 	elif ledge_only:
-		kinds = ["ledge_grab", "ledge_hang", "ledge_climb", "ledge_reach"]
+		kinds = ["ledge_grab", "ledge_hang", "ledge_climb", "ledge_reach", "ledge_shimmy_left", "ledge_shimmy_right"]
 	elif diagonal_only:
 		for gait in ["walking", "running", "walking_backwards", "running_backwards"]:
 			kinds.append(gait + "_diagonal_left")
@@ -1032,12 +1053,15 @@ func build():
 			skeleton.reset_bone_poses()
 		var clip: Animation = source.duplicate()
 		clip.resource_name = kind
+		var shimmy := kind.begins_with("ledge_shimmy_")
 		var wall_jump := kind.begins_with("wall_jump_")
 		var air_flip := AIR_FLIP_AXES.has(kind)
 		if dodge_only:
 			clip.length = 0.30
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
+		elif shimmy:
+			clip.length = 0.60
 		elif wall_run_only:
 			clip.length = 0.50
 		elif wall_jump:
@@ -1060,7 +1084,7 @@ func build():
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if dodge_only or wall_run_only or kind in ["roll_left", "roll_right", "roll_back"]:
+		if dodge_only or wall_run_only or shimmy or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1076,7 +1100,7 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if diagonal_only or roll_only or dodge_only or wall_run_only:
+		if diagonal_only or roll_only or dodge_only or wall_run_only or shimmy:
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)

@@ -15,7 +15,7 @@ La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement
 
 ## Rodada lateral en carrera
 
-Corre de lado con **Shift + A** o **Shift + D** y pulsa **C** al superar la velocidad de marcha. El personaje rueda de costado con el pecho al frente. El impulso comienza a **7,9 m/s** y el giro dura **0,45 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.
+Corre de lado con **Shift + A** o **Shift + D** y pulsa **C** al superar la velocidad de marcha. El personaje rueda de costado con el pecho al frente. El impulso comienza a **5,72 m/s** y el giro dura **0,60 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.
 
 Suelta C para levantarte al terminar o mantenla para seguir agachado. Cada giro consume la misma estamina que una esquiva (8 de base). Si no alcanza, el personaje se agacha. Desde reposo, **Shift + C + dirección** conserva la rodada normal de 0,80 s.
 
@@ -24,6 +24,12 @@ Suelta C para levantarte al terminar o mantenla para seguir agachado. Cada giro 
 En el suelo, mantén **A**, **D** o **S** y da un toque corto de **Espacio** (hasta 0,15 s). Funciona con y sin Shift. La esquiva comparte animación, impulso, estamina y recuperación con el doble toque de dirección. Puedes anticipar la siguiente durante los últimos 0,18 s de la anterior.
 
 Mantén Espacio más tiempo para cargar el salto. El salto hacia adelante, las diagonales y los controles aéreos conservan su comportamiento. El inspector permite ajustar el umbral compartido en `Sprint Jump Tap Max Time`.
+
+## Desplazamiento por cornisas
+
+Pulsa **E** en el aire frente al borde. Una vez colgado, mantén **A** o **D** para moverte de lado. Suelta la dirección para quedar colgado, pulsa **E** para subir desde el nuevo punto o **S** para soltarte. El personaje se detiene ante obstáculos y al terminar la cornisa. Puede pasar entre bloques contiguos a la misma altura.
+
+El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por defecto). Los apoyos de las manos se sincronizan con la distancia recorrida. Regenera las animaciones con `godot --headless --script tools/build_character_poses.gd -- --ledge-only`.
 
 ## Wall run
 
