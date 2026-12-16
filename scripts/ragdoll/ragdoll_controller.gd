@@ -19,7 +19,7 @@ const WORLD_MASK := 1
 
 ## hueso -> { end: hueso donde termina el segmento, mass, radius (m), swing/twist (°) }
 ## El padre físico es el ancestro más cercano de esta tabla (lo resuelve _nearest_body).
-## Sin dedos, cuello ni punta de pie: 16 cuerpos por personaje.
+## Sin deWAdos, cuello ni punta de pie: 16 cuerpos por personaje.
 const BONES := {
 	"mixamorig_Hips": {"end": "mixamorig_Spine", "mass": 12.0, "radius": 0.14},
 	"mixamorig_Spine": {"end": "mixamorig_Spine2", "mass": 8.0, "radius": 0.13, "swing": 20.0, "twist": 15.0},

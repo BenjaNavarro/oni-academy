@@ -60,6 +60,9 @@ class Frame extends RefCounted:
 	var _ledge_hang_time: float
 	var is_ledge_climbing: bool
 	var _ledge_climb_duration: float
+	var wall_run_side: int
+	var wall_run_phase: float
+	var wall_run_step_time: float
 	var _wall_jump_animation_remaining: float
 	var _wall_jump_clip: String
 	var is_hard_landing: bool
@@ -137,6 +140,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		clip_name = f._roll_clip
 	elif f.is_air_flipping:
 		clip_name = f._air_flip_clip
+	elif f.wall_run_side != 0:
+		clip_name = "wall_run_left" if f.wall_run_side < 0 else "wall_run_right"
 	elif f._wall_jump_animation_remaining > 0.0 and not f.is_crouching and not f.is_prone:
 		clip_name = f._wall_jump_clip
 	elif f._ledge_reach_remaining > 0.0 and not f.is_crouching and not f.is_prone:
@@ -199,6 +204,13 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		active_model_animation = animation_name
 
 func _update_playback(f: Frame, clip_name: String, animation_name: String, previous_clip: String, h_speed: float, delta: float) -> void:
+	if clip_name.begins_with("wall_run_"):
+		# Cada apoyo físico alterna el pie, incluso al anticipar o retrasar un toque.
+		anim_speed_scale = animation_player.get_animation(animation_name).length / (2.0 * f.wall_run_step_time)
+		animation_player.speed_scale = anim_speed_scale
+		animation_player.seek(f.wall_run_phase * animation_player.get_animation(animation_name).length, false)
+		_stride_cycles_per_second = 0.0
+		return
 	if clip_name == "hard_landing":
 		anim_speed_scale = animation_player.get_animation(animation_name).length / f.hard_landing_duration
 		animation_player.speed_scale = anim_speed_scale
@@ -309,6 +321,8 @@ func _locomotion_clip_for_speed(f: Frame, h_speed: float, charging: bool) -> Str
 func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -> float:
 	if next_clip == "hard_landing":
 		return 0.06
+	if next_clip.begins_with("wall_run_") or previous_clip.begins_with("wall_run_"):
+		return 0.09
 	if next_clip.begins_with("wall_jump_"):
 		return 0.04
 	if next_clip == "ledge_grab" or next_clip == "ledge_reach":
@@ -341,7 +355,7 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	if previous_clip in ["fall", "crouch_fall"] and (next_clip == "crouched" or next_clip.begins_with("roll_")):
 		return 0.06
 	if next_clip.begins_with("roll_"):
-		return 0.10
+		return minf(0.10, f.roll_duration * 0.125)
 	if next_clip == "slide":
 		return 0.04
 	if next_clip.ends_with("_flip"):

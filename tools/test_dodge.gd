@@ -3,6 +3,7 @@ extends SceneTree
 
 var player
 var failures := 0
+var checks := 0
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -21,6 +22,7 @@ func _tap(code: Key) -> void:
 	_key(code, false)
 
 func _check(ok: bool, message: String) -> void:
+	checks += 1
 	if not ok:
 		failures += 1
 		push_error(message)
@@ -86,15 +88,201 @@ func _run() -> void:
 	await physics_frame
 	_check(not player.is_dashing and player.stamina == 0.0, "Se inició una esquiva sin estamina")
 	_check(player.stamina_recover_timer < remaining_delay, "El intento fallido retrasó la recarga")
-	# El dash de W conserva su velocidad y su enfriamiento independiente.
+	# El dash frontal también consume estamina. Primero comprobar el rechazo sin saldo.
+	_tap(KEY_W)
+	_tap(KEY_W)
+	await physics_frame
+	_check(not player.is_dashing and player.stamina == 0.0, "Dash frontal sin estamina")
+	player.stamina = player.action_cost(player.dash_stamina_cost, &"dash")
 	_tap(KEY_W)
 	_key(KEY_W, true)
 	await physics_frame
+	_check(is_zero_approx(player.stamina), "Costo del dash frontal")
 	_check(player.active_model_animation == "runtime/dash" and player.dash_cooldown > 0.0, "Falló el dash frontal")
 	_check(is_equal_approx(player.get_horizontal_speed(), player.dash_speed), "Cambió la velocidad del dash frontal")
 	_key(KEY_W, false)
 	for frame in ceili(player.stamina_recover_delay * Engine.physics_ticks_per_second):
 		await physics_frame
 	_check(player.stamina > 0.0, "La estamina no se recuperó")
-	print("Pruebas de esquiva. Fallos: ", failures)
+	scene.queue_free()
+	await process_frame
+	await _test_jump_taps()
+	await _test_sprint_roll()
+	print("Pruebas de esquiva. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
+
+func _frames(count: int) -> void:
+	for frame in count:
+		await process_frame
+
+func _test_jump_taps() -> void:
+	var scene := preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(scene)
+	player = scene.get_node("Player")
+	await _frames(5)
+	var origin: Vector3 = player.position
+	var fps := Engine.physics_ticks_per_second
+	var duration := roundi(player.dodge_duration * fps)
+	var recovery := ceili(player.dodge_recovery * fps)
+	var limit := roundi(player.sprint_jump_tap_max_time * fps)
+	var cost: float = player.dodge_stamina_cost
+	var directions := [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK]
+	var clips := ["runtime/dodge_left", "runtime/dodge_right", "runtime/dodge_back"]
+	var keys := [KEY_A, KEY_D, KEY_S]
+	# Desde el reposo, con Shift y en el límite exacto del toque.
+	for i in keys.size():
+		player.position = origin
+		player.velocity = Vector3.ZERO
+		if i == 1:
+			_key(KEY_SHIFT, true)
+			player.bhop_window_active = true
+			player.time_since_landed = 0.01
+		_key(keys[i], true)
+		_key(KEY_SPACE, true)
+		await _frames([0, 3, limit][i])
+		var start: Vector3 = player.position
+		var balance: float = player.stamina
+		if i == 2:
+			_key(keys[i], false)
+		_key(KEY_SPACE, false)
+		await process_frame
+		_check(player.is_dodging and player.active_model_animation == clips[i], "Animación del toque %d" % i)
+		_check(player.velocity.y > 0.0 and not player.is_charging, "Arco de esquiva sin carga")
+		_check(is_equal_approx(player.stamina, balance - cost), "Costo único del toque")
+		_check(not player.bhop_window_active and player.bhop_chain_count == 0, "La esquiva tiene prioridad sobre el bhop")
+		_key(keys[i], false)
+		_key(KEY_SHIFT, false)
+		await _frames(duration - 1)
+		var travel: Vector3 = player.position - start
+		_check(travel.distance_to(directions[i] * player.dodge_speed * player.dodge_duration) < 0.01, "Distancia de esquiva %d" % i)
+		_check(player.is_on_floor(), "La esquiva aterriza a tiempo")
+		await _frames(recovery + 2)
+
+	# Otra pulsación de Espacio durante la ventana final encadena la misma esquiva.
+	player.position = origin
+	player.stamina = cost * 2.0
+	_key(KEY_A, true)
+	_tap(KEY_SPACE)
+	await _frames(duration - 5)
+	_tap(KEY_SPACE)
+	await _frames(5 + recovery + 1)
+	_check(player.is_dodging and player.active_model_animation == clips[0], "Repetir con la dirección mantenida")
+	_check(is_zero_approx(player.stamina) and is_equal_approx(player.get_horizontal_speed(), player.dodge_speed), "La cadena paga dos esquivas sin acumular velocidad")
+	_key(KEY_A, false)
+	await _frames(duration + recovery + 2)
+
+	# Si solo alcanza para el salto normal, el toque no gasta ni salta por error.
+	player.position = origin
+	player.stamina = player.jump_stamina_cost
+	_key(KEY_D, true)
+	_tap(KEY_SPACE)
+	await process_frame
+	_check(player.is_on_floor() and not player.is_dashing and not player.is_charging, "Sin estamina para la esquiva")
+	_check(player.stamina == player.jump_stamina_cost, "No se cobró un salto alternativo")
+	_key(KEY_D, false)
+
+	# Mantener Espacio conserva el salto cargado. W, diagonales y reposo siguen saltando.
+	for move in [[KEY_S], [KEY_A], [KEY_W], [KEY_W, KEY_D], []]:
+		player.position = origin
+		player.velocity = Vector3.ZERO
+		player.stamina = player.max_stamina
+		for code in move:
+			if code != KEY_W or not Input.is_action_pressed(&"move_forward"):
+				_key(code, true)
+		_key(KEY_SPACE, true)
+		var charged: bool = move.size() == 1 and move[0] != KEY_W
+		await _frames(limit + 1 if charged else 2)
+		_key(KEY_SPACE, false)
+		await process_frame
+		_check(not player.is_dashing and player.velocity.y > player.jump_base_force, "Salto conservado %s" % [move])
+		# Mantener W para pasar a W + D sin generar un doble toque de W.
+		if move != [KEY_W]:
+			for code in move:
+				_key(code, false)
+		await _frames(45)
+	scene.queue_free()
+	await process_frame
+
+func _test_sprint_roll() -> void:
+	var scene := preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(scene)
+	player = scene.get_node("Player")
+	await _frames(6)
+	var origin: Vector3 = player.position
+	var fps := Engine.physics_ticks_per_second
+	var duration := roundi(player.sprint_roll_duration * fps)
+	var cost: float = player.dodge_stamina_cost
+	for key in [KEY_A, KEY_D]:
+		var left: bool = key == KEY_A
+		var clip := "runtime/roll_left" if left else "runtime/roll_right"
+		var direction := Vector3.LEFT if left else Vector3.RIGHT
+		player.position = origin
+		player.velocity = Vector3.ZERO
+		player.stamina = player.max_stamina
+		_key(KEY_SHIFT, true)
+		_key(key, true)
+		await _frames(30)
+		var start: Vector3 = player.position
+		var balance: float = player.stamina
+		var yaw: float = player.rotation.y
+		# Un toque completo entre dos pasos de física o C mantenida.
+		if left:
+			_tap(KEY_C)
+		else:
+			_key(KEY_C, true)
+		await process_frame
+		_check(player.is_rolling and player.active_model_animation == clip, "Rodada en carrera " + clip)
+		_check(is_equal_approx(player.get_horizontal_speed(), player.sprint_roll_speed), "Impulso inmediato")
+		var length: float = player.animation_player.get_animation(clip).length
+		_check(is_equal_approx(length / player.anim_speed_scale, player.sprint_roll_duration), "Giro sincronizado con el impulso")
+		await _frames(duration - 1)
+		var travel: Vector3 = player.position - start
+		_check(player.is_rolling and player.is_on_floor() and is_equal_approx(player.rotation.y, yaw), "Gira de costado en el suelo y conserva el frente")
+		_check(travel.dot(direction) > player.speed_run * player.sprint_roll_duration and absf(travel.z) < 0.01, "Desplazamiento lateral más rápido que el sprint")
+		_check(player.get_horizontal_speed() < player.speed_run, "Frena antes de salir del giro")
+		_check(is_equal_approx(player.stamina, balance - cost), "Costo único de la rodada")
+		await process_frame
+		_check(not player.is_rolling and player.is_crouching == (not left), "Postura al completar la rodada")
+		await _frames(duration)
+		_check(not player.is_rolling and player.is_crouching == (not left), "Mantener C no repite la rodada")
+		_key(KEY_C, false)
+		_key(key, false)
+		_key(KEY_SHIFT, false)
+		await _frames(30)
+		_check(not player.is_crouching, "Recupera la postura de pie")
+
+	# Caminar o correr sin saldo permite agacharse sin iniciar un giro.
+	for sprint in [false, true]:
+		player.position = origin
+		player.velocity = Vector3.ZERO
+		_key(KEY_SHIFT, sprint)
+		_key(KEY_D, true)
+		await _frames(30)
+		player.stamina = 0.0 if sprint else player.max_stamina
+		player.stamina_recover_rate = 0.0
+		var balance: float = player.stamina
+		_key(KEY_C, true)
+		await process_frame
+		_check(player.is_crouching and not player.is_rolling and player.stamina == balance, "Agacharse sin impulso")
+		_key(KEY_C, false)
+		_key(KEY_D, false)
+		_key(KEY_SHIFT, false)
+		await _frames(30)
+
+	# El mismo gesto desde reposo conserva la rodada habitual, sin costo.
+	player.velocity = Vector3.ZERO
+	await _frames(2)
+	player.position = origin
+	player.stamina = player.max_stamina
+	_key(KEY_C, true)
+	_key(KEY_SHIFT, true)
+	_key(KEY_A, true)
+	await _frames(duration + 1)
+	_check(player.is_rolling and player.stamina == player.max_stamina, "Rodada normal desde reposo")
+	_key(KEY_C, false)
+	_key(KEY_A, false)
+	_key(KEY_SHIFT, false)
+	await _frames(roundi(player.roll_duration * fps))
+	_check(not player.is_rolling and not player.is_crouching, "Fin de rodada normal")
+	scene.queue_free()
+	await process_frame

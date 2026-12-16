@@ -6,6 +6,9 @@ var orbit_active := false
 var _host: Node3D
 var _mount: Node3D
 var _camera: Camera3D
+var _arm: SpringArm3D
+var _shoulder: float
+var _body_rid: RID
 var _base_fov := 65.0
 var _fov_tween: Tween
 var _return_tween: Tween
@@ -14,8 +17,26 @@ func setup(host: Node3D, mount: Node3D, arm: SpringArm3D, camera: Camera3D, body
 	_host = host
 	_mount = mount
 	_camera = camera
+	_arm = arm
+	_shoulder = arm.position.x
+	_body_rid = body_rid
 	arm.add_excluded_object(body_rid)
 	_base_fov = camera.fov
+
+# El brazo controla la distancia hacia atrás, pero su origen también debe quedar
+# libre lateralmente cuando el hombro derecho pasa al lado de una pared.
+func update_shoulder(delta: float, wall_side: int) -> void:
+	var target := -absf(_shoulder) * wall_side if wall_side != 0 and not orbit_active else _shoulder
+	var x := move_toward(_arm.position.x, target, 5.5 * delta)
+	if not is_zero_approx(x):
+		var clearance := _arm.margin + 0.04
+		var axis := _mount.global_basis.x * signf(x)
+		var origin := _mount.global_position
+		var ray := PhysicsRayQueryParameters3D.create(origin, origin + axis * (absf(x) + clearance), _arm.collision_mask, [_body_rid])
+		var hit := _mount.get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty():
+			x = signf(x) * maxf(0.0, origin.distance_to(hit.position) / axis.length() - clearance)
+	_arm.position.x = x
 
 func handle_input(event: InputEvent, uses_device: bool, sensitivity: float, can_rotate: bool) -> float:
 	if not uses_device:

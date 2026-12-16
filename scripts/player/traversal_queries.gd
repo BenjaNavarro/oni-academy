@@ -8,17 +8,20 @@ func setup(body: CharacterBody3D, shape: CollisionShape3D) -> void:
 	_body = body
 	collision_shape = shape
 
-func find_wall(reach_extra: float, last_normal: Vector3, last_point: Vector3) -> Dictionary:
+func find_wall(reach_extra: float, last_normal: Vector3, last_point: Vector3, rays: Array[Vector3] = []) -> Dictionary:
 	var origin: Vector3 = collision_shape.global_position
 	var radius: float = collision_shape.shape.radius * _body.global_basis.x.length()
 	var reach := radius + reach_extra
 	var nearest := {}
 	var nearest_distance := INF
 
-	# Busca alrededor del torso para que funcione de lado sin girar la cámara.
-	for index in range(8):
-		var angle := TAU * index / 8.0
-		var direction := Vector3(cos(angle), 0.0, sin(angle))
+	# El salto explora todo el contorno. La carrera solo consulta los rayos laterales.
+	if rays.is_empty():
+		rays = []
+		for index in range(8):
+			var angle := TAU * index / 8.0
+			rays.append(Vector3(cos(angle), 0.0, sin(angle)))
+	for direction in rays:
 		var hit := _cast_movement_ray(origin, origin + direction * reach)
 		if hit.is_empty() or not _is_static_traversal_surface(hit.collider):
 			continue
@@ -32,6 +35,8 @@ func find_wall(reach_extra: float, last_normal: Vector3, last_point: Vector3) ->
 		var distance := origin.distance_squared_to(point)
 		if distance < nearest_distance:
 			nearest_distance = distance
+			# Separación perpendicular, incluso al entrar en diagonal.
+			hit.gap = normal.slide(Vector3.UP).normalized().dot(origin - point) - radius
 			nearest = hit
 	return nearest
 

@@ -80,10 +80,14 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_group("Roll")
 @export_range(0.2, 1.2, 0.05, "suffix:s") var roll_duration: float = 0.8
 @export_range(1.0, 15.0, 0.5) var roll_deceleration: float = 4.0
+## Al agacharse en carrera lateral, impulso inicial y duración del giro completo.
+@export_range(3.0, 9.5, 0.1, "suffix:m/s") var sprint_roll_speed := 7.9
+@export_range(0.2, 0.8, 0.05, "suffix:s") var sprint_roll_duration := 0.45
 @export_group("Air Flip")
 @export_range(0.25, 1.0, 0.05, "suffix:s") var air_flip_duration: float = 0.50
 @export_group("Sprint Jump")
-## Con Shift pulsado, Espacio decide al soltarse: un toque (hasta este tiempo) ejecuta el salto de sprint / bunny hop; mantenerlo carga el salto.
+## Duración máxima de un toque de Espacio. Con A, D o S permite esquivar y con Shift hacia adelante permite hacer bunny hop.
+## Mantener Espacio más tiempo carga el salto.
 @export_range(0.05, 0.4, 0.01, "suffix:s") var sprint_jump_tap_max_time: float = 0.15
 @export_group("Running Jump")
 ## Carga máxima (0..1) para considerar el salto corriendo como un toque rápido con paso al frente.
@@ -100,6 +104,17 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.1, 0.5, 0.01, "suffix:m") var wall_jump_reach: float = 0.25
 @export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_push_speed: float = 6.2
 @export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_up_speed: float = 5.2
+@export_group("")
+
+@export_group("Wall Run")
+## Con avance y sprint en el aire, a la misma distancia que el salto de pared.
+@export_range(0.5, 8.0, 0.1, "suffix:m/s") var wall_run_min_speed := 3.0
+@export_range(1.0, 12.0, 0.1, "suffix:m/s") var wall_run_speed := 6.0
+## Intervalo entre apoyos. Usa las ventanas y el aumento de velocidad del bunny hop.
+@export_range(0.3, 0.6, 0.01, "suffix:s") var wall_run_step_time := 0.40
+@export_range(0.0, 1.0, 0.01) var wall_run_gravity_scale := 0.60
+## Se cobra una vez al entrar y otra por cada paso encadenado.
+@export_range(0.0, 60.0, 0.5) var wall_run_step_cost := 8.0
 @export_group("")
 
 @export_group("Aterrizaje fuerte")
@@ -359,6 +374,11 @@ var is_ledge_climbing: bool:
 	get:
 		return _ledge.is_ledge_climbing
 
+var _wall_run := preload("res://scripts/player/wall_run.gd").new()
+var is_wall_running: bool:
+	get:
+		return _wall_run.active
+
 # Salto de pared
 var _air_jump_requested: bool = false
 
@@ -533,6 +553,7 @@ func _ready():
 func _on_vitality_state_changed(new_state: int) -> void:
 	if new_state != VitalityPool.State.DEAD:
 		return
+	_wall_run.stop()
 	print("[Ragdoll] muerte detectada")
 	collision_shape.set_deferred("disabled", true)
 	set_physics_process(false)
@@ -568,8 +589,11 @@ func _on_action_pressed(action: StringName) -> void:
 		return
 	if action in [&"jump", &"prone", &"crouch"]:
 		_dash.input.cancel()
-		if is_dodging and action == &"jump":
-			return
+		if action == &"jump":
+			if _can_dodge() and (is_dodging or (is_on_floor() and not is_dashing)):
+				_dash.input.begin_jump(movement_input.get_move_vector())
+			if is_dodging:
+				return
 
 	# --- DASH (doble W, ignorando la repetición al mantener la tecla) ---
 	if action == &"move_forward":
@@ -599,6 +623,8 @@ func _on_action_pressed(action: StringName) -> void:
 		if is_rolling:
 			return
 		var input_dir := movement_input.get_move_vector()
+		if _try_sprint_roll(input_dir):
+			return
 		var keeps_sprinting_forward := movement_input.is_held(&"sprint") and input_dir.y < -0.3
 		# El slide nace al pulsar C tras esprintar de pie y soltar Shift o el avance.
 		var can_slide := not is_crouching and is_on_floor() and not is_dashing and _ground.recent_sprint_time > 0.0 and not keeps_sprinting_forward
@@ -622,6 +648,9 @@ func _on_action_pressed(action: StringName) -> void:
 func _on_action_released(action: StringName) -> void:
 	if is_hard_landing or is_ledge_hanging or is_ledge_climbing:
 		return
+	if action == &"jump":
+		_finish_jump_tap()
+		return
 	if action == &"crouch" and not is_prone and not is_diving:
 		if is_sliding or is_rolling or is_air_flipping:
 			wants_uncrouch = true
@@ -634,6 +663,14 @@ func _on_action_released(action: StringName) -> void:
 
 func _toggle_orbit_camera() -> void:
 	_camera_controller.toggle_orbit()
+
+func _finish_jump_tap() -> void:
+	var can_queue: bool = dash_timer <= dodge_buffer if is_dodging else is_on_floor() and not is_dashing
+	if _dash.input.finish_jump(movement_input.get_move_vector(), sprint_jump_tap_max_time, can_queue):
+		# La esquiva se ejecuta en _update_dash y solo allí se cobra la estamina.
+		is_charging = false
+		jump_charge = 0.0
+		_jump.sprint_pending = false
 
 func _can_dodge() -> bool:
 	return not (is_crouching or is_prone or is_diving or is_rolling or is_sliding or is_charging
@@ -741,6 +778,9 @@ func _update_dive_body_yaw(delta: float) -> void:
 	_dive.update_body_yaw(visuals, rotation.y, movement_input.get_move_vector() != Vector2.ZERO, is_prone, is_on_floor(), is_crouching, _wall._wall_jump_animation_remaining, _wall._wall_jump_model_yaw, delta)
 
 func _physics_process(delta):
+	# Algunas fuentes de entrada solo informan que se soltó Espacio durante el paso de física.
+	if movement_input.just_released(&"jump"):
+		_finish_jump_tap()
 	# Timers
 	_update_dash(delta)
 	_dive.tick_cooldown(delta)
@@ -767,7 +807,9 @@ func _physics_process(delta):
 	if _update_ledge_grab(delta):
 		update_animation_parameters(delta)
 		return
-	if air_jump_requested and not _try_wall_jump():
+	if air_jump_requested and is_wall_running and _wants_wall_step():
+		_wall_run.request_step(get_wall_run_timing())
+	elif air_jump_requested and not _try_wall_jump():
 		# Conserva el salto anticipado de bunny hop si no hay pared disponible.
 		try_bunny_hop()
 
@@ -775,8 +817,9 @@ func _physics_process(delta):
 		_start_air_flip(_air.flip_request)
 		_air.flip_request = Vector2.ZERO
 
+	_update_wall_run(delta)
 	# Gravedad
-	if not is_on_floor():
+	if not is_on_floor() and not is_wall_running:
 		velocity += get_gravity() * delta
 	velocity = _dive.advance_flight(velocity, delta, dive_duration, dive_speed)
 
@@ -797,7 +840,7 @@ func _physics_process(delta):
 
 	# Estados y movimiento
 	handle_jump_charge(delta)
-	if not is_dashing and not is_diving and _wall._wall_jump_control_remaining <= 0.0:
+	if not is_dashing and not is_diving and not is_wall_running and _wall._wall_jump_control_remaining <= 0.0:
 		handle_movement_logic(delta)
 
 	# Limitar velocidad horizontal máxima para evitar salir disparado (excepto durante dash)
@@ -821,6 +864,7 @@ func _physics_process(delta):
 			velocity.y = 0.0
 	if is_on_floor():
 		_ledge._ledge_reach_remaining = 0.0
+		_wall_run.landed()
 		_wall.landed()
 	if is_diving and is_on_floor():
 		_finish_dive()
@@ -831,6 +875,7 @@ func _physics_process(delta):
 	handle_landing_detection(delta)
 	_apply_fall_impact(falling_speed)
 	_try_hard_landing(falling_speed)
+	_ground.advance_roll(delta)
 	_landing.advance_roll_window(delta, is_on_floor())
 	if _bhop_landing_queued and is_on_floor():
 		_bhop_landing_queued = false
@@ -844,38 +889,93 @@ func _physics_process(delta):
 	update_animation_parameters(delta)
 
 # =============================================================================
-# SALTO DE PARED
+# CARRERA Y SALTO DE PARED
 # =============================================================================
+
+func _find_run_wall() -> Dictionary:
+	# Al entrar buscamos a ambos lados. Después seguimos la cara de apoyo aunque gire la cámara.
+	var rays: Array[Vector3] = []
+	if is_wall_running:
+		rays.append(-_wall_run.normal)
+	else:
+		var right := global_basis.x.normalized()
+		rays.assign([-right, right])
+	return _find_wall_surface(rays)
+
+func wall_run_debug() -> Dictionary:
+	return {
+		"steps": _wall_run.steps,
+		"progress": minf(_wall_run.elapsed / wall_run_step_time, 1.0),
+		"queued": _wall_run.queued != "",
+		"last": _wall_run.last_timing,
+		"bonus": maxf(0.0, _wall_run.speed - wall_run_speed),
+	}
+
+func get_wall_run_timing() -> String:
+	return _wall_run.timing(wall_run_step_time, bhop_prelanding_window, bhop_window_perfect, bhop_window_good)
+
+func _wants_wall_step() -> bool:
+	var move := movement_input.get_move_vector()
+	return movement_input.is_held(&"sprint") and move.y < -0.3 and move.x * _wall_run.side >= -0.3
+
+func _update_wall_run(delta: float) -> void:
+	if is_off_balance or not vitality.is_conscious():
+		_wall_run.stop()
+		return
+	if not _can_attempt_traversal() or is_rolling or is_sliding or _wall._wall_jump_control_remaining > 0.0:
+		_wall_run.stop()
+		return
+	if not _wants_wall_step() or _wall_run.expired(wall_run_step_time, bhop_window_good):
+		_wall_run.stop()
+		return
+	var hit := _find_run_wall()
+	if not _wall_run.can_follow(hit, global_basis, velocity, movement_input.get_move_vector(), wall_run_min_speed):
+		_wall_run.stop()
+		return
+	if not is_wall_running or _wall_run.ready_for_step(wall_run_step_time):
+		if not _spend_stamina(wall_run_step_cost, &"wall_run"):
+			_wall_run.stop()
+			return
+		if is_wall_running:
+			_wall_run.step(bhop_speed_increment, bhop_perfect_timing_multiplier, bhop_max_speed)
+		else:
+			var incoming := velocity
+			_reset_air_movement()
+			_collision.cancel()
+			_wall_run.start(hit, global_basis, incoming, wall_run_speed, bhop_max_speed)
+	velocity = _wall_run.advance(hit.gap, wall_run_step_time, get_gravity().y * wall_run_gravity_scale, delta)
 
 func _try_wall_jump() -> bool:
 	if is_on_floor() or is_diving or is_prone or is_crouching or is_dashing or is_air_flipping:
 		return false
 	if _wall._wall_jump_control_remaining > 0.0 or (_stance.tween and _stance.tween.is_running()):
 		return false
-	var wall := _find_wall_jump_surface()
+	var wall := _find_run_wall() if is_wall_running else _find_wall_surface()
 	if wall.is_empty() or not _spend_stamina(jump_stamina_cost, &"jump"):
 		return false
 	var incoming := velocity
+	var move := Vector2.ZERO if is_wall_running else movement_input.get_move_vector()
 	_reset_air_movement()
 	_ledge._ledge_reach_remaining = 0.0
-	return _wall.launch(self, wall, movement_input.get_move_vector(), incoming, wall_jump_up_speed, wall_jump_push_speed, animation_player)
+	return _wall.launch(self, wall, move, incoming, wall_jump_up_speed, wall_jump_push_speed, animation_player)
 
-func _find_wall_jump_surface() -> Dictionary:
-	return _traversal.find_wall(wall_jump_reach, _wall._last_wall_jump_normal, _wall._last_wall_jump_point)
+func _find_wall_surface(rays: Array[Vector3] = []) -> Dictionary:
+	return _traversal.find_wall(wall_jump_reach, _wall._last_wall_jump_normal, _wall._last_wall_jump_point, rays)
 
 # =============================================================================
 # AGARRE DE BORDES
 # =============================================================================
 
 func _update_ledge_grab(delta: float) -> bool:
-	return _ledge.update(delta, _can_attempt_ledge_grab(), ledge_grab_reach)
+	return _ledge.update(delta, _can_attempt_traversal(), ledge_grab_reach)
 
-func _can_attempt_ledge_grab() -> bool:
+func _can_attempt_traversal() -> bool:
 	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping:
 		return false
 	return not (_stance.tween and _stance.tween.is_running())
 
 func _reset_air_movement() -> void:
+	_wall_run.stop()
 	velocity = Vector3.ZERO
 	_landing.roll_time_left = 0.0
 	_wall._wall_jump_control_remaining = 0.0
@@ -1051,7 +1151,7 @@ func handle_movement_logic(delta):
 		velocity = _ground.slide_velocity(velocity, delta, crouch_speed, slide_deceleration)
 		return
 	if is_rolling:
-		velocity = _ground.roll_velocity(velocity, delta, roll_duration, _is_crouch_run_input_active(), speed_run * crouch_run_speed_factor, crouch_speed, ground_acceleration, roll_deceleration)
+		velocity = _ground.roll_velocity(velocity, delta, _is_crouch_run_input_active(), speed_run * crouch_run_speed_factor, crouch_speed, ground_acceleration, roll_deceleration)
 		return
 
 	_bhop.decay_direction(forward_amount, delta, _bhop_settings())
@@ -1119,11 +1219,24 @@ func _update_roll_state(delta: float) -> void:
 	if not is_rolling:
 		_check_roll_start(delta)
 		return
-	if not is_on_floor() or is_prone or is_dashing:
+	if not is_on_floor() or is_prone or is_dashing or is_zero_approx(_ground.roll_time_left):
 		_stop_roll()
-		return
-	if _ground.roll_expired(delta):
-		_stop_roll()
+
+# Solo al pulsar C con velocidad lateral real. Desde reposo se conserva la rodada normal.
+func _try_sprint_roll(input_dir: Vector2) -> bool:
+	if not is_on_floor() or is_dashing or not _can_dodge() or velocity.y > 0.0:
+		return false
+	if not movement_input.is_held(&"sprint") or absf(input_dir.x) <= 0.6 or absf(input_dir.y) >= 0.3:
+		return false
+	var side_speed := velocity.dot(global_basis.x.normalized()) * signf(input_dir.x)
+	if side_speed <= speed_base or not _spend_stamina(dodge_stamina_cost, &"dodge"):
+		return false
+	is_crouching = true
+	_ground.recent_sprint_time = 0.0
+	_ground.recent_sprint_input_time = 0.0
+	_clear_bhop_for_dash()
+	_start_roll(input_dir, sprint_roll_speed, true)
+	return true
 
 func _check_roll_start(delta: float) -> void:
 	var eligible := is_on_floor() and not is_prone and not is_dashing and not is_sliding and not is_charging and velocity.y <= 0.0
@@ -1131,8 +1244,8 @@ func _check_roll_start(delta: float) -> void:
 	if _ground.should_start_roll(delta, eligible, movement_input.get_move_vector(), get_horizontal_speed(), speed_base, crouch_sprint):
 		_start_roll(movement_input.get_move_vector(), get_horizontal_speed())
 
-func _start_roll(input_dir: Vector2, speed: float) -> void:
-	_ground.start_roll(input_dir, speed, global_basis, roll_duration)
+func _start_roll(input_dir: Vector2, speed: float, sprint_roll := false) -> void:
+	_ground.start_roll(input_dir, speed, global_basis, sprint_roll_duration if sprint_roll else roll_duration, sprint_roll)
 	_apply_stance(crouch_height * 0.75, crouch_height * 0.375, 0.9)
 
 func _stop_roll() -> void:
@@ -1368,7 +1481,13 @@ func update_animation_parameters(delta: float):
 		_model_animation._jedi_visual_hold = maxf(0.0, _model_animation._jedi_visual_hold - delta)
 	else:
 		_model_animation._jedi_visual_hold = 0.0
-	_update_dive_body_yaw(delta)
+	if is_wall_running:
+		var local_dir := global_basis.inverse() * _wall_run.direction
+		visuals.rotation.y = atan2(-local_dir.x, -local_dir.z)
+	else:
+		_update_dive_body_yaw(delta)
+	if movement_input.uses_device_input:
+		_camera_controller.update_shoulder(delta, _wall_run.side)
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	_update_model_animation(h_speed, delta)
@@ -1408,7 +1527,7 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame.prone_speed = prone_speed
 	frame.dive_duration = dive_duration
 	frame.slide_duration = slide_duration
-	frame.roll_duration = roll_duration
+	frame.roll_duration = _ground.roll_duration
 	frame.air_flip_duration = air_flip_duration
 	frame.hard_landing_duration = hard_landing_duration
 	frame.dash_duration = dash_duration
@@ -1444,6 +1563,10 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame._ledge_hang_time = _ledge._ledge_hang_time
 	frame.is_ledge_climbing = is_ledge_climbing
 	frame._ledge_climb_duration = _ledge._ledge_climb_duration
+	frame.wall_run_side = _wall_run.side
+	if is_wall_running:
+		frame.wall_run_phase = _wall_run.phase(wall_run_step_time, delta)
+		frame.wall_run_step_time = wall_run_step_time
 	frame._wall_jump_animation_remaining = _wall._wall_jump_animation_remaining
 	frame._wall_jump_clip = _wall._wall_jump_clip
 	frame.is_hard_landing = is_hard_landing
@@ -1497,6 +1620,7 @@ func _on_ledge_climb_finished() -> void:
 	was_in_air = false
 	apply_floor_snap()
 	if is_on_floor():
+		_wall_run.landed()
 		_wall._last_wall_jump_normal = Vector3.ZERO
 
 func _locomotion_settings() -> Locomotion.Settings:

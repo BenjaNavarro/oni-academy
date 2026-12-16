@@ -9,6 +9,8 @@ var slide_speed := 0.0
 var slide_direction := Vector3.ZERO
 var rolling := false
 var roll_time_left := 0.0
+var roll_duration := 0.0
+var sprint_roll_peak := 0.0
 var roll_speed := 0.0
 var roll_direction := Vector3.ZERO
 var roll_clip := ""
@@ -81,10 +83,12 @@ func should_start_roll(delta: float, eligible: bool, input_dir: Vector2, h_speed
 		return true
 	return false
 
-func start_roll(input_dir: Vector2, speed: float, basis: Basis, duration: float) -> void:
+func start_roll(input_dir: Vector2, speed: float, basis: Basis, duration: float, sprint_roll := false) -> void:
 	roll_start_window_left = 0.0
 	rolling = true
+	roll_duration = duration
 	roll_time_left = duration
+	sprint_roll_peak = speed if sprint_roll else 0.0
 	roll_speed = speed
 	if absf(input_dir.x) > absf(input_dir.y):
 		roll_clip = "roll_left" if input_dir.x < 0.0 else "roll_right"
@@ -93,18 +97,24 @@ func start_roll(input_dir: Vector2, speed: float, basis: Basis, duration: float)
 		roll_clip = "roll_forward" if input_dir.y < 0.0 else "roll_back"
 		roll_direction = basis.z.normalized() * signf(input_dir.y)
 
-func roll_expired(delta: float) -> bool:
-	roll_time_left -= delta
-	return roll_time_left <= 0.0
+# Contar el primer paso por igual si se inició por entrada, física o aterrizaje.
+func advance_roll(delta: float) -> void:
+	if rolling:
+		roll_time_left = maxf(0.0, roll_time_left - delta)
 
 func stop_roll() -> void:
 	rolling = false
 	roll_time_left = 0.0
 	roll_speed = 0.0
+	sprint_roll_peak = 0.0
 	roll_clip = ""
 
-func roll_velocity(velocity: Vector3, delta: float, duration: float, crouch_run: bool, run_speed: float, crouch_speed: float, acceleration: float, deceleration: float) -> Vector3:
-	if roll_time_left > duration * 0.75 or crouch_run:
+func roll_velocity(velocity: Vector3, delta: float, crouch_run: bool, run_speed: float, crouch_speed: float, acceleration: float, deceleration: float) -> Vector3:
+	if sprint_roll_peak > 0.0:
+		# Impulso inmediato y frenado progresivo al apoyar los pies.
+		var weight := smoothstep(0.0, 0.45, roll_time_left / roll_duration)
+		roll_speed = lerpf(run_speed if crouch_run else crouch_speed, sprint_roll_peak, weight)
+	elif roll_time_left > roll_duration * 0.75 or crouch_run:
 		roll_speed = move_toward(roll_speed, run_speed, acceleration * delta)
 	else:
 		roll_speed = move_toward(roll_speed, crouch_speed, deceleration * delta)

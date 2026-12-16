@@ -55,6 +55,7 @@ const _ACTIONS := [
 	[&"roll", &"acrobacias", &"agilidad"],
 	[&"air_flip", &"acrobacias", &""],
 	[&"slide", &"atleticismo", &""],
+	[&"wall_run", &"parkour", &"agilidad"],
 	[&"wall_jump", &"parkour", &"fuerza"],
 	[&"climb", &"parkour", &"fuerza"],
 	[&"ledge_hang", &"parkour", &"fuerza"],

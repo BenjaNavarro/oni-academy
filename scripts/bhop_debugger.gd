@@ -81,9 +81,24 @@ func _process(_delta):
 
 	# ---------- TIMING BAR ----------
 	var prelanding_time: float = INF
-	if not player_ref.is_dodging and not player_ref.is_on_floor() and player_ref.movement_input.is_held(&"sprint"):
+	if not player_ref.is_wall_running and not player_ref.is_dodging and not player_ref.is_on_floor() and player_ref.movement_input.is_held(&"sprint"):
 		prelanding_time = player_ref._time_until_landing(player_ref.bhop_prelanding_window)
-	if player_ref.is_dodging:
+	var wall: Dictionary = player_ref.wall_run_debug() if player_ref.is_wall_running else {}
+	if player_ref.is_wall_running:
+		var timing: String = player_ref.get_wall_run_timing()
+		timing_bar.value = 100.0 * wall.progress
+		timing_label.text = "ESPERA"
+		timing_bar.modulate = Color(0.3, 0.67, 0.97)
+		if player_ref.stamina < player_ref.action_cost(player_ref.wall_run_step_cost, &"wall_run"):
+			timing_label.text = "ESTAMINA INSUFICIENTE"
+			timing_bar.modulate = Color(1, 0.4, 0.3)
+		elif wall.queued:
+			timing_label.text = "PASO EN COLA"
+		elif timing != "miss":
+			timing_label.text = "ESPACIO · PERFECTO" if timing == "perfect" else "ESPACIO · BUENO"
+			timing_bar.modulate = Color(0, 0.83, 0.67) if timing == "perfect" else Color(1, 0.8, 0)
+		timing_label.modulate = timing_bar.modulate
+	elif player_ref.is_dodging:
 		var can_chain: bool = player_ref.dash_timer <= player_ref.dodge_buffer
 		timing_bar.value = 100.0 * (1.0 - player_ref.dash_timer / player_ref.dodge_duration)
 		timing_bar.modulate = Color(0, 0.83, 0.67) if can_chain else Color(0.3, 0.67, 0.97)
@@ -141,7 +156,11 @@ func _process(_delta):
 	state_window.modulate = Color(1, 0.8, 0) if player_ref.bhop_window_active else Color(0.2, 0.2, 0.2)
 
 	var is_jedi = "is_jedi_sprinting" in player_ref and player_ref.is_jedi_sprinting
-	if is_jedi:
+	if player_ref.is_wall_running:
+		state_bhop.text = "MURO"
+		state_bhop.modulate = Color(0, 0.83, 0.67)
+		speed_label.text = "Speed: +%.1f" % wall.bonus
+	elif is_jedi:
 		state_bhop.text = "JEDI"
 		state_bhop.modulate = Color(0.2, 0.85, 1.0)
 	elif player_ref.bhop_speed_bonus > 0:
@@ -164,7 +183,11 @@ func _process(_delta):
 	else:
 		real_speed_label.modulate = Color(0.5, 0.5, 0.5) # Gris = caminando
 
-	if player_ref.is_dodging:
+	if player_ref.is_wall_running:
+		var grade: String = {"": "Inicio", "good": "Bueno", "perfect": "Perfecto"}[wall.last]
+		result_label.text = "Paso %d · %s" % [wall.steps, grade]
+		result_label.modulate = Color(0, 0.83, 0.67)
+	elif player_ref.is_dodging:
 		result_label.text = "Esquiva · %.1f u/s" % real_speed
 		result_label.modulate = Color(0, 0.83, 0.67)
 	elif is_jedi:

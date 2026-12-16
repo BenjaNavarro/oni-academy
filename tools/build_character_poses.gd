@@ -428,6 +428,40 @@ func pose_dodge(kind: String, p: float) -> void:
 		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3(sx * 0.24, 0.0, 1.0))
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", world_pos(side + "Arm") + arm, Vector3(sx * 0.45, -0.6, -0.7))
 
+# +X del rig es la izquierda. En apoyo la suela queda a 0,5 m del eje,
+# y el tobillo retrocede a la velocidad de avance (3 m por ciclo).
+func pose_wall_run(kind: String, phase: float) -> void:
+	var wall := 1.0 if kind == "wall_run_left" else -1.0
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var sway := cos(TAU * phase * 2.0)
+	var offset := Vector3(-wall * (0.025 + 0.018 * sway), -0.07 - 0.024 * sway, 0.0)
+	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * offset)
+	rotate_world_axis("Hips", Vector3.BACK, wall * 37.0)
+	rotate_world_axis("Spine", Vector3.BACK, -wall * 17.0)
+	rotate_world("Spine", 14.0)
+	rotate_world_axis("Spine1", Vector3.UP, 10.0 * wall * sin(TAU * phase))
+	rotate_world_axis("Neck", Vector3.BACK, -wall * 15.0)
+	rotate_world("Neck", -11.0)
+	for side in ["Left", "Right"]:
+		var sx := 1.0 if side == "Left" else -1.0
+		var inside := sx == wall
+		var p := fposmod(phase + (0.0 if inside else 0.5), 1.0)
+		var swing := sin(TAU * p)
+		var lift := 1.0 - smoothstep(0.10, 0.46, absf(p - 0.5))
+		var foot := Vector3(wall * (0.402 - lift * (0.24 if inside else 0.35)),
+				(0.58 if inside else 0.45) + lift * (0.22 - 0.12 * swing), -0.48 * swing)
+		var pole := Vector3(sx * 0.32, 0.25 if inside else -0.38, 1.0)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, pole)
+		rotate_world_axis(side + "Foot", Vector3.BACK, wall * (83.0 - 47.0 * lift))
+		rotate_world(side + "Foot", 24.0 * lift * maxf(swing, 0.0))
+
+		# El brazo interior roza la pared. El exterior equilibra la zancada.
+		var shoulder := world_pos(side + "Arm")
+		var hand := shoulder + Vector3(sx * 0.24, -0.22 + 0.16 * swing, 0.15 + 0.32 * swing)
+		if inside:
+			hand = Vector3(wall * (0.345 + 0.02 * swing), shoulder.y + 0.06 * swing, shoulder.z + 0.22 + 0.16 * swing)
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, Vector3(sx * 0.32, -0.72, -0.85))
+
 func pose_wall_jump(kind: String, t: float, duration: float) -> void:
 	pose("fall", 0.0, 1.2)
 	# En el rig, +X es izquierda y +Z es hacia delante.
@@ -745,6 +779,9 @@ func pose(kind: String, t: float, duration: float):
 	for i in range(skeleton.get_bone_count()):
 		skeleton.set_bone_pose_position(i, base_pose[i].origin)
 		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+	if kind.begins_with("wall_run_"):
+		pose_wall_run(kind, t / duration)
+		return
 	if kind.begins_with("dodge_"):
 		pose_dodge(kind, t / duration)
 		return
@@ -948,6 +985,7 @@ func build():
 	var running_backwards_only := args.has("--running-backwards-only")
 	var diagonal_only := args.has("--diagonal-only")
 	var ledge_only := args.has("--ledge-only")
+	var wall_run_only := args.has("--wall-run-only")
 	var wall_jump_only := args.has("--wall-jump-only")
 	var hard_landing_only := args.has("--hard-landing-only")
 	var kinds: Array[String]
@@ -957,6 +995,8 @@ func build():
 		kinds = ["dodge_left", "dodge_right", "dodge_back"]
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
+	elif wall_run_only:
+		kinds = ["wall_run_left", "wall_run_right"]
 	elif wall_jump_only:
 		kinds = ["wall_jump_left", "wall_jump_right", "wall_jump_front", "wall_jump_back"]
 	elif ledge_only:
@@ -998,6 +1038,8 @@ func build():
 			clip.length = 0.30
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
+		elif wall_run_only:
+			clip.length = 0.50
 		elif wall_jump:
 			clip.length = 0.36
 		elif air_flip:
@@ -1018,7 +1060,7 @@ func build():
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if dodge_only or kind in ["roll_left", "roll_right", "roll_back"]:
+		if dodge_only or wall_run_only or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1034,7 +1076,7 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if diagonal_only or roll_only or dodge_only:
+		if diagonal_only or roll_only or dodge_only or wall_run_only:
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)
@@ -1045,6 +1087,8 @@ func build():
 		output = "res://assets/animations/dodge_poses.tres"
 	elif hard_landing_only:
 		output = "res://assets/animations/hard_landing_poses.tres"
+	elif wall_run_only:
+		output = "res://assets/animations/wall_run_poses.tres"
 	elif wall_jump_only:
 		output = "res://assets/animations/wall_jump_poses.tres"
 	elif ledge_only:
@@ -1069,7 +1113,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--wall-jump-only", "--hard-landing-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

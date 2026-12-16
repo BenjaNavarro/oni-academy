@@ -214,6 +214,79 @@ size = Vector3(3.5, 0.02, 0.1)
 material_override = SubResource("Mat_white")
 use_collision = false
 
+[node name="WallRun" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.8, 1)
+size = Vector3(0.4, 3.6, 16)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="WallRunStripe" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.05, 1)
+size = Vector3(0.41, 0.14, 16.01)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunTop" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 3.55, 1)
+size = Vector3(0.41, 0.11, 16.01)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark1" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, 6)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark2" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, 4)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark3" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, 2)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark4" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, 0)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark5" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, -2)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark6" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, -4)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunMark7" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 1.29, -6)
+rotation = Vector3(-0.45, 0, 0)
+size = Vector3(0.41, 0.24, 0.08)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunLeftLine" type="CSGBox3D" parent="Map"]
+position = Vector3(4.6, 0.008, 8.9)
+size = Vector3(0.09, 0.016, 5.8)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunRightLine" type="CSGBox3D" parent="Map"]
+position = Vector3(6.2, 0.008, 8.9)
+size = Vector3(0.09, 0.016, 5.8)
+material_override = SubResource("Mat_teal")
+
+[node name="WallRunTakeoff" type="CSGBox3D" parent="Map"]
+position = Vector3(5.4, 0.012, 6)
+size = Vector3(2.5, 0.024, 0.14)
+material_override = SubResource("Mat_white")
+
 [node name="GapRunup" type="CSGBox3D" parent="Map"]
 position = Vector3(10, 0.3, 5)
 size = Vector3(4.2, 0.6, 5)
@@ -306,7 +379,7 @@ theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 18
-text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: lanzarse\nDoble A, D o S: esquivas encadenables\nRodar desde reposo · Shift + C + W/A/S/D\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nCircuito alto al fondo\nE en el aire: trepar o agarrarse\nColgado: E para subir · S para soltar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
+text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: lanzarse\nEsquiva · A/D/S ×2 o A/D/S + toque de Espacio\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo\nE en el aire: trepar o agarrarse\nColgado: E para subir · S para soltar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
 horizontal_alignment = 2
 
 [node name="PauseController" type="CanvasLayer" parent="."]
