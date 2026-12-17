@@ -48,6 +48,17 @@ roughness = 0.88
 albedo_color = Color(0.88, 0.91, 0.92, 1)
 roughness = 0.88
 
+[sub_resource type="BoxShape3D" id="FenceShape"]
+size = Vector3(3.6, 1.05, 0.10)
+
+[sub_resource type="BoxMesh" id="FenceRail"]
+size = Vector3(3.6, 0.085, 0.10)
+material = SubResource("Mat_teal")
+
+[sub_resource type="BoxMesh" id="FenceBar"]
+size = Vector3(0.042, 1.0, 0.055)
+material = SubResource("Mat_boundary")
+
 [node name="MovementTest" type="Node3D"]
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
@@ -137,6 +148,73 @@ position = Vector3(-10, 0.008, -10)
 size = Vector3(7.2, 0.016, 0.1)
 material_override = SubResource("Mat_teal")
 use_collision = false
+
+[node name="PracticeFence" type="StaticBody3D" parent="Map"]
+position = Vector3(-3.6, 0, 8.5)
+
+[node name="Collision" type="CollisionShape3D" parent="Map/PracticeFence"]
+position = Vector3(0, 0.525, 0)
+shape = SubResource("FenceShape")
+
+[node name="Top" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0, 1.0075, 0)
+mesh = SubResource("FenceRail")
+
+[node name="Base" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0, 0.155, 0)
+mesh = SubResource("FenceRail")
+
+[node name="Bar1" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-1.770, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar2" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-1.475, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar3" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-1.180, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar4" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-0.885, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar5" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-0.590, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar6" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(-0.295, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar7" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0.000, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar8" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0.295, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar9" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0.590, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar10" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(0.885, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar11" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(1.180, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar12" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(1.475, 0.50, 0)
+mesh = SubResource("FenceBar")
+
+[node name="Bar13" type="MeshInstance3D" parent="Map/PracticeFence"]
+position = Vector3(1.770, 0.50, 0)
+mesh = SubResource("FenceBar")
 
 [node name="SlalomBlock1" type="CSGBox3D" parent="Map"]
 position = Vector3(-4.6, 0.55, 4)
@@ -384,7 +462,7 @@ theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 18
-text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: tumbarse/levantarse\nEsquiva · A/D/S ×2 o A/D/S + toque de Espacio\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
+text = "MAPA DE MOVIMIENTO\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nDoble W: dash · C: agacharse · Z: tumbarse/levantarse\nEsquiva · A/D/S ×2 o A/D/S + toque de Espacio\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nE saltar valla · Shift + E cruzar desde el borde\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
 horizontal_alignment = 2
 
 [node name="ThrowHint" type="Control" parent="Instructions"]

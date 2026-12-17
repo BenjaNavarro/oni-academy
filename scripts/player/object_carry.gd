@@ -29,6 +29,7 @@ var _had_exception: bool
 var _size: Vector3
 var _obstructed := 0.0
 var _lift_time := 0.0
+var _windup := 0.0
 var _released: RigidBody3D
 var _release_grace := 0.0
 var _release_shape: CollisionShape3D
@@ -47,6 +48,9 @@ func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: floa
 	sphere.radius = _reach
 	_search.shape = sphere
 	_search.exclude = [body.get_rid()]
+	# Nunca heredar el giro ni el impulso del balón como plataforma móvil.
+	body.platform_floor_layers &= ~ArenaBall.LAYER
+	body.platform_wall_layers &= ~ArenaBall.LAYER
 	# Recoger también balones, aunque el personaje nunca pueda pisarlos como suelo.
 	_search.collision_mask = body.collision_mask | ArenaBall.LAYER
 	_pose = CarryPose.new()
@@ -69,6 +73,7 @@ func cancel_charge() -> void:
 	_button = &""
 	_throw_pending = false
 	charge = 0.0
+	_pose.delivery = 0.0
 
 
 func _visible_from(origin: Vector3, item: RigidBody3D) -> bool:
@@ -129,6 +134,7 @@ func _grab(item: RigidBody3D) -> void:
 	if not _had_exception:
 		held.add_collision_exception_with(_carrier)
 	_lift_time = 0.0
+	_windup = 0.0
 	_obstructed = 0.0
 	candidate = null
 
@@ -138,7 +144,8 @@ func _on_item_exiting() -> void:
 
 
 func _detach(grace := 0.0) -> void:
-	if _turning:
+	var close_to_body := held.is_in_group(BALL)
+	if close_to_body:
 		grace = maxf(grace, 0.13)
 	_pose.let_go()
 	if held.tree_exiting.is_connected(_on_item_exiting):
@@ -153,7 +160,7 @@ func _detach(grace := 0.0) -> void:
 		finish_release()
 		_released = held
 		_release_grace = grace
-		if _turning:
+		if close_to_body:
 			_release_shape = held.get_node_or_null("CollisionShape3D") as CollisionShape3D
 	elif not _had_exception:
 		held.remove_collision_exception_with(_carrier)
@@ -236,7 +243,7 @@ func _throw(strength: float, spend: Callable) -> void:
 		item.angular_velocity = _carrier.global_basis.x.normalized() * (lerpf(5.0, 12.0, power) if ball else -2.5)
 
 
-func _move_in_flip(lift: float) -> Vector3:
+func _move_in_turn(lift: float) -> Vector3:
 	var basis := _carrier.global_basis.orthonormalized()
 	if not _turning:
 		_turning = true
@@ -244,11 +251,11 @@ func _move_in_flip(lift: float) -> Vector3:
 		_skin = held.get_node_or_null("Visual") as Node3D
 		held.linear_velocity = Vector3.ZERO
 		held.freeze = true
-	var grip := _pose.flip_grip(lift)
+	var grip := _pose.ball_grip(lift)
 	var center := _carrier.to_global(grip.origin)
 	# Si el barrido choca, las manos siguen la posición donde se detuvo el balón.
 	var hit := held.move_and_collide(center - held.global_position)
-	held.global_basis = basis * grip.basis * _spin_basis
+	held.global_basis = basis * _pose.turn_basis() * _spin_basis
 	_pose.clear_alignment()
 	_pose.align_ball(grip.basis, null if hit else _skin, _spin_basis)
 	return center - held.global_position
@@ -258,13 +265,16 @@ func _end_turn() -> void:
 	if not _turning:
 		return
 	_turning = false
+	_pose.roll_clearance = 0.0
 	_pose.clear_alignment()
 	_skin = null
 	held.freeze = false
 	held.sleeping = false
 
 
-func tick(delta: float, height: float, strength: float, spend: Callable, show_hint: bool, flipping: bool) -> void:
+func tick(delta: float, height: float, strength: float, spend: Callable, show_hint: bool,
+		flipping: bool, rolling: bool) -> void:
+	var turning := flipping or rolling
 	var use := use_requested
 	use_requested = false
 	var up := _carrier.global_basis.y
@@ -277,8 +287,8 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		_grab(candidate)
 	else:
 		# Sincronizar el último fotograma visible antes de soltar o aterrizar.
-		if _turning and (use or not flipping):
-			_move_in_flip(smoothstep(0.0, 1.0, charge))
+		if _turning and (use or not turning):
+			_move_in_turn(smoothstep(0.0, 1.0, _windup))
 		if use:
 			drop()
 			return
@@ -288,24 +298,36 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		charge = minf(1.0, charge + delta / _charge_time)
 	var ball := held.is_in_group(BALL)
 	var lift := smoothstep(0.0, 1.0, charge)
-	var point := Vector3(0.0, height * 0.575, -0.51 - _size.z * 0.5)
+	var offset: Vector3
 	if ball:
-		point += Vector3(0.085 + lift * 0.18, 0.05 + lift * 0.29, 0.06 + 0.13 * lift)
-	else:
-		point.y += 0.14 * lift
-	point.y = maxf(point.y, _size.y * 0.5 + 0.055)
-	var target := _carrier.to_global(point)
-	var offset := target - held.global_position
-	if ball and flipping:
-		offset = _move_in_flip(lift)
+		# La preparación del brazo es independiente de la potencia. Un toque
+		# rápido completa el gesto sin sumar carga después de soltar el botón.
+		var duration := 0.10 if _throw_pending else 0.22
+		if _throw_pending and is_equal_approx(_windup, 1.0):
+			# La mano comienza el avance antes de que el balón salga.
+			_pose.delivery = minf(1.0, _pose.delivery + delta / 0.065)
+		_windup = move_toward(_windup, 1.0 if _button != &"" else 0.0, delta / duration)
+		lift = smoothstep(0.0, 1.0, _windup)
+	if ball and turning:
+		_pose.roll_clearance = (_size.y * 0.5 + 0.035) / up.length() if rolling else 0.0
+		offset = _move_in_turn(lift)
 	else:
 		_end_turn()
+		if ball:
+			var grip := _pose.ball_grip(lift)
+			offset = _carrier.to_global(grip.origin) - held.global_position
+			_pose.align_ball(grip.basis, null, Basis.IDENTITY)
+		else:
+			var point := Vector3(0.0, height * 0.575 + 0.14 * lift, -0.51 - _size.z * 0.5)
+			point.y = maxf(point.y, _size.y * 0.5 + 0.055)
+			offset = _carrier.to_global(point) - held.global_position
 		# El agarre normal conserva la inercia del objeto.
-		held.linear_velocity = (offset * minf(22.0, 1.0 / delta) + _carrier.velocity * 0.65).limit_length(14.0)
+		var response := 54.0 if ball else 22.0
+		held.linear_velocity = (offset * minf(response, 1.0 / delta) + _carrier.velocity * 0.65).limit_length(14.0)
 	_obstructed = _obstructed + delta if offset.length() > 0.60 else 0.0
 	if _obstructed > 0.32 or not _visible_from(origin, held):
 		drop()
 		return
 	_pose.place(held.global_position, _size, ball, lift)
-	if _throw_pending and _lift_time >= 0.10:
+	if _throw_pending and _lift_time >= 0.10 and (not ball or _pose.delivery >= 1.0):
 		_throw(strength, spend)

@@ -17,6 +17,8 @@ class Settings extends RefCounted:
 	var bhop_max_speed: float
 
 var is_diving: bool = false
+var is_tackling := false
+var tackle_connected := false
 var dive_cooldown: float = 0.0
 var _dive_elapsed: float = 0.0
 var _dive_lie_active: bool = false
@@ -61,6 +63,28 @@ func launch(velocity: Vector3, basis: Basis, body_yaw: float, input_dir: Vector2
 	velocity.y = settings.dive_upward_force if grounded else maxf(vertical_speed, settings.dive_air_upward_force)
 	return velocity
 
+## Una pulsación basta durante el vuelo. Repetirla no reinicia el gesto.
+func start_tackle() -> void:
+	if is_diving:
+		is_tackling = true
+
+func cancel_tackle() -> void:
+	is_tackling = false
+	tackle_connected = false
+
+## Solo el primer contacto frontal con otro personaje cierra los brazos.
+func tackle_contact(body: CharacterBody3D) -> CharacterBody3D:
+	if not is_tackling or tackle_connected:
+		return null
+	var forward := Vector3.FORWARD.rotated(Vector3.UP, _dive_body_yaw)
+	for i in body.get_slide_collision_count():
+		var hit := body.get_slide_collision(i)
+		var other := hit.get_collider() as CharacterBody3D
+		if other and -hit.get_normal().dot(forward) > 0.3:
+			tackle_connected = true
+			return other
+	return null
+
 func tick_cooldown(delta: float) -> void:
 	if dive_cooldown > 0.0:
 		dive_cooldown -= delta
@@ -75,6 +99,7 @@ func advance_flight(velocity: Vector3, delta: float, duration: float, speed: flo
 
 func finish(velocity: Vector3, prone_speed: float) -> Vector3:
 	is_diving = false
+	cancel_tackle()
 	_prone_locked = true
 	var horizontal := Vector2(velocity.x, velocity.z).limit_length(prone_speed)
 	velocity.x = horizontal.x

@@ -60,6 +60,9 @@ class Frame extends RefCounted:
 	var shimmy_rate: float
 	var shimmy_phase: float
 	var is_ledge_climbing: bool
+	var vault_clip: String
+	var balancing: bool
+	var beam_pace: float
 	var _ledge_climb_duration: float
 	var wall_run_side: int
 	var wall_run_phase: float
@@ -129,6 +132,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	var gait_speed := h_speed / maxf(f.slope_multiplier, 0.1)
 	if f.is_hard_landing:
 		clip_name = "hard_landing"
+	elif not f.vault_clip.is_empty():
+		clip_name = f.vault_clip
 	elif f.is_ledge_climbing:
 		clip_name = "ledge_climb" if f.is_ledge_hanging else "running_jump_right"
 	elif f.is_ledge_hanging:
@@ -155,6 +160,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		clip_name = f._wall_jump_clip
 	elif f._ledge_reach_remaining > 0.0 and not f.is_crouching and not f.is_prone:
 		clip_name = "ledge_reach"
+	elif f.balancing:
+		clip_name = "beam_walk" if absf(f.beam_pace) > 0.05 else "beam_idle"
 	elif f.is_jedi_sprinting or _jedi_visual_hold > 0.0:
 		clip_name = "jedi_sprint"
 	elif f.is_prone:
@@ -226,6 +233,11 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		anim_speed_scale = clampf(h_speed / maxf(f.prone_speed, 0.1), 0.5, 1.8)
 		animation_player.speed_scale = -anim_speed_scale if _moving_backwards else anim_speed_scale
 		_stride_cycles_per_second = 0.0
+		return
+	if clip_name == "beam_walk":
+		_stride_cycles_per_second = 0.0
+		anim_speed_scale = absf(f.beam_pace) * animation_player.get_animation(animation_name).length
+		animation_player.speed_scale = anim_speed_scale * signf(f.beam_pace)
 		return
 	if clip_name.begins_with("ledge_shimmy_"):
 		var length := animation_player.get_animation(animation_name).length
@@ -347,6 +359,10 @@ func _locomotion_clip_for_speed(f: Frame, h_speed: float, charging: bool) -> Str
 	return ("jump_charge_" + base_clip) if charging else base_clip
 
 func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -> float:
+	if next_clip.begins_with("vault_"):
+		return 0.07
+	if next_clip.begins_with("beam_"):
+		return 0.16
 	if next_clip == "hard_landing":
 		return 0.06
 	if next_clip.begins_with("wall_run_") or previous_clip.begins_with("wall_run_"):

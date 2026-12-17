@@ -98,7 +98,7 @@ func _run() -> void:
 	await frames(1)
 	check(player.held_object == item, "Solo suelta el botón que empezó la carga")
 	key(KEY_G, false)
-	await frames(2)
+	await _await_pass()
 	check(player.held_object == null and item.linear_velocity.z < -16, "G cargada lanza hacia adelante")
 	check(player.stamina < player.max_stamina, "La carga consume estamina")
 	check(item.gravity_scale == 1 and item.collision_layer == BALL_LAYER and not item.lock_rotation, "Restaura el cuerpo")
@@ -118,15 +118,96 @@ func _run() -> void:
 	tap(KEY_G)
 	await frames(2)
 	check(not player.held_object and cube.linear_velocity.z < -4.5, "Toque de G arroja una caja")
+	await _test_ball_arm()
 	await _test_throw()
 	await _test_pickup()
 	await _test_ledge()
 	await _test_lifecycle()
-	await _test_air_flips()
+	await _test_turns()
 	stage.free()
 	await process_frame
 	print("Agarre y lanzamiento. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
+
+
+## Esperar el instante de salida para comprobar velocidades sin contar el
+## recorrido del brazo como vuelo ni regalarle potencia a un toque corto.
+func _await_pass() -> void:
+	for i in 13:
+		await physics_frame
+		if not player.held_object:
+			return
+	check(false, "El pase debe salir en un máximo de 0,2 s")
+
+
+func _test_ball_arm() -> void:
+	fixture()
+	var item := ball()
+	var rig := player.get_node("visuals/mixamo_base/Armature/Skeleton3D") as Skeleton3D
+	var right := rig.find_bone("mixamorig_RightHand")
+	var left := rig.find_bone("mixamorig_LeftHand")
+	var shoulder := rig.find_bone("mixamorig_RightArm")
+	var grip: Array[float] = []
+	var free_hand: Array[float] = []
+	var measure := func():
+		if player.held_object == item:
+			grip.append(rig.to_global(rig.get_bone_global_pose(right).origin).distance_to(item.position))
+			free_hand.append(rig.to_global(rig.get_bone_global_pose(left).origin).distance_to(item.position))
+	await frames(6)
+	tap(KEY_E)
+	await frames(24)
+	var tucked := item.position
+	var arm := rig.to_global(rig.get_bone_global_pose(shoulder).origin)
+	check(tucked.x > arm.x and tucked.y < arm.y - 0.12 and absf(tucked.z) < 0.26,
+		"E recoge el balón debajo del brazo derecho")
+	rig.skeleton_updated.connect(measure)
+	key(KEY_W, true)
+	key(KEY_SHIFT, true)
+	await frames(40)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	await frames(24)
+	check(not grip.is_empty() and grip.max() < 0.26 and free_hand.min() > 0.31,
+		"Solo la mano derecha sujeta el balón al correr")
+	grip.clear()
+	free_hand.clear()
+	mouse(true)
+	await frames(19)
+	var prepared := item.position
+	arm = rig.to_global(rig.get_bone_global_pose(shoulder).origin)
+	check(prepared.y > arm.y + 0.18 and prepared.x > arm.x and player._carry.charge < 0.65,
+		"El clic arma el pase por encima del hombro antes de completar la carga")
+	check(not grip.is_empty() and grip.max() < 0.26 and free_hand.min() > 0.31,
+		"La mano derecha acompaña la subida y la izquierda queda libre")
+	rig.skeleton_updated.disconnect(measure)
+	mouse(false)
+	await _await_pass()
+	check(item.position.z < prepared.z - 0.12 and item.linear_velocity.z < -8.0,
+		"La pelota avanza en la mano antes de salir hacia la mira")
+	await frames(25)
+	check(not player._carry._pose.active, "El brazo vuelve a la animación de movimiento")
+
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(24)
+	key(KEY_G, true)
+	await frames(19)
+	check(item.position.y > 1.50 and player.held_object == item, "G prepara el mismo pase por arriba")
+	player._carry.cancel_charge()
+	key(KEY_G, false)
+	await frames(25)
+	check(player.held_object == item and item.position.distance_to(tucked) < 0.08,
+		"Cancelar la carga vuelve a proteger la pelota")
+	tap(KEY_G)
+	await frames(3)
+	check(player.held_object == item and is_zero_approx(player._carry.charge),
+		"El gesto de un pase corto no acumula potencia")
+	tap(KEY_E)
+	await frames(14)
+	check(not player.held_object and absf(item.linear_velocity.z) < 1.5,
+		"E todavía puede soltar el balón antes de que salga de la mano")
 
 
 func _test_throw() -> void:
@@ -139,7 +220,7 @@ func _test_throw() -> void:
 	await frames(12)
 	tap(KEY_E)
 	key(KEY_G, false)
-	await frames(2)
+	await _await_pass()
 	check(not player.held_object and item.linear_velocity.length() < 1.5, "E cancela la carga y deja caer")
 	await frames(52)
 	tap(KEY_E)
@@ -149,7 +230,7 @@ func _test_throw() -> void:
 	await frames(3)
 	mouse(true)
 	mouse(false)
-	await frames(2)
+	await _await_pass()
 	check(not player.held_object and item.linear_velocity.y > 2.0, "Clic y elevación de la cámara")
 	check(item.linear_velocity.length() > 6.0 and item.linear_velocity.length() < 9.0, "Pase corto")
 	fixture()
@@ -162,7 +243,7 @@ func _test_throw() -> void:
 	await frames(42)
 	check(player.held_object == item and item.global_position.distance_to(player.global_position) < 1.6, "Sigue al corredor")
 	tap(KEY_G)
-	await frames(2)
+	await _await_pass()
 	check(item.linear_velocity.z < -11.0, "Hereda velocidad de carrera")
 	key(KEY_W, false)
 	key(KEY_SHIFT, false)
@@ -175,7 +256,7 @@ func _test_throw() -> void:
 	await frames(45)
 	player.stamina = 0.0
 	key(KEY_G, false)
-	await frames(2)
+	await _await_pass()
 	check(not player.held_object and item.linear_velocity.length() < 9.0, "Sin estamina queda el pase corto")
 
 
@@ -267,7 +348,7 @@ func _test_ledge() -> void:
 	await frames(3)
 	check(player.held_object == item and not player.is_ledge_hanging, "En vuelo sin cornisa, E recibe el balón")
 	tap(KEY_G)
-	await frames(7)
+	await _await_pass()
 	check(not player.held_object and item.linear_velocity.z < -6, "Se puede pasar en el aire")
 
 	fixture(Vector3(0, 1.12, 0))
@@ -316,12 +397,13 @@ func _test_lifecycle() -> void:
 	await frames(14)
 	check(player.held_object == item and item.position.y < 1.0, "La altura se ajusta al agacharse")
 	key(KEY_C, false)
-	await frames(10)
+	await frames(22)
+	var before_turn: Vector3 = player.to_local(item.position)
 	player.rotation.y = PI * 0.5
 	await frames(18)
-	check(item.position.x < -0.50, "El objeto sigue el giro")
+	check(player.to_local(item.position).distance_to(before_turn) < 0.09, "El balón sigue al hombro al girar")
 	tap(KEY_G)
-	await frames(2)
+	await _await_pass()
 	check(item.linear_velocity.x < -6.0, "Apunta hacia la nueva vista")
 
 
@@ -348,38 +430,71 @@ func _start_flip(direction: Key) -> RigidBody3D:
 	return item
 
 
-func _test_air_flips() -> void:
+func _start_roll(direction: Key, sprinting: bool) -> RigidBody3D:
+	fixture()
+	var item := ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(22)
+	if not sprinting:
+		key(KEY_C, true)
+		await frames(10)
+	key(KEY_SHIFT, true)
+	key(direction, true)
+	if sprinting:
+		await frames(26)
+		key(KEY_C, true)
+	await frames(3)
+	key(direction, false)
+	key(KEY_C, false)
+	key(KEY_SHIFT, false)
+	return item
+
+
+func _check_turn(item: RigidBody3D, label: String, ground: bool) -> void:
+	var visual := item.get_node("Visual") as Node3D
+	var rig := player.get_node("visuals/mixamo_base/Armature/Skeleton3D") as Skeleton3D
+	var wrist := rig.find_bone("mixamorig_RightHand")
+	var distances: Array[float] = []
+	# Medir la muñeca de agarre después de resolver la IK.
+	var measure := func():
+		if player.is_air_flipping or player.is_rolling:
+			var hand := rig.to_global(rig.get_bone_global_pose(wrist).origin)
+			distances.append(hand.distance_to(visual.global_position))
+	rig.skeleton_updated.connect(measure)
+	var inverted := false
+	var min_height := INF
+	for i in 56:
+		await physics_frame
+		if (ground and player.is_rolling) or (not ground and player.is_air_flipping):
+			inverted = inverted or visual.global_basis.y.dot(Vector3.DOWN) > 0.85
+			min_height = minf(min_height, minf(item.global_position.y, visual.global_position.y))
+	rig.skeleton_updated.disconnect(measure)
+	check(inverted, label + " gira el balón con el personaje")
+	check(not distances.is_empty() and distances.max() < 0.28, label + " mantiene la mano derecha en el balón")
+	if ground:
+		check(min_height >= item.get_node("CollisionShape3D").shape.radius, label + " mantiene el balón sobre el piso")
+	check(player.held_object == item and not player.is_air_flipping and not player.is_rolling
+		and not item.freeze and visual.transform.is_equal_approx(Transform3D.IDENTITY), label + " recupera el agarre")
+
+
+func _test_turns() -> void:
 	for direction in [KEY_W, KEY_S, KEY_A, KEY_D]:
-		var item := await _start_flip(direction)
-		var visual := item.get_node("Visual") as Node3D
-		var rig := player.get_node("visuals/mixamo_base/Armature/Skeleton3D") as Skeleton3D
-		var wrists := [rig.find_bone("mixamorig_LeftHand"), rig.find_bone("mixamorig_RightHand")]
-		var distances: Array[float] = []
-		# La señal permite comprobar las muñecas después de la IK.
-		var measure := func():
-			if player.is_air_flipping:
-				for wrist in wrists:
-					var hand := rig.to_global(rig.get_bone_global_pose(wrist).origin)
-					distances.append(hand.distance_to(visual.global_position))
-		rig.skeleton_updated.connect(measure)
-		var inverted := false
-		for i in 42:
-			await physics_frame
-			if player.is_air_flipping and visual.global_basis.y.dot(Vector3.DOWN) > 0.85:
-				inverted = true
-		rig.skeleton_updated.disconnect(measure)
 		var label := OS.get_keycode_string(direction)
-		check(inverted, "El balón se invierte con el cuerpo en el giro " + label)
-		check(not distances.is_empty() and distances.max() < 0.34, "Ambas manos siguen el balón en el giro " + label)
-		check(player.held_object == item and not player.is_air_flipping and not item.freeze
-			and visual.transform.is_equal_approx(Transform3D.IDENTITY), "Recupera el agarre al aterrizar " + label)
+		await _check_turn(await _start_flip(direction), "Giro aéreo " + label, false)
+		await _check_turn(await _start_roll(direction, false), "Rodada " + label, true)
+		if direction in [KEY_A, KEY_D]:
+			await _check_turn(await _start_roll(direction, true), "Rodada en carrera " + label, true)
 
 	for release in [KEY_G, KEY_E]:
 		var item := await _start_flip(KEY_W)
 		await frames(10)
 		check(player.is_air_flipping and player.held_object == item, "Hay balón al soltar en pleno giro")
 		tap(release)
-		await frames(2)
+		if release == KEY_G:
+			await _await_pass()
+		else:
+			await frames(2)
 		check(not player.held_object and not item.freeze and not item.lock_rotation
 			and item.gravity_scale == 1.0 and item.collision_layer == BALL_LAYER, "Recupera la física al soltar en el aire")
 		if release == KEY_G:
@@ -388,3 +503,19 @@ func _test_air_flips() -> void:
 			check(absf(player.velocity.x) < 0.05 and player.velocity.z < -3.0,
 				"El pase desde la posición invertida no empuja al portador")
 			check(player not in item.get_collision_exceptions(), "El pase vuelve a colisionar al salir del jugador")
+
+		var rolling_ball := await _start_roll(KEY_W, false)
+		await frames(17)
+		check(player.is_rolling and player.held_object == rolling_ball, "Hay balón al soltar en plena rodada")
+		tap(release)
+		if release == KEY_G:
+			await _await_pass()
+		else:
+			await frames(2)
+		check(not player.held_object and not rolling_ball.freeze and rolling_ball.gravity_scale > 0.0
+			and rolling_ball.collision_layer == BALL_LAYER, "Soltar en la rodada restaura la física")
+		if release == KEY_G:
+			check(rolling_ball.linear_velocity.z < -6.0, "El pase en la rodada sale hacia la mira")
+		await frames(40)
+		check(player.is_on_floor() and player.position.y < 0.02 and rolling_ball.position.y > 0.1,
+			"Soltar durante la rodada no lanza al jugador ni hunde el balón")

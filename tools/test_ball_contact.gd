@@ -6,6 +6,8 @@ func _run() -> void:
 	await _land_on_ball(false)
 	await _land_on_ball(true)
 	await _land_running()
+	await _roll_over_ball(false)
+	await _roll_over_ball(true)
 	await _loose_ball()
 	await _interrupted_flip()
 	await _corner()
@@ -123,3 +125,34 @@ func _torso() -> void:
 	await frames(17)
 	check(item.position.z < -0.5 and item.linear_velocity.z < 0.0, "Un pase todavía rebota contra el torso")
 	check(player.position.length() < 0.02, "El pase no arrastra al receptor")
+
+
+func _roll_over_ball(landing: bool) -> void:
+	fixture(Vector3.UP * 5.0 if landing else Vector3.ZERO)
+	var item := ball(Vector3(0, 0.166, -0.25 if landing else -1.26))
+	await frames(49 if landing else 8)
+	if landing:
+		tap(KEY_C)
+	else:
+		key(KEY_C, true)
+		key(KEY_SHIFT, true)
+		key(KEY_W, true)
+		item.linear_velocity.z = 1.5
+		item.angular_velocity.x = 1.5 / 0.165
+	var rolled := false
+	var peak := 0.0
+	var platform := 0.0
+	var min_y := INF
+	for i in 70:
+		await physics_frame
+		rolled = rolled or player.is_rolling
+		peak = maxf(peak, player.velocity.y)
+		platform = maxf(platform, player.get_platform_velocity().length())
+		min_y = minf(min_y, item.position.y)
+	key(KEY_C, false)
+	key(KEY_SHIFT, false)
+	key(KEY_W, false)
+	var label := "Amortiguación" if landing else "Rodada desde reposo"
+	check(rolled and player.is_on_floor() and peak < 0.05 and platform < 0.05, label + " sin impulso vertical")
+	check(min_y > 0.1 and absf(item.position.x) > 0.65 and item not in player.get_collision_exceptions(),
+		label + " desvía la pelota suelta sin atraparla")

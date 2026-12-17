@@ -13,11 +13,24 @@ var held_object: RigidBody3D:
 var _traversal := preload("res://scripts/player/traversal_queries.gd").new()
 var _wall := preload("res://scripts/player/wall_jump.gd").new()
 var _ledge := preload("res://scripts/player/ledge_traversal.gd").new()
+var _beam := preload("res://scripts/player/beam_balance.gd").new()
 
 var _landing := preload("res://scripts/player/landing.gd").new()
 
 const DiveAction = preload("res://scripts/player/dive_action.gd")
 var _dive := DiveAction.new()
+@onready var _tackle_pose := preload("res://scripts/player/animation/tackle_pose.gd").new()
+## Combate cuerpo a cuerpo: hombro adelantado, golpes, patadas y guardia.
+const MeleeController = preload("res://scripts/player/melee/melee_controller.gd")
+var _melee := MeleeController.new()
+@onready var _melee_pose := preload("res://scripts/player/animation/melee_pose.gd").new()
+## IK de pies: apoyo en desniveles y orillas. Va después de los pasos de giro y
+## antes del melee, para que la patada mande sobre la pierna que golpea.
+@onready var _foot_ik := preload("res://scripts/player/animation/foot_ik.gd").new()
+## Con los dos pies sobre el vacío el personaje cae de la orilla.
+var _edge_slip := preload("res://scripts/player/edge_slip.gd").new()
+## Primer contacto del tackle. La reacción física corresponde al sistema de impactos.
+signal tackle_connected(other: CharacterBody3D)
 
 var _air := preload("res://scripts/player/air_maneuvers.gd").new()
 
@@ -87,6 +100,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_group("Slide")
 @export_range(0.2, 1.2, 0.05, "suffix:s") var slide_duration: float = 0.9
 @export_range(1.0, 15.0, 0.5) var slide_deceleration: float = 4.0
+## Altura de la cápsula durante el slide. Con el cuerpo casi a ras de suelo se pasa por debajo de una zambullida o un tackle.
+@export_range(0.4, 1.2, 0.05, "suffix:m") var slide_height: float = 0.7
 @export_group("Roll")
 @export_range(0.2, 1.2, 0.05, "suffix:s") var roll_duration: float = 0.8
 @export_range(1.0, 15.0, 0.5) var roll_deceleration: float = 4.0
@@ -109,6 +124,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.1, 0.8, 0.05, "suffix:m") var ledge_grab_reach: float = 0.4
 ## Velocidad al desplazarse de lado mientras se mantiene el agarre.
 @export_range(0.1, 1.5, 0.05, "suffix:m/s") var ledge_shimmy_speed := 0.65
+## Velocidad máxima de los pasos en línea sobre superficies estrechas.
+@export_range(0.4, 2.5, 0.05, "suffix:m/s") var beam_speed := 1.15
 @export_group("")
 
 @export_group("Wall Jump")
@@ -331,6 +348,9 @@ var is_air_flipping: bool:
 var is_diving: bool:
 	get:
 		return _dive.is_diving
+var is_tackling: bool:
+	get:
+		return _dive.is_tackling
 var dive_cooldown: float:
 	get:
 		return _dive.dive_cooldown
@@ -494,6 +514,33 @@ func _spend_stamina(cost: float, action: StringName = &"") -> bool:
 		return false
 	return _stamina_pool.try_spend(action_cost(cost, action), stamina_recover_delay)
 
+## Conecta el combate cuerpo a cuerpo con los recursos de este personaje.
+func _setup_melee() -> void:
+	var context := MeleeController.Context.new()
+	context.body = self
+	context.posture = posture
+	context.posture_delay = posture_recovery_delay
+	context.spend_stamina = _spend_stamina
+	context.refund_stamina = func(amount: float) -> void: stamina = minf(stamina + amount, max_stamina)
+	context.take_damage = func(trauma: float) -> void: take_damage(trauma)
+	context.set_camera_side = _camera_controller.set_shoulder_side
+	_melee.setup(context)
+
+## Puede golpear o guardar: en el suelo, consciente, en equilibrio y sin otra maniobra.
+func _can_melee() -> bool:
+	if not is_on_floor() or held_object or not vitality.is_conscious() or is_off_balance:
+		return false
+	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_dashing
+		or is_dodging or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running)
+
+## Corriendo hacia adelante: convierte el golpe en estocada.
+func _melee_running() -> bool:
+	return movement_input.is_held(&"sprint") and get_horizontal_speed() > speed_base * 1.3
+
+## Un atacante te golpea. Devuelve el resultado de la guardia (MeleeGuard.Result).
+func receive_melee_hit(hit) -> int:
+	return _melee.receive(hit)
+
 ## Daño recibido: trauma (golpes), heridas persistentes y sangrado por segundo.
 func take_damage(trauma_amount: float, wound_amount := 0.0, bleed_rate := 0.0) -> void:
 	vitality.take_damage(trauma_amount, wound_amount, bleed_rate)
@@ -514,7 +561,10 @@ func _is_running_for_stamina_recovery() -> bool:
 	var gait_speed := get_horizontal_speed() / maxf(_slope_speed_multiplier(), 0.1)
 	return is_on_floor() and movement_input.get_move_vector().length_squared() > 0.01 and gait_speed > speed_base * 1.12
 
+var _slide_under_with := {}
+
 func _ready():
+	add_to_group(&"characters")
 	# Sin fuente de entrada asignada, el personaje se controla con el teclado.
 	if movement_input == null:
 		movement_input = PlayerInput.new()
@@ -533,6 +583,13 @@ func _ready():
 	_traversal.setup(self, collision_shape)
 	_ledge.setup(self, collision_shape, animation_player, _traversal, _reset_air_movement, _on_ledge_climb_finished)
 	_turn_in_place.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
+	_foot_ik.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
+	_edge_slip.setup(self)
+	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
+	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
+	_setup_melee()
+	posture.posture_broken.connect(_dive.cancel_tackle)
+	posture.posture_broken.connect(_melee.cancel)
 	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
 	posture.posture_broken.connect(_carry.drop)
 
@@ -564,6 +621,11 @@ func _ready():
 ## Al morir, el cuerpo pasa a ragdoll y el jugador deja de controlar al personaje.
 func _on_vitality_state_changed(new_state: int) -> void:
 	if new_state != VitalityPool.State.CONSCIOUS:
+		_dive.cancel_tackle()
+		_tackle_pose.reset_pose()
+		_melee.cancel()
+		_melee_pose.reset_pose()
+		_foot_ik.reset_pose()
 		_carry.drop()
 	if new_state != VitalityPool.State.DEAD:
 		return
@@ -608,6 +670,15 @@ func _on_action_pressed(action: StringName) -> void:
 			_ledge._ledge_drop_requested = true
 		return
 
+	# Con el balón, attack sigue preparando el pase incluso en el aire.
+	if action == &"attack" and is_diving and not held_object:
+		if vitality.is_conscious() and not is_off_balance:
+			_dive.start_tackle()
+		return
+	# Combate cuerpo a cuerpo. Con un objeto en las manos, attack sigue siendo el pase.
+	if action in [&"bow", &"block-aim", &"kick"] or (action == &"attack" and not held_object):
+		_melee.press(action, movement_input.get_move_vector(), _melee_running())
+		return
 	if action in [&"throw_object", &"attack"]:
 		_carry.press(action)
 		return
@@ -664,7 +735,9 @@ func _on_action_pressed(action: StringName) -> void:
 			return
 		var keeps_sprinting_forward := movement_input.is_held(&"sprint") and input_dir.y < -0.3
 		# El slide nace al pulsar C tras esprintar de pie y soltar Shift o el avance.
-		var can_slide := not is_crouching and is_on_floor() and not is_dashing and _ground.recent_sprint_time > 0.0 and not keeps_sprinting_forward
+		# Con impulso de bunny hop activo el slide también nace con Shift y avance sostenidos.
+		var has_bhop_momentum := bhop_speed_bonus > 0.0 and get_horizontal_speed() > speed_base * 1.3
+		var can_slide := not is_crouching and is_on_floor() and not is_dashing and ((_ground.recent_sprint_time > 0.0 and not keeps_sprinting_forward) or has_bhop_momentum)
 		is_crouching = true
 		apply_crouch(true)
 		if not is_on_floor():
@@ -674,6 +747,11 @@ func _on_action_pressed(action: StringName) -> void:
 				_air.flip_request = input_dir if input_dir.length() > 0.3 else _air.flip_takeoff
 		elif can_slide:
 			_start_slide()
+			if is_sliding and has_bhop_momentum:
+				# El slide consume la cadena: al terminar no queda impulso de bhop colgando.
+				bhop_speed_bonus = 0.0
+				bhop_chain_count = 0
+				bhop_window_active = false
 
 	# Los saltos en el aire se resuelven en física para consultar la pared.
 	if action == &"jump" and not is_diving:
@@ -684,6 +762,7 @@ func _on_action_pressed(action: StringName) -> void:
 
 func _on_action_released(action: StringName) -> void:
 	_carry.release(action)
+	_melee.release(action)
 	if is_hard_landing or is_ledge_hanging or is_ledge_climbing:
 		return
 	if action == &"jump":
@@ -832,6 +911,7 @@ func _physics_process(delta):
 	_stamina_pool.tick(delta, rate, max_stamina)
 	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())
 	posture.tick(delta, posture_recovery_rate * stats.posture_recovery_multiplier())
+	_melee.tick(delta, movement_input.get_move_vector(), _melee_running(), _can_melee())
 	var collision_speed := _collision.advance(delta)
 	if collision_speed > 0.0:
 		_apply_collision_impact(collision_speed)
@@ -881,7 +961,11 @@ func _physics_process(delta):
 
 	# Estados y movimiento
 	handle_jump_charge(delta)
-	if not is_dashing and not is_diving and not is_wall_running and _wall._wall_jump_control_remaining <= 0.0:
+	if _melee.is_lunging and is_on_floor():
+		# La estocada y la patada con carrera empujan hacia adelante.
+		velocity.x = _melee.lunge_velocity.x
+		velocity.z = _melee.lunge_velocity.z
+	elif not is_dashing and not is_diving and not is_wall_running and _wall._wall_jump_control_remaining <= 0.0:
 		handle_movement_logic(delta)
 
 	# Limitar velocidad horizontal máxima para evitar salir disparado (excepto durante dash)
@@ -895,6 +979,7 @@ func _physics_process(delta):
 	# move_and_slide borra la velocidad vertical al tocar el suelo.
 	var falling_speed := -velocity.dot(up_direction) if not is_on_floor() else 0.0
 	var pre_move_velocity := velocity
+	_update_slide_under()
 	move_and_slide()
 	_collision.scan(self, pre_move_velocity, collision_min_speed, collision_cap_speed, collision_cooldown, collision_grace)
 	# Al terminar el arco puede quedar el margen de colisión entre los pies y el suelo.
@@ -907,6 +992,10 @@ func _physics_process(delta):
 		_ledge._ledge_reach_remaining = 0.0
 		_wall_run.landed()
 		_wall.landed()
+	if is_tackling:
+		var other := _dive.tackle_contact(self)
+		if other:
+			tackle_connected.emit(other)
 	if is_diving and is_on_floor():
 		_finish_dive()
 	if _bhop._jedi_bound_started and not is_on_floor():
@@ -931,8 +1020,11 @@ func _physics_process(delta):
 		_carry.drop()
 	else:
 		_carry.tick(delta, collision_shape.shape.height, stats.efficiency(&"fuerza"),
-			_spend_stamina, movement_input.uses_device_input, is_air_flipping)
+			_spend_stamina, movement_input.uses_device_input, is_air_flipping, is_rolling)
 		if held_object:
+			if is_tackling:
+				_dive.cancel_tackle()
+				_tackle_pose.reset_pose()
 			_ledge._ledge_reach_remaining = 0.0
 	update_animation_parameters(delta)
 
@@ -1016,7 +1108,13 @@ func _find_wall_surface(rays: Array[Vector3] = []) -> Dictionary:
 
 func _update_ledge_grab(delta: float) -> bool:
 	var lateral_speed := movement_input.get_move_vector().x * ledge_shimmy_speed if is_ledge_hanging else 0.0
-	return _ledge.update(delta, _can_attempt_traversal(), ledge_grab_reach, lateral_speed)
+	var attempt := _can_attempt_traversal()
+	# En suelo, E conserva la prioridad del objeto ofrecido en pantalla.
+	if is_on_floor() and _carry.use_requested and not held_object and not is_instance_valid(_carry.candidate):
+		attempt = _can_melee() and not _melee.is_busy and not is_crouching and not is_charging \
+			and not (_stance.tween and _stance.tween.is_running())
+		_ledge._ledge_use_requested = attempt
+	return _ledge.update(delta, attempt, ledge_grab_reach, lateral_speed, movement_input.is_held(&"sprint"))
 
 func _can_attempt_traversal() -> bool:
 	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping:
@@ -1226,7 +1324,11 @@ func handle_movement_logic(delta):
 		if bhop_speed_bonus > 0.0 and current_speed >= speed_run and forward_amount > bhop_forward_threshold_partial:
 			current_speed = minf(current_speed + bhop_speed_bonus, bhop_max_speed)
 		current_speed *= _slope_speed_multiplier()
-	velocity = _locomotion.move(velocity, direction, current_speed, is_on_floor(), delta, _locomotion_settings())
+	current_speed *= _melee.speed_factor()
+	if _beam.active and is_on_floor() and velocity.y <= 0.0 and not (is_crouching or is_prone):
+		velocity = _beam.guide(self, direction, minf(beam_speed, current_speed), delta)
+	else:
+		velocity = _locomotion.move(velocity, direction, current_speed, is_on_floor(), delta, _locomotion_settings())
 
 # =============================================================================
 # CROUCH, PRONE & CROUCH JUMP
@@ -1253,15 +1355,38 @@ func _update_slide_state(delta: float) -> void:
 	if _ground.slide_expired(delta):
 		_stop_slide()
 
+## Quien se desliza pasa por debajo de quien vuela en zambullida o tackle, y al revés.
+## La excepción de colisión solo vive mientras uno desliza y el otro está en el aire.
+func _update_slide_under() -> void:
+	for other in get_tree().get_nodes_in_group(&"characters"):
+		if other == self or not other is CharacterBody3D:
+			continue
+		var passes: bool = (is_sliding and other.is_diving and not other.is_on_floor()) or (is_diving and not is_on_floor() and other.is_sliding)
+		var known := _slide_under_with.has(other)
+		if passes and not known:
+			add_collision_exception_with(other)
+			_slide_under_with[other] = true
+		elif not passes and known:
+			remove_collision_exception_with(other)
+			_slide_under_with.erase(other)
+	for other in _slide_under_with.keys():
+		if not is_instance_valid(other):
+			_slide_under_with.erase(other)
+
 func _start_slide() -> void:
 	if is_sliding or is_rolling or not is_crouching or not is_on_floor() or is_dashing or is_prone:
 		return
 	if _ground.start_slide(velocity, speed_base, slide_duration):
-		_apply_stance(crouch_height, crouch_height * 0.5, 0.9)
+		_apply_stance(slide_height, slide_height * 0.5, 0.6)
 
 func _stop_slide() -> void:
 	if is_sliding and is_crouching and not is_prone:
-		apply_crouch(true)
+		if _can_fit_height(crouch_height):
+			apply_crouch(true)
+		else:
+			# Bajo un hueco bajo no se puede levantar: seguir a ras de suelo.
+			_enter_prone()
+			return
 	_ground.stop_slide()
 
 func _update_roll_state(delta: float) -> void:
@@ -1411,6 +1536,17 @@ func _anticipates_hard_landing(window: float) -> bool:
 func _landing_roll_direction() -> Vector2:
 	return _landing.roll_direction(movement_input.get_move_vector(), global_basis, velocity)
 
+## La pelota puede tocar los pies antes del suelo, incluso si ya se soltó C.
+func get_roll_direction() -> Vector3:
+	if is_rolling:
+		return _ground.roll_direction
+	if is_air_flipping:
+		return velocity.slide(Vector3.UP).normalized()
+	if _landing.roll_time_left > 0.0 and _anticipates_hard_landing(_landing.roll_time_left):
+		var dir := _landing_roll_direction()
+		return (global_basis * Vector3(dir.x, 0.0, dir.y)).normalized()
+	return Vector3.ZERO
+
 ## Daño y pérdida de postura al chocar contra una pared u obstáculo. Un agarre de
 ## cornisa o un salto de pared durante la espera lo anulan: son contactos buscados.
 func _apply_collision_impact(speed: float) -> void:
@@ -1514,16 +1650,28 @@ func update_animation_parameters(delta: float):
 		_model_animation._jedi_visual_hold = maxf(0.0, _model_animation._jedi_visual_hold - delta)
 	else:
 		_model_animation._jedi_visual_hold = 0.0
-	if is_wall_running:
+	_beam.update(self, _traversal, _feet_can_plant() and not (is_crouching or is_charging or is_dashing
+		or is_hard_landing or _melee.is_busy or held_object))
+	visuals.position = _ledge.vault_offset
+	if _beam.active:
+		_beam.turn(visuals, global_basis, delta)
+	elif is_wall_running:
 		var local_dir := global_basis.inverse() * _wall_run.direction
 		visuals.rotation.y = atan2(-local_dir.x, -local_dir.z)
 	else:
 		_update_dive_body_yaw(delta)
 	if movement_input.uses_device_input:
 		_camera_controller.update_shoulder(delta, _wall_run.side)
+		_camera_controller.frame_traversal(delta, _beam.active, _ledge.vaulting, _ledge.camera_drop)
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	_update_model_animation(h_speed, delta)
+	if is_tackling or _tackle_pose.active:
+		var landing_time := _time_until_landing(_tackle_pose.LANDING_WINDOW) if is_tackling else 0.0
+		_tackle_pose.update_pose(delta, is_tackling, _dive.tackle_connected, landing_time)
+	_melee_pose.update_pose(delta, _melee)
+	_foot_ik.update_ground(_feet_can_plant())
+	_edge_slip.update(delta, not _beam.active and _foot_ik.probed and not _foot_ik.supported.has(true))
 	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
 	_turn_in_place.set_ground_pose(is_on_floor() and active_model_animation == "runtime/idle",
 		is_on_floor() and _model_animation.kneel_blend_left > 0.0)
@@ -1549,6 +1697,15 @@ func set_anim_param(param_path: String, value: Variant):
 		animation_tree.set(param_path, value)
 
 # Las diagonales conservan la fase y el sentido del ciclo base, con su propia duración.
+
+## Los pies se apoyan en el suelo salvo en maniobras que ya posan las piernas.
+func _feet_can_plant() -> bool:
+	if not is_on_floor() or not vitality.is_conscious():
+		return false
+	if _model_animation.kneel_blend_left > 0.0:
+		return false
+	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping
+		or is_ledge_hanging or is_ledge_climbing or is_wall_running)
 
 func _update_model_animation(h_speed: float, delta: float) -> void:
 	var frame := ModelAnimation.Frame.new()
@@ -1596,6 +1753,9 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame.shimmy_rate = _ledge.shimmy_rate
 	frame.shimmy_phase = _ledge.shimmy_phase
 	frame.is_ledge_climbing = is_ledge_climbing
+	frame.vault_clip = _ledge.vault_clip
+	frame.balancing = _beam.active
+	frame.beam_pace = _beam.pace
 	frame._ledge_climb_duration = _ledge._ledge_climb_duration
 	frame.wall_run_side = _wall_run.side
 	if is_wall_running:

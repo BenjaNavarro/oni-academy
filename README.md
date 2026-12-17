@@ -32,6 +32,23 @@ En el inspector de Player, **Agarre y lanzamiento** permite configurar la distan
 
 Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero su movimiento solo usa la capa 1. Al caer sobre un balón suelto, el personaje llega al suelo y la pelota recibe un desvío horizontal por contacto. El balón conserva los rebotes contra el escenario y el torso. Para añadir otro balón, instancia `scenes/arena_ball.tscn` con su script y sus capas.
 
+## Combate cuerpo a cuerpo
+
+Por ahora solo con las manos y los pies. La lógica está en [`scripts/player/melee/`](scripts/player/melee/) y la pose en [`melee_pose.gd`](scripts/player/animation/melee_pose.gd). Con un objeto en las manos, el clic izquierdo sigue siendo el pase.
+
+| Control | Acción |
+| --- | --- |
+| Q (`bow`) | Cambia el hombro adelantado. El torso gira hacia ese lado y la cámara pasa al mismo hombro. No se puede cambiar a mitad de un golpe. |
+| Clic izquierdo (`attack`) | Puñetazo direccional. Un toque rápido (menos que la preparación, 0,16 s) es un amague: no golpea y devuelve el 70 % de la estamina. |
+| V (`kick`) | Patada con las mismas direcciones. No se amaga. |
+| Clic derecho (`block-aim`) | Guardia. Al pulsarla, un golpe que llegue en 0,20 s se desvía (parry); mantenida, bloquea. |
+
+La dirección se lee del movimiento al pulsar y el golpe viaja en sentido contrario, como en Jedi Academy y Oni: moverte a la derecha golpea hacia la izquierda, avanzar golpea hacia abajo y retroceder golpea hacia arriba (uppercut). Las diagonales combinan ambos. Corriendo hacia adelante el puñetazo es una estocada y la patada un salto con patada, ambos con impulso hacia adelante y más castigo si fallan.
+
+Un **desvío** deja al atacante aturdido (0,55 s) con pérdida de postura, y abre una réplica de 0,7 s con preparación más rápida y un 25 % más de daño. Un **bloqueo** deja pasar el 20 % del trauma, cuesta postura y estamina, y no cubre la espalda. Sin estamina la guardia cede. Un golpe recibido corta el golpe en curso y aturde. Los cuerpos rígidos y los balones reciben un impulso.
+
+Los números de cada técnica están en [`melee_catalog.gd`](scripts/player/melee/melee_catalog.gd); los costos reducen con Cuerpo a cuerpo (`melee_punch`, `melee_kick`, `melee_block`). Otro personaje puede recibir golpes si implementa `receive_melee_hit(hit)`. Las pruebas están en [`tools/test_melee.gd`](tools/test_melee.gd).
+
 Cuando un impacto agota la postura, el portador suelta la pelota aunque esté cargando un pase o girando. Para simular ese efecto desde otra mecánica se puede usar `posture.lose(cantidad, demora)` en el personaje.
 
 Después de la primera importación, ejecuta las pruebas de agarre y de contacto con el balón.
@@ -64,6 +81,24 @@ Mantén Espacio más tiempo para cargar el salto. El salto hacia adelante, las d
 Pulsa **E** en el aire frente al borde. Una vez colgado, mantén **A** o **D** para moverte de lado. Suelta la dirección para quedar colgado, pulsa **E** para subir desde el nuevo punto o **S** para soltarte. El personaje se detiene ante obstáculos y al terminar la cornisa. Puede pasar entre bloques contiguos a la misma altura.
 
 El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por defecto). Los apoyos de las manos se sincronizan con la distancia recorrida. Regenera las animaciones con `godot --headless --script tools/build_character_poses.gd -- --ledge-only`.
+
+## Vallas, rejas y equilibrio
+
+En el mapa de F5, la reja de práctica está unos pasos a la izquierda y hacia adelante desde el punto inicial. La primera franja turquesa marca su borde. El muro de carrera por pared mide 40 cm de ancho.
+
+- **E de pie** frente a una valla baja permite pasarla con apoyo de manos. Si llevas algo o ves la indicación para recoger un objeto, **E** conserva esa función.
+- **E en el aire** permite agarrarse. Una vez colgado, pulsa **E** para subir al centro de un muro estrecho o **Shift + E** para pasarlo de largo. Si el borde es demasiado fino para caminar, basta con **E** para cruzar.
+- **A y D** recorren el muro si la cámara sigue mirando hacia la pared. Gira el ratón en la dirección de la viga para caminar con **W y S**. El personaje abre los brazos y corrige el paso hacia el centro. Para salir, salta en la dirección que quieras o sigue hasta el extremo.
+- Con una salida bloqueada el personaje conserva el agarre. **S** permite soltarse.
+
+Se usan las colisiones físicas de superficies estáticas. A escala 1, el salto desde el suelo admite alturas de 0,50 a 1,45 m y espesores de hasta 46 cm. En altura, entre 24 y 70 cm de ancho se puede caminar en equilibrio. El cruce busca una superficie de caída hasta 4,5 m más abajo y comprueba el espacio para el cuerpo. La caída conserva las reglas de impacto y amortiguación del juego.
+
+La velocidad máxima en la viga se configura en el inspector con `Beam Speed` (1,15 m/s). Para regenerar estas poses y comprobar las maniobras, ejecuta los siguientes comandos desde la raíz del proyecto.
+
+```sh
+godot --headless --script tools/build_character_poses.gd -- --traversal-only
+godot --headless --fixed-fps 60 --script tools/test_traversal.gd
+```
 
 ## Wall run
 

@@ -1,0 +1,399 @@
+extends RefCounted
+## Combate cuerpo a cuerpo de un personaje, por ahora con las manos y los pies.
+##
+## - bow: cambia el hombro adelantado y el lado de la cámara.
+## - attack: puñetazo direccional. Un toque rápido es un amague, que no golpea.
+## - kick: patada direccional, con las mismas direcciones que el puñetazo.
+## - block-aim: guardia. Al pulsarla desvía (parry); mantenida, bloquea.
+##
+## Player decide cuándo el personaje puede actuar y pone los costos; las reglas del
+## combate viven aquí y solo hablan con él mediante `Context`.
+
+const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
+const Strike = preload("res://scripts/player/melee/melee_strike.gd")
+const Guard = preload("res://scripts/player/melee/melee_guard.gd")
+const PosturePool = preload("res://scripts/stats/posture_pool.gd")
+
+signal shoulder_changed(side: int)
+signal strike_started(kind: int, cut: int)
+signal feinted
+## `result` es un Guard.Result del defensor.
+signal hit_landed(target: Node3D, result: int)
+signal parried
+signal staggered
+
+## Tiempo que se mantiene la guardia visible tras actuar.
+const COMBAT_LINGER := 2.0
+## Pulsar un golpe en el último tramo de la recuperación lo deja en cola este tiempo.
+const BUFFER_TIME := 0.25
+const FEINT_REFUND := 0.7
+const PARRY_STAMINA := 3.0
+## Tras un desvío el siguiente golpe prepara más rápido y pega más fuerte.
+const RIPOSTE_TIME := 0.7
+const RIPOSTE_WINDUP := 0.6
+const RIPOSTE_DAMAGE := 1.25
+const PARRY_STAGGER := 0.55
+const PARRY_POSTURE_LOSS := 22.0
+const BLOCK_TRAUMA := 0.2
+const BLOCK_POSTURE := 0.6
+const BLOCK_STAMINA := 0.25
+const BLOCK_RECOIL := 0.12
+## Fracción de la velocidad permitida mientras se combate.
+const SPEED_GUARD := 0.55
+const SPEED_WINDUP := 0.6
+const SPEED_ACTIVE := 0.45
+const SPEED_RECOVER := 0.65
+const SPEED_STAGGER := 0.3
+## Un golpe solo alcanza lo que está delante (coseno del ángulo máximo).
+const FRONT_COS := 0.15
+
+
+## Lo que el controlador necesita del personaje que lo usa.
+class Context extends RefCounted:
+	var body: CharacterBody3D
+	var posture: PosturePool
+	## (costo: float, accion: StringName) -> bool
+	var spend_stamina: Callable
+	## (cantidad: float) -> void
+	var refund_stamina: Callable
+	## (trauma: float) -> void
+	var take_damage: Callable
+	## (lado: int) -> void. +1 cámara sobre el hombro derecho, -1 sobre el izquierdo.
+	var set_camera_side: Callable
+	var posture_delay := 1.0
+
+
+## Un golpe en vuelo hacia un defensor.
+class Hit extends RefCounted:
+	var attacker: Node3D
+	var source: RefCounted
+	var kind := 0
+	var cut := 0
+	var direction := Vector3.ZERO
+	var trauma := 0.0
+	var posture := 0.0
+	var knockback := 0.0
+	var hitstun := 0.0
+
+
+## Hombro adelantado: +1 derecho, -1 izquierdo.
+var lead_side := 1
+## Valor suavizado de lead_side (-1..1) para la pose.
+var lead_blend := 1.0
+## 0 relajado, 1 en postura de combate.
+var readiness := 0.0
+var strike := Strike.new()
+var guard := Guard.new()
+var stagger_left := 0.0
+var riposte_left := 0.0
+var lunge_left := 0.0
+var lunge_velocity := Vector3.ZERO
+
+var is_lunging: bool:
+	get:
+		return lunge_left > 0.0
+var is_busy: bool:
+	get:
+		return strike.is_busy() or stagger_left > 0.0
+
+var _ctx: Context
+var _free := false
+var _combat_time := 0.0
+var _alternate := 0
+var _buffered_kind := -1
+var _buffer_left := 0.0
+var _lunge_total := 0.0
+var _sweep_shape := SphereShape3D.new()
+
+
+func setup(context: Context) -> void:
+	_ctx = context
+
+
+# =============================================================================
+# ENTRADA
+# =============================================================================
+
+## Devuelve verdadero si la acción era de combate (aunque no se pudiera ejecutar).
+func press(action: StringName, move: Vector2, running: bool) -> bool:
+	match action:
+		&"bow":
+			_swap_shoulder()
+		&"block-aim":
+			var can_parry: bool = _free and guard.lockout_left <= 0.0 \
+				and _ctx.spend_stamina.call(PARRY_STAMINA, &"melee_block")
+			guard.press(can_parry)
+		&"attack":
+			_request(Catalog.Kind.PUNCH, move, running)
+		&"kick":
+			_request(Catalog.Kind.KICK, move, running)
+		_:
+			return false
+	return true
+
+
+func release(action: StringName) -> void:
+	match action:
+		&"attack":
+			if strike.release():
+				_ctx.refund_stamina.call(float(strike.tech["stamina"]) * FEINT_REFUND)
+				feinted.emit()
+			elif _buffered_kind == Catalog.Kind.PUNCH:
+				# Un toque durante la recuperación es un amague: no queda en cola.
+				_buffered_kind = -1
+		&"block-aim":
+			guard.release()
+
+
+func _swap_shoulder() -> void:
+	# A mitad de un golpe cambiar de lado dejaría la mano equivocada golpeando.
+	if strike.phase == Strike.Phase.WINDUP or strike.phase == Strike.Phase.ACTIVE:
+		return
+	lead_side = -lead_side
+	_alternate = 0
+	_ctx.set_camera_side.call(lead_side)
+	shoulder_changed.emit(lead_side)
+
+
+func _request(kind: int, move: Vector2, running: bool) -> void:
+	if not _free or stagger_left > 0.0:
+		return
+	if strike.is_busy():
+		_buffered_kind = kind
+		_buffer_left = BUFFER_TIME
+		return
+	_start(kind, move, running)
+
+
+func _start(kind: int, move: Vector2, running: bool) -> void:
+	var cut := Catalog.classify(move, running)
+	var tech := Catalog.technique(kind, cut)
+	var action_id: StringName = &"melee_punch" if kind == Catalog.Kind.PUNCH else &"melee_kick"
+	if not _ctx.spend_stamina.call(float(tech["stamina"]), action_id):
+		return
+	var side := Catalog.limb_side(kind, cut, lead_side, _alternate)
+	if Catalog.travel_sign(cut) == 0:
+		_alternate += 1
+	var windup_scale := RIPOSTE_WINDUP if riposte_left > 0.0 else 1.0
+	strike.begin(kind, cut, side, tech, windup_scale)
+	_combat_time = COMBAT_LINGER
+	_buffered_kind = -1
+	strike_started.emit(kind, cut)
+
+
+# =============================================================================
+# PASO DE FÍSICA
+# =============================================================================
+
+## `free`: el personaje está en condiciones de combatir (suelo, consciente, sin
+## objeto en las manos, sin otra maniobra en curso).
+func tick(delta: float, move: Vector2, running: bool, free: bool) -> void:
+	_free = free
+	if not free and strike.is_busy():
+		cancel_strike()
+	stagger_left = maxf(0.0, stagger_left - delta)
+	riposte_left = maxf(0.0, riposte_left - delta)
+	_combat_time = maxf(0.0, _combat_time - delta)
+	_buffer_left = maxf(0.0, _buffer_left - delta)
+	guard.tick(delta, free and not strike.is_busy() and stagger_left <= 0.0)
+	_tick_stance(delta)
+	_tick_strike(delta)
+	_tick_lunge(delta)
+	if _buffered_kind >= 0 and _buffer_left > 0.0 and free and not strike.is_busy() and stagger_left <= 0.0:
+		_start(_buffered_kind, move, running)
+	elif _buffer_left <= 0.0:
+		_buffered_kind = -1
+
+
+func _tick_stance(delta: float) -> void:
+	lead_blend = move_toward(lead_blend, float(lead_side), delta * 6.0)
+	var ready := guard.active or strike.is_busy() or stagger_left > 0.0 or _combat_time > 0.0
+	readiness = move_toward(readiness, 1.0 if ready else 0.0, delta * 5.0)
+
+
+func _tick_strike(delta: float) -> void:
+	var event := strike.tick(delta)
+	if event == Strike.Event.STARTED_ACTIVE:
+		_begin_active()
+	if strike.phase == Strike.Phase.ACTIVE:
+		_sweep()
+
+
+func _begin_active() -> void:
+	var lunge_time := float(strike.tech["lunge_time"])
+	if lunge_time <= 0.0:
+		return
+	_lunge_total = lunge_time
+	lunge_left = lunge_time
+	lunge_velocity = _forward() * float(strike.tech["lunge_speed"])
+
+
+func _tick_lunge(delta: float) -> void:
+	if lunge_left <= 0.0:
+		lunge_velocity = Vector3.ZERO
+		return
+	lunge_left = maxf(0.0, lunge_left - delta)
+	var fade := lunge_left / maxf(_lunge_total, 0.001)
+	lunge_velocity = _forward() * float(strike.tech["lunge_speed"]) * fade
+
+
+## Factor de velocidad según lo que esté haciendo el personaje.
+func speed_factor() -> float:
+	if stagger_left > 0.0:
+		return SPEED_STAGGER
+	match strike.phase:
+		Strike.Phase.WINDUP: return SPEED_WINDUP
+		Strike.Phase.ACTIVE: return SPEED_ACTIVE
+		Strike.Phase.RECOVER: return SPEED_RECOVER
+	return SPEED_GUARD if guard.active else 1.0
+
+
+func cancel_strike() -> void:
+	strike.interrupt()
+	lunge_left = 0.0
+	lunge_velocity = Vector3.ZERO
+	_buffered_kind = -1
+
+
+## Corta todo: golpe, guardia y aturdimiento (muerte, caída, pérdida de postura).
+func cancel() -> void:
+	cancel_strike()
+	guard.break_guard()
+	stagger_left = 0.0
+
+
+func _forward() -> Vector3:
+	var forward := -_ctx.body.global_basis.z
+	forward.y = 0.0
+	return forward.normalized()
+
+
+# =============================================================================
+# GOLPEAR
+# =============================================================================
+
+func _sweep() -> void:
+	var body := _ctx.body
+	var unit := body.global_basis.y.length()
+	var forward := _forward()
+	var reach := float(strike.tech["reach"]) * unit
+	var radius := float(strike.tech["radius"]) * unit
+	_sweep_shape.radius = radius
+	var origin := body.global_position + Vector3.UP * (float(strike.tech["height"]) * unit) \
+		+ forward * (reach - radius)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _sweep_shape
+	query.transform = Transform3D(Basis.IDENTITY, origin)
+	# Los balones están en su propia capa y también se pueden patear.
+	query.collision_mask = body.collision_mask | (1 << 1)
+	query.exclude = [body.get_rid()]
+	var space := body.get_world_3d().direct_space_state
+	for found in space.intersect_shape(query, 8):
+		var target := found.collider as Node3D
+		if target == null or target in strike.hit_targets:
+			continue
+		var flat := target.global_position - body.global_position
+		flat.y = 0.0
+		var direction := forward if flat.length_squared() < 0.0001 else flat.normalized()
+		if forward.dot(direction) < FRONT_COS:
+			continue
+		if not _has_clear_line(space, target, unit):
+			continue
+		if target.has_method(&"receive_melee_hit"):
+			strike.hit_targets.append(target)
+			var result: int = target.receive_melee_hit(_make_hit(direction))
+			hit_landed.emit(target, result)
+		elif target is RigidBody3D:
+			strike.hit_targets.append(target)
+			_push_body(target as RigidBody3D, direction)
+			hit_landed.emit(target, Guard.Result.HIT)
+
+
+## Una pared entre el pecho y el objetivo impide el golpe.
+func _has_clear_line(space: PhysicsDirectSpaceState3D, target: Node3D, unit: float) -> bool:
+	var from := _ctx.body.global_position + Vector3.UP * (1.2 * unit)
+	var to := target.global_position + Vector3.UP * (1.0 * unit)
+	var query := PhysicsRayQueryParameters3D.create(from, to, _ctx.body.collision_mask, [_ctx.body.get_rid()])
+	var hit := space.intersect_ray(query)
+	return hit.is_empty() or hit.collider == target
+
+
+func _make_hit(direction: Vector3) -> Hit:
+	var hit := Hit.new()
+	hit.attacker = _ctx.body
+	hit.source = self
+	hit.kind = strike.kind
+	hit.cut = strike.cut
+	hit.direction = direction
+	var bonus := RIPOSTE_DAMAGE if riposte_left > 0.0 else 1.0
+	hit.trauma = float(strike.tech["trauma"]) * bonus
+	hit.posture = float(strike.tech["posture"]) * bonus
+	hit.knockback = float(strike.tech["knockback"])
+	hit.hitstun = float(strike.tech["hitstun"])
+	return hit
+
+
+func _push_body(item: RigidBody3D, direction: Vector3) -> void:
+	var strength := float(strike.tech["knockback"]) * clampf(item.mass, 0.5, 20.0)
+	item.apply_central_impulse(direction * strength * 1.2 + Vector3.UP * strength * 0.15)
+
+
+# =============================================================================
+# RECIBIR
+# =============================================================================
+
+## Resuelve un golpe contra este personaje. Devuelve un Guard.Result.
+func receive(hit: Hit) -> int:
+	var body := _ctx.body
+	var toward := hit.attacker.global_position - body.global_position
+	toward.y = 0.0
+	var facing := _forward()
+	var toward_dir := facing if toward.length_squared() < 0.0001 else toward.normalized()
+	var result := guard.resolve(facing, toward_dir)
+	match result:
+		Guard.Result.PARRIED:
+			riposte_left = RIPOSTE_TIME
+			(hit.source as RefCounted).call(&"on_parried")
+		Guard.Result.BLOCKED:
+			if _ctx.spend_stamina.call(hit.posture * BLOCK_STAMINA, &"melee_block"):
+				_ctx.take_damage.call(hit.trauma * BLOCK_TRAUMA)
+				_lose_posture(hit.posture * BLOCK_POSTURE)
+				(hit.source as RefCounted).call(&"on_blocked")
+			else:
+				# Sin aguante la guardia cede y el golpe entra completo.
+				guard.break_guard()
+				result = Guard.Result.HIT
+				_take_hit(hit)
+		_:
+			_take_hit(hit)
+	return result
+
+
+func _take_hit(hit: Hit) -> void:
+	_ctx.take_damage.call(hit.trauma)
+	_lose_posture(hit.posture)
+	if strike.is_busy():
+		cancel_strike()
+	if hit.hitstun > stagger_left:
+		stagger_left = hit.hitstun
+		staggered.emit()
+	_ctx.body.velocity += hit.direction * hit.knockback
+
+
+func _lose_posture(amount: float) -> void:
+	if _ctx.posture.lose(amount, _ctx.posture_delay):
+		guard.break_guard()
+
+
+## El atacante fue desviado: pierde postura y queda aturdido.
+func on_parried() -> void:
+	cancel_strike()
+	stagger_left = PARRY_STAGGER
+	_lose_posture(PARRY_POSTURE_LOSS)
+	parried.emit()
+	staggered.emit()
+
+
+## El atacante fue bloqueado: rebota y tarda más en recuperarse.
+func on_blocked() -> void:
+	strike.add_recovery(BLOCK_RECOIL)

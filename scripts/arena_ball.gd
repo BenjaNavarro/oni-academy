@@ -51,6 +51,14 @@ func _deflect(body: CharacterBody3D) -> void:
 	var normal := (global_position - body.global_position).slide(Vector3.UP).normalized()
 	if normal.is_zero_approx():
 		normal = -body.global_basis.z.slide(Vector3.UP).normalized()
+	var travel: Vector3 = body.get_roll_direction() if body.has_method(&"get_roll_direction") else Vector3.ZERO
+	if not travel.is_zero_approx():
+		# Abrir la trayectoria hacia el costado más cercano para que el
+		# jugador no arrastre el balón bajo el cuerpo durante toda la rodada.
+		var side := travel.cross(Vector3.UP).normalized()
+		if side.dot(normal) < 0.0:
+			side = -side
+		normal = (normal + side).normalized()
 	var speed := clampf(2.0 + 0.7 * body.velocity.dot(normal) - 0.2 * body.velocity.y, 2.0, 5.0)
 	var missing := speed - linear_velocity.dot(normal)
 	if missing > 0.0:

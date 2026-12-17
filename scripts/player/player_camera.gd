@@ -8,6 +8,10 @@ var _mount: Node3D
 var _camera: Camera3D
 var _arm: SpringArm3D
 var _shoulder: float
+var _arm_length: float
+var _arm_pitch: float
+var _arm_y: float
+var _traversal_blend := 0.0
 var _body_rid: RID
 var _base_fov := 65.0
 var _fov_tween: Tween
@@ -19,9 +23,17 @@ func setup(host: Node3D, mount: Node3D, arm: SpringArm3D, camera: Camera3D, body
 	_camera = camera
 	_arm = arm
 	_shoulder = arm.position.x
+	_arm_length = arm.spring_length
+	_arm_pitch = arm.rotation.x
+	_arm_y = arm.position.y
 	_body_rid = body_rid
 	arm.add_excluded_object(body_rid)
 	_base_fov = camera.fov
+
+## Pasa la cámara sobre el hombro derecho (+1) o izquierdo (-1). El brazo se
+## desliza hasta ahí en update_shoulder.
+func set_shoulder_side(side: int) -> void:
+	_shoulder = absf(_shoulder) * (1.0 if side >= 0 else -1.0)
 
 # El brazo controla la distancia hacia atrás, pero su origen también debe quedar
 # libre lateralmente cuando el hombro derecho pasa al lado de una pared.
@@ -37,6 +49,17 @@ func update_shoulder(delta: float, wall_side: int) -> void:
 		if not hit.is_empty():
 			x = signf(x) * maxf(0.0, origin.distance_to(hit.position) / axis.length() - clearance)
 	_arm.position.x = x
+
+## Dejar a la vista la línea de apoyo sin modificar el ángulo elegido con el ratón.
+func frame_traversal(delta: float, on_beam: bool, vaulting: bool, drop: float) -> void:
+	if not on_beam and not vaulting and _traversal_blend == 0.0:
+		return
+	var weight := 1.0 if on_beam or vaulting else 0.0
+	_traversal_blend = move_toward(_traversal_blend, weight, delta / 0.34)
+	var mix := smoothstep(0.0, 1.0, _traversal_blend)
+	_arm.spring_length = _arm_length + mix * 0.64
+	_arm.rotation.x = _arm_pitch - mix * 0.15
+	_arm.position.y = _arm_y + drop * 0.78
 
 func handle_input(event: InputEvent, uses_device: bool, sensitivity: float, can_rotate: bool) -> float:
 	if not uses_device:

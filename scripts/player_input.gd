@@ -5,6 +5,7 @@ extends MovementInput
 const ACTIONS: Array[StringName] = [
 	&"move_forward", &"move_back", &"move_left", &"move_right",
 	&"sprint", &"jump", &"crouch", &"prone", &"use", &"throw_object", &"attack",
+	&"bow", &"block-aim", &"kick",
 ]
 
 func _init() -> void:

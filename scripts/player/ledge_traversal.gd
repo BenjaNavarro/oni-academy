@@ -29,6 +29,31 @@ var _ledge_climb_elapsed: float = 0.0
 var _ledge_climb_duration: float = 1.1
 var _ledge_climb_from: Vector3
 var _ledge_climb_to: Vector3
+var vault_clip := ""
+var vaulting: bool:
+	get:
+		return not vault_clip.is_empty()
+var vault_offset := Vector3.ZERO
+var camera_drop := 0.0
+var _exit_speed := 0.0
+
+# El origen está en el labio delantero y +Z apunta al otro lado. Cambian la
+# flexión de las piernas y el alcance de los brazos según la altura inicial.
+const VAULT_START := {
+	"vault_hurdle": Vector3(0.0, -0.72, -0.62),
+	"vault_low": Vector3(0.0, -1.05, -0.62),
+	"vault_fence": Vector3(0.0, -1.34, -0.62),
+	"vault_hang": Vector3(0.0, -LEDGE_HANG_DEPTH, -0.545),
+}
+const VAULT_END := Vector3(0.0, LEDGE_CLEARANCE, 0.78)
+
+static func vault_root(start: Vector3, finish: Vector3, p: float, hanging: bool) -> Vector3:
+	# El cilindro avanza solo cuando su base ha librado el obstáculo.
+	var lift := 0.50 if hanging else 0.38
+	var up := Vector3(start.x, finish.y, start.z)
+	var t := clampf((p - lift) / (1.0 - lift), 0.0, 1.0)
+	return start.lerp(up, smoothstep(0.0, lift, p)) + (finish - up) * t * t * (2.0 - t)
+
 
 func setup(body: CharacterBody3D, shape: CollisionShape3D, animations: AnimationPlayer, queries: TraversalQueries, reset_air: Callable, finished: Callable) -> void:
 	_body = body
@@ -38,7 +63,7 @@ func setup(body: CharacterBody3D, shape: CollisionShape3D, animations: Animation
 	_reset_air = reset_air
 	_finished = finished
 
-func update(delta: float, can_attempt: bool, reach: float, lateral_speed: float) -> bool:
+func update(delta: float, can_attempt: bool, reach: float, lateral_speed: float, cross_over := false) -> bool:
 	_ledge_reach_remaining = maxf(_ledge_reach_remaining - delta, 0.0)
 	var use_requested := _ledge_use_requested
 	_ledge_use_requested = false
@@ -48,7 +73,9 @@ func update(delta: float, can_attempt: bool, reach: float, lateral_speed: float)
 	if not is_ledge_hanging:
 		if not use_requested or not can_attempt:
 			return false
-		if _try_grab_ledge(reach):
+		if _body.is_on_floor():
+			return _try_low_vault(reach)
+		if _try_grab_ledge(reach, cross_over):
 			_ledge_reach_remaining = 0.0
 			return true
 		if _ledge_reach_remaining <= 0.0 and animation_player and animation_player.has_animation("runtime/ledge_reach"):
@@ -65,7 +92,7 @@ func update(delta: float, can_attempt: bool, reach: float, lateral_speed: float)
 		return false
 
 	if use_requested:
-		_try_climb_ledge()
+		_try_climb_ledge(cross_over)
 	if not is_ledge_climbing and grab_remaining <= 0.0:
 		_update_shimmy(delta, lateral_speed)
 	return true
@@ -94,7 +121,18 @@ func _update_shimmy(delta: float, lateral_speed: float) -> void:
 		shimmy_phase = 0.0
 	shimmy_phase = fposmod(shimmy_phase + absf(shimmy_rate) * delta, 1.0)
 
-func _try_grab_ledge(reach: float) -> bool:
+func _try_low_vault(reach: float) -> bool:
+	var s := _body.global_basis.x.length()
+	var radius: float = collision_shape.shape.radius * s
+	var ledge := _queries.find_ledge(radius, 0.50 * s, 1.45 * s, reach)
+	if ledge.is_empty():
+		return false
+	var width := _queries.top_width(ledge.edge, ledge.normal, ledge.wall)
+	if width > TraversalQueries.LOW_VAULT_WIDTH:
+		return false
+	return _try_vault(ledge.edge, ledge.normal, ledge.wall, width, radius)
+
+func _try_grab_ledge(reach: float, cross_over: bool) -> bool:
 	var shape := collision_shape.shape as CylinderShape3D
 	var height := shape.height * _body.global_basis.y.length()
 	var radius := shape.radius * _body.global_basis.x.length()
@@ -113,7 +151,10 @@ func _try_grab_ledge(reach: float) -> bool:
 		return false
 	var wall: Node3D = ledge.wall
 	var normal: Vector3 = ledge.normal
-	var landing := _queries.landing_position(edge, normal, radius)
+	var width := _queries.top_width(edge, normal, wall)
+	if width < TraversalQueries.MIN_BEAM or (cross_over and is_finite(width)):
+		return _try_vault(edge, normal, wall, width, radius)
+	var landing := _queries.landing_position(edge, normal, radius, width)
 	if not _queries.has_clearance(landing, wall):
 		return false
 
@@ -143,9 +184,37 @@ func _try_hang_from_ledge(ledge: Dictionary, radius: float) -> bool:
 	_reset_air.call()
 	return true
 
-func _try_climb_ledge() -> void:
+func _try_vault(edge: Vector3, normal: Vector3, wall: Node3D, width: float, radius: float) -> bool:
+	var exit: Variant = _queries.vault_exit(edge, normal, width, radius)
+	if exit == null:
+		return false
+	var height := (edge.y - _body.global_position.y) / _body.global_basis.y.length()
+	var clip := "vault_low"
+	if is_ledge_hanging:
+		clip = "vault_hang"
+	elif height < 0.88:
+		clip = "vault_hurdle"
+	elif height > 1.20:
+		clip = "vault_fence"
+	if not animation_player or not animation_player.has_animation("runtime/" + clip):
+		return false
+	_ledge_edge = edge
+	_ledge_normal = normal
+	_ledge_wall = wall
+	_exit_speed = clampf(-normal.dot(_body.velocity), 1.45, 3.2)
+	_body.global_rotation.y = atan2(normal.x, normal.z)
+	_reset_air.call()
+	_start_ledge_climb(exit, animation_player.get_animation("runtime/" + clip).length)
+	vault_clip = clip
+	return true
+
+func _try_climb_ledge(cross_over: bool) -> void:
 	var radius: float = collision_shape.shape.radius * _body.global_basis.x.length()
-	var landing := _queries.landing_position(_ledge_edge, _ledge_normal, radius)
+	var width := _queries.top_width(_ledge_edge, _ledge_normal, _ledge_wall)
+	if width < TraversalQueries.MIN_BEAM or (cross_over and is_finite(width)):
+		_try_vault(_ledge_edge, _ledge_normal, _ledge_wall, width, radius)
+		return
+	var landing := _queries.landing_position(_ledge_edge, _ledge_normal, radius, width)
 	if not _queries.has_clearance(landing, _ledge_wall):
 		return
 
@@ -167,6 +236,9 @@ func _start_ledge_climb(landing: Vector3, duration: float) -> void:
 func _update_ledge_climb(delta: float) -> void:
 	_ledge_climb_elapsed += delta
 	var p := clampf(_ledge_climb_elapsed / maxf(_ledge_climb_duration, 0.01), 0.0, 1.0)
+	if vaulting:
+		_update_vault(p)
+		return
 	var travel := _ledge_climb_to - _ledge_climb_from
 	var horizontal := Vector3(travel.x, 0.0, travel.z)
 	if is_ledge_hanging:
@@ -182,6 +254,37 @@ func _update_ledge_climb(delta: float) -> void:
 
 	if p >= 1.0:
 		_finish_ledge_climb(_ledge_climb_to)
+
+func _update_vault(p: float) -> void:
+	var next := vault_root(_ledge_climb_from, _ledge_climb_to, p, is_ledge_hanging)
+	var blocked := not is_instance_valid(_ledge_wall) or _body.move_and_collide(next - _body.global_position) != null
+	if not blocked and p < 1.0:
+		# La cámara acompaña al torso mientras el cilindro ya ha subido.
+		var rise := _ledge_climb_to.y - _ledge_climb_from.y
+		var actual := _body.global_position.y - _ledge_climb_from.y
+		camera_drop = minf(0.0, rise * smoothstep(0.10, 0.96, p) - actual) / _body.global_basis.y.length()
+		# Corregir la separación real para que la mano coincida con el borde.
+		var origin: Vector3 = VAULT_START[vault_clip]
+		var ref := vault_root(origin, VAULT_END, p, is_ledge_hanging)
+		var local := _body.to_local(_ledge_edge) + Vector3(ref.x, ref.y, -ref.z)
+		vault_offset = local * smoothstep(0.0, 0.30, p) * (1.0 - smoothstep(0.70, 1.0, p))
+		# En la preparación, los pies permanecen a la altura real del suelo.
+		if not is_ledge_hanging:
+			var initial_height := (_ledge_edge.y - _ledge_climb_from.y) / _body.global_basis.y.length()
+			vault_offset.y = local.y - (initial_height + origin.y) * (1.0 - smoothstep(0.21, 0.42, p))
+		return
+	vault_offset = Vector3.ZERO
+	camera_drop = 0.0
+	vault_clip = ""
+	_ledge_wall = null
+	is_ledge_hanging = false
+	is_ledge_climbing = false
+	# move_and_collide no actualiza is_on_floor. Soltar en el aire para que gravedad,
+	# impacto y rodada de aterrizaje sigan el flujo normal.
+	_body.velocity = Vector3.ZERO
+	_body.move_and_slide()
+	if not blocked:
+		_body.velocity = -_ledge_normal * _exit_speed
 
 func _finish_ledge_climb(landing: Vector3) -> void:
 	_body.global_position = landing

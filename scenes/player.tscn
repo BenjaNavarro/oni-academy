@@ -27,18 +27,15 @@ transform = Transform3D(-0.99999845, 0, -0.0017627786, 0, 1, 0, 0.0017627786, 0,
 [node name="camera_mount" type="Node3D" parent="." unique_id=1858632563]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
 
-[node name="CameraArm" type="SpringArm3D" parent="camera_mount"]
-position = Vector3(0.55, 0, 0)
-rotation = Vector3(-0.04, 0, 0)
+[node name="CameraArm" type="SpringArm3D" parent="camera_mount" unique_id=1110678317]
+transform = Transform3D(1, 0, 0, 0, 0.9992001, 0.039989334, 0, -0.039989334, 0.9992001, 0.55, 0, 0)
+shape = SubResource("SphereShape3D_camera")
 spring_length = 1.8
 margin = 0.12
-shape = SubResource("SphereShape3D_camera")
-collision_mask = 1
 
 [node name="Camera3D" type="Camera3D" parent="camera_mount/CameraArm" unique_id=921479968]
 current = true
 fov = 65.0
-near = 0.05
 
 [node name="AnimationTree" type="AnimationTree" parent="." unique_id=1158770008]
 active = false
@@ -75,7 +72,7 @@ layout_mode = 2
 [node name="SpeedLabel" type="Label" parent="BhopDebugger/PanelContainer/MarginContainer/VBoxContainer/HBoxContainer" unique_id=1432379062]
 layout_mode = 2
 
-[node name="StaminaLabel" type="Label" parent="BhopDebugger/PanelContainer/MarginContainer/VBoxContainer"]
+[node name="StaminaLabel" type="Label" parent="BhopDebugger/PanelContainer/MarginContainer/VBoxContainer" unique_id=882318496]
 layout_mode = 2
 text = "Stamina: 100 / 100"
 
