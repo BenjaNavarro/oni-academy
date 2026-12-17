@@ -4,7 +4,7 @@
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_6gue6"]
 
-[node name="PhysicsBox" type="RigidBody3D" unique_id=1252272527]
+[node name="PhysicsBox" type="RigidBody3D" unique_id=1252272527 groups=["pickup"]]
 contact_monitor = true
 max_contacts_reported = 4
 script = ExtResource("1_6gue6")

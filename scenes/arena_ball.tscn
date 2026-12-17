@@ -1,0 +1,78 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/arena_ball.gd" id="1_ball"]
+
+[sub_resource type="PhysicsMaterial" id="Bounce"]
+friction = 0.76
+bounce = 0.56
+
+[sub_resource type="SphereShape3D" id="Sphere"]
+radius = 0.165
+
+[sub_resource type="StandardMaterial3D" id="Leather"]
+albedo_color = Color(0.96, 0.255, 0.042, 1)
+roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="Ivory"]
+albedo_color = Color(1, 0.89, 0.62, 1)
+roughness = 0.68
+
+[sub_resource type="StandardMaterial3D" id="Seam"]
+albedo_color = Color(0.07, 0.035, 0.03, 1)
+
+[sub_resource type="SphereMesh" id="Ball"]
+material = SubResource("Leather")
+radius = 0.165
+height = 0.33
+radial_segments = 40
+rings = 20
+
+[sub_resource type="TorusMesh" id="Band"]
+material = SubResource("Ivory")
+inner_radius = 0.124
+outer_radius = 0.149
+rings = 48
+ring_segments = 10
+
+[sub_resource type="TorusMesh" id="Stitch"]
+material = SubResource("Seam")
+inner_radius = 0.159
+outer_radius = 0.168
+rings = 48
+ring_segments = 8
+
+[node name="ArenaBall" type="RigidBody3D" groups=["pickup", "throwable_ball"]]
+collision_layer = 2
+collision_mask = 3
+mass = 0.55
+physics_material_override = SubResource("Bounce")
+continuous_cd = true
+angular_damp = 0.68
+script = ExtResource("1_ball")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("Sphere")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Leather" type="MeshInstance3D" parent="Visual"]
+mesh = SubResource("Ball")
+
+[node name="North" type="MeshInstance3D" parent="Visual"]
+position = Vector3(0, 0.079, 0)
+mesh = SubResource("Band")
+
+[node name="South" type="MeshInstance3D" parent="Visual"]
+position = Vector3(0, -0.079, 0)
+mesh = SubResource("Band")
+
+[node name="Equator" type="MeshInstance3D" parent="Visual"]
+mesh = SubResource("Stitch")
+
+[node name="Meridian" type="MeshInstance3D" parent="Visual"]
+rotation = Vector3(0, 0, 1.5707963)
+mesh = SubResource("Stitch")
+
+[node name="Meridian2" type="MeshInstance3D" parent="Visual"]
+rotation = Vector3(1.5707963, 0, 0)
+mesh = SubResource("Stitch")

@@ -1,0 +1,390 @@
+extends SceneTree
+## godot --headless --fixed-fps 60 --script tools/test_object_carry.gd
+const Ball = preload("res://scenes/arena_ball.tscn")
+const BALL_LAYER := preload("res://scripts/arena_ball.gd").LAYER
+const PlayerScene = preload("res://scenes/player.tscn")
+const Bot = preload("res://tools/test_player_modules.gd").BotInput
+var failures := 0
+var checks := 0
+var stage: Node3D
+var player
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error(message)
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await physics_frame
+
+
+func key(code: Key, down: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.keycode = code
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func tap(code: Key) -> void:
+	key(code, true)
+	key(code, false)
+
+
+func mouse(down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func box(pos: Vector3, size: Vector3) -> StaticBody3D:
+	var wall := StaticBody3D.new()
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collider.shape = shape
+	wall.add_child(collider)
+	wall.position = pos
+	stage.add_child(wall)
+	return wall
+
+
+func fixture(pos := Vector3.ZERO) -> void:
+	if stage:
+		stage.free()
+	stage = Node3D.new()
+	box(Vector3(0, -0.5, 0), Vector3(90, 1, 90))
+	player = PlayerScene.instantiate()
+	player.scale = Vector3.ONE
+	player.position = pos
+	stage.add_child(player)
+	root.add_child(stage)
+
+
+func ball(pos := Vector3(0, 0.17, -1.0)) -> RigidBody3D:
+	var item := Ball.instantiate() as RigidBody3D
+	item.position = pos
+	stage.add_child(item)
+	return item
+
+
+func _run() -> void:
+	stage = preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(stage)
+	player = stage.get_node("Player")
+	var item := stage.get_node("ThrowPractice/Ball") as RigidBody3D
+	await frames(8)
+	check(player._carry.candidate == item, "F5 ofrece el balón al aparecer")
+	tap(KEY_E)
+	await frames(22)
+	check(player.held_object == item and item.position.y > 1.0, "E levanta el balón en el mapa real")
+	check(player._carry._pose.active and player._carry._pose.influence > 0.95, "Pose de transporte")
+	key(KEY_G, true)
+	await frames(49)
+	check(player.held_object == item and player._carry.charge == 1.0, "Cargar no arroja antes de soltar")
+	mouse(true)
+	mouse(false)
+	await frames(1)
+	check(player.held_object == item, "Solo suelta el botón que empezó la carga")
+	key(KEY_G, false)
+	await frames(2)
+	check(player.held_object == null and item.linear_velocity.z < -16, "G cargada lanza hacia adelante")
+	check(player.stamina < player.max_stamina, "La carga consume estamina")
+	check(item.gravity_scale == 1 and item.collision_layer == BALL_LAYER and not item.lock_rotation, "Restaura el cuerpo")
+	await frames(18)
+	check(player not in item.get_collision_exceptions(), "El balón vuelve a chocar con su portador")
+	check(not player._carry._pose.active, "Vuelve a la locomoción normal")
+	player.position.x += 1.50
+	await frames(2)
+	tap(KEY_E)
+	await frames(20)
+	var cube := stage.get_node("ThrowPractice/SmallBox") as RigidBody3D
+	check(player.held_object == cube, "Se pueden recoger las cajas existentes")
+	mouse(true)
+	mouse(false)
+	await frames(2)
+	check(player.held_object == cube, "Clic reservado al balón")
+	tap(KEY_G)
+	await frames(2)
+	check(not player.held_object and cube.linear_velocity.z < -4.5, "Toque de G arroja una caja")
+	await _test_throw()
+	await _test_pickup()
+	await _test_ledge()
+	await _test_lifecycle()
+	await _test_air_flips()
+	stage.free()
+	await process_frame
+	print("Agarre y lanzamiento. Comprobaciones: ", checks, ". Fallos: ", failures)
+	quit(1 if failures else 0)
+
+
+func _test_throw() -> void:
+	fixture()
+	var item := ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(20)
+	key(KEY_G, true)
+	await frames(12)
+	tap(KEY_E)
+	key(KEY_G, false)
+	await frames(2)
+	check(not player.held_object and item.linear_velocity.length() < 1.5, "E cancela la carga y deja caer")
+	await frames(52)
+	tap(KEY_E)
+	await frames(20)
+	check(player.held_object == item, "El mismo balón se puede recuperar")
+	player.camera_mount.rotation.x = 0.42
+	await frames(3)
+	mouse(true)
+	mouse(false)
+	await frames(2)
+	check(not player.held_object and item.linear_velocity.y > 2.0, "Clic y elevación de la cámara")
+	check(item.linear_velocity.length() > 6.0 and item.linear_velocity.length() < 9.0, "Pase corto")
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(18)
+	key(KEY_W, true)
+	key(KEY_SHIFT, true)
+	await frames(42)
+	check(player.held_object == item and item.global_position.distance_to(player.global_position) < 1.6, "Sigue al corredor")
+	tap(KEY_G)
+	await frames(2)
+	check(item.linear_velocity.z < -11.0, "Hereda velocidad de carrera")
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(20)
+	key(KEY_G, true)
+	await frames(45)
+	player.stamina = 0.0
+	key(KEY_G, false)
+	await frames(2)
+	check(not player.held_object and item.linear_velocity.length() < 9.0, "Sin estamina queda el pase corto")
+
+
+func _test_pickup() -> void:
+	fixture()
+	var item := ball(Vector3(0.0, 0.17, -4.0))
+	await frames(6)
+	tap(KEY_E)
+	await frames(2)
+	check(not player.held_object, "Fuera de alcance")
+	item.position = Vector3(0, 0.17, -1.35)
+	var wall := box(Vector3(0, 1.5, -0.85), Vector3(4, 3, 0.1))
+	await frames(4)
+	tap(KEY_E)
+	await frames(2)
+	check(not player.held_object, "No recoge a través de una pared")
+	wall.free()
+	item.mass = 40
+	await frames(3)
+	tap(KEY_E)
+	await frames(2)
+	check(not player.held_object, "Respeta el límite de masa")
+	item.mass = 0.55
+	item.remove_from_group(&"pickup")
+	tap(KEY_E)
+	await frames(2)
+	check(not player.held_object, "Ignora cuerpos no habilitados")
+	item.add_to_group(&"pickup")
+	tap(KEY_E)
+	await frames(20)
+	check(player.held_object == item, "Objeto habilitado")
+	var bot = PlayerScene.instantiate()
+	bot.scale = Vector3.ONE
+	bot.position = Vector3(1.1, 0, -0.6)
+	bot.rotation.y = PI * 0.5
+	bot.movement_input = Bot.new()
+	bot.add_child(bot.movement_input)
+	stage.add_child(bot)
+	await frames(6)
+	bot.movement_input.action_pressed.emit(&"use")
+	await frames(2)
+	check(player.held_object == item and not bot.held_object, "Un solo portador por objeto")
+	bot.free()
+	player.posture.lose(500, 1.0)
+	await frames(2)
+	check(not player.held_object and item.gravity_scale == 1.0, "Perder el equilibrio suelta el cuerpo")
+	fixture()
+	item = ball()
+	await frames(8)
+	tap(KEY_E)
+	await frames(20)
+	item.queue_free()
+	await frames(3)
+	check(player.held_object == null, "Eliminar el objeto no bloquea el agarre")
+	item = ball()
+	await frames(4)
+	tap(KEY_E)
+	await frames(20)
+	player.take_damage(200)
+	await frames(1)
+	check(not player.held_object and not item.has_meta(&"_carried_by"), "La inconsciencia libera el objeto")
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(20)
+	box(Vector3(0, 1.5, -1.25), Vector3(5, 3, 0.1))
+	key(KEY_W, true)
+	await frames(45)
+	key(KEY_W, false)
+	check(item.position.z > -1.23, "Un cuerpo llevado no atraviesa la pared")
+
+
+func _test_ledge() -> void:
+	fixture(Vector3(0, 1.12, 0))
+	box(Vector3(0, 1.5, -1.7), Vector3(3, 3, 2))
+	var item := ball(Vector3(0.93, 2, -0.25))
+	await frames(2)
+	tap(KEY_E)
+	await frames(6)
+	check(player.is_ledge_hanging and not player.held_object, "E en el aire prioriza la cornisa sobre el balón")
+	tap(KEY_E)
+	await frames(3)
+	check(player.is_ledge_climbing and not player.held_object, "Colgado, E sigue subiendo")
+	fixture(Vector3(0, 1.12, 0))
+	item = ball(Vector3(0.15, 2.25, -0.95))
+	await frames(2)
+	tap(KEY_E)
+	await frames(3)
+	check(player.held_object == item and not player.is_ledge_hanging, "En vuelo sin cornisa, E recibe el balón")
+	tap(KEY_G)
+	await frames(7)
+	check(not player.held_object and item.linear_velocity.z < -6, "Se puede pasar en el aire")
+
+	fixture(Vector3(0, 1.12, 0))
+	item = ball(Vector3(0.25, 2.25, -0.95))
+	await frames(2)
+	tap(KEY_E)
+	await frames(6)
+	check(player.held_object == item, "Prepara una recepción antes del borde")
+	box(Vector3(0, 1.5, -1.7), Vector3(3, 3, 2))
+	await frames(1)
+	tap(KEY_E)
+	await frames(2)
+	check(player.is_ledge_hanging and not player.held_object and item.gravity_scale > 0, "Suelta el balón al colgarse")
+	tap(KEY_E)
+	await frames(2)
+	check(player.is_ledge_climbing, "Puede subir después de soltar el balón")
+
+
+func _test_lifecycle() -> void:
+	fixture()
+	var item := ball()
+	item.lock_rotation = true
+	item.continuous_cd = false
+	item.gravity_scale = 0.72
+	await frames(6)
+	tap(KEY_E)
+	await frames(18)
+	key(KEY_G, true)
+	await frames(24)
+	paused = true
+	key(KEY_G, false)
+	await process_frame
+	paused = false
+	await frames(4)
+	check(player.held_object == item and is_zero_approx(player._carry.charge), "Pausa cancela una carga sin arrojar")
+	player.free()
+	await frames(2)
+	check(is_equal_approx(item.gravity_scale, 0.72) and item.lock_rotation and not item.continuous_cd, "Restaura propiedades originales al salir el jugador")
+	check(not item.has_meta(&"_carried_by") and item.collision_layer == BALL_LAYER, "Ningún objeto queda reservado")
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(20)
+	key(KEY_C, true)
+	await frames(14)
+	check(player.held_object == item and item.position.y < 1.0, "La altura se ajusta al agacharse")
+	key(KEY_C, false)
+	await frames(10)
+	player.rotation.y = PI * 0.5
+	await frames(18)
+	check(item.position.x < -0.50, "El objeto sigue el giro")
+	tap(KEY_G)
+	await frames(2)
+	check(item.linear_velocity.x < -6.0, "Apunta hacia la nueva vista")
+
+
+func _start_flip(direction: Key) -> RigidBody3D:
+	fixture()
+	var item := ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(18)
+	key(KEY_SHIFT, true)
+	key(direction, true)
+	await frames(22)
+	await process_frame
+	key(KEY_SPACE, true)
+	await frames(12)
+	await process_frame
+	key(KEY_SPACE, false)
+	await frames(4)
+	key(KEY_C, true)
+	await frames(6)
+	key(KEY_C, false)
+	key(direction, false)
+	key(KEY_SHIFT, false)
+	return item
+
+
+func _test_air_flips() -> void:
+	for direction in [KEY_W, KEY_S, KEY_A, KEY_D]:
+		var item := await _start_flip(direction)
+		var visual := item.get_node("Visual") as Node3D
+		var rig := player.get_node("visuals/mixamo_base/Armature/Skeleton3D") as Skeleton3D
+		var wrists := [rig.find_bone("mixamorig_LeftHand"), rig.find_bone("mixamorig_RightHand")]
+		var distances: Array[float] = []
+		# La señal permite comprobar las muñecas después de la IK.
+		var measure := func():
+			if player.is_air_flipping:
+				for wrist in wrists:
+					var hand := rig.to_global(rig.get_bone_global_pose(wrist).origin)
+					distances.append(hand.distance_to(visual.global_position))
+		rig.skeleton_updated.connect(measure)
+		var inverted := false
+		for i in 42:
+			await physics_frame
+			if player.is_air_flipping and visual.global_basis.y.dot(Vector3.DOWN) > 0.85:
+				inverted = true
+		rig.skeleton_updated.disconnect(measure)
+		var label := OS.get_keycode_string(direction)
+		check(inverted, "El balón se invierte con el cuerpo en el giro " + label)
+		check(not distances.is_empty() and distances.max() < 0.34, "Ambas manos siguen el balón en el giro " + label)
+		check(player.held_object == item and not player.is_air_flipping and not item.freeze
+			and visual.transform.is_equal_approx(Transform3D.IDENTITY), "Recupera el agarre al aterrizar " + label)
+
+	for release in [KEY_G, KEY_E]:
+		var item := await _start_flip(KEY_W)
+		await frames(10)
+		check(player.is_air_flipping and player.held_object == item, "Hay balón al soltar en pleno giro")
+		tap(release)
+		await frames(2)
+		check(not player.held_object and not item.freeze and not item.lock_rotation
+			and item.gravity_scale == 1.0 and item.collision_layer == BALL_LAYER, "Recupera la física al soltar en el aire")
+		if release == KEY_G:
+			check(item.linear_velocity.z < -7.0, "El pase en pleno giro sale hacia la mira")
+			await frames(13)
+			check(absf(player.velocity.x) < 0.05 and player.velocity.z < -3.0,
+				"El pase desde la posición invertida no empuja al portador")
+			check(player not in item.get_collision_exceptions(), "El pase vuelve a colisionar al salir del jugador")

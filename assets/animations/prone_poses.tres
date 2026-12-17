@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://ctaw26vocd3ei"]
 
 [sub_resource type="Animation" id="Animation_tncq4"]
 resource_name = "prone"

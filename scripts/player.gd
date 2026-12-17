@@ -5,6 +5,11 @@ extends CharacterBody3D
 const Locomotion = preload("res://scripts/player/locomotion.gd")
 var _locomotion := Locomotion.new()
 
+var _carry := preload("res://scripts/player/object_carry.gd").new()
+var held_object: RigidBody3D:
+	get:
+		return _carry.held
+
 var _traversal := preload("res://scripts/player/traversal_queries.gd").new()
 var _wall := preload("res://scripts/player/wall_jump.gd").new()
 var _ledge := preload("res://scripts/player/ledge_traversal.gd").new()
@@ -57,6 +62,11 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.5, 0.95, 0.05) var crouch_run_speed_factor: float = 0.7
 @export var prone_speed = 0.8
 @export var mouse_sensitivity: float = 0.002
+
+@export_group("Agarre y lanzamiento")
+@export_range(1.0, 4.0, 0.05, "suffix:m") var pickup_reach := 2.05
+@export_range(1.0, 60.0, 0.5, "suffix:kg") var pickup_mass_limit := 15.0
+@export_range(0.1, 2.0, 0.05, "suffix:s") var throw_charge_time := 0.70
 
 @export_group("Salto lanzado")
 @export var dive_speed: float = 7.0
@@ -440,7 +450,7 @@ const FallImpact = preload("res://scripts/stats/fall_impact.gd")
 var posture := PosturePool.new(100.0)
 const CollisionImpact = preload("res://scripts/player/collision_impact.gd")
 const RagdollController = preload("res://scripts/ragdoll/ragdoll_controller.gd")
-var _ragdoll := RagdollController.new()
+@onready var _ragdoll := RagdollController.new()
 var _collision := CollisionImpact.new()
 ## Velocidad contra la pared del último choque confirmado (m/s).
 var last_collision_speed := 0.0
@@ -523,6 +533,8 @@ func _ready():
 	_traversal.setup(self, collision_shape)
 	_ledge.setup(self, collision_shape, animation_player, _traversal, _reset_air_movement, _on_ledge_climb_finished)
 	_turn_in_place.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
+	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
+	posture.posture_broken.connect(_carry.drop)
 
 	# DEBUG: Ver qué valores tiene REALMENTE al iniciar
 	print("=== VALORES INICIALES ===")
@@ -551,8 +563,11 @@ func _ready():
 
 ## Al morir, el cuerpo pasa a ragdoll y el jugador deja de controlar al personaje.
 func _on_vitality_state_changed(new_state: int) -> void:
+	if new_state != VitalityPool.State.CONSCIOUS:
+		_carry.drop()
 	if new_state != VitalityPool.State.DEAD:
 		return
+	_carry.finish_release()
 	_wall_run.stop()
 	print("[Ragdoll] muerte detectada")
 	collision_shape.set_deferred("disabled", true)
@@ -560,6 +575,14 @@ func _on_vitality_state_changed(new_state: int) -> void:
 	set_process_input(false)
 	_ragdoll.start(velocity)
 
+
+func _exit_tree() -> void:
+	_carry.drop()
+	_carry.finish_release()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_carry.cancel_charge()
 
 func _input(event):
 	# DEBUG: K mata al personaje para probar el ragdoll.
@@ -576,12 +599,17 @@ func _on_action_pressed(action: StringName) -> void:
 	if is_hard_landing:
 		return
 	if action == &"use":
+		_carry.use_requested = not (is_ledge_hanging or is_ledge_climbing)
 		_ledge._ledge_use_requested = not is_ledge_climbing and (is_ledge_hanging or not is_on_floor())
 		return
 
 	if is_ledge_hanging or is_ledge_climbing:
 		if action == &"move_back" and not is_ledge_climbing:
 			_ledge._ledge_drop_requested = true
+		return
+
+	if action in [&"throw_object", &"attack"]:
+		_carry.press(action)
 		return
 
 	if action in _dash.DIRECTIONS:
@@ -655,6 +683,7 @@ func _on_action_pressed(action: StringName) -> void:
 			_air_jump_requested = true
 
 func _on_action_released(action: StringName) -> void:
+	_carry.release(action)
 	if is_hard_landing or is_ledge_hanging or is_ledge_climbing:
 		return
 	if action == &"jump":
@@ -791,6 +820,7 @@ func _physics_process(delta):
 	if movement_input.just_released(&"jump"):
 		_finish_jump_tap()
 	# Timers
+	_carry.advance_release(delta)
 	_update_dash(delta)
 	_dive.tick_cooldown(delta)
 	_jump.tick(delta)
@@ -807,13 +837,16 @@ func _physics_process(delta):
 		_apply_collision_impact(collision_speed)
 
 	if _update_hard_landing(delta):
+		_carry.drop()
 		update_animation_parameters(delta)
 		return
 
 	_wall.tick(delta)
 	var air_jump_requested := _air_jump_requested
 	_air_jump_requested = false
+	# Una sola E. Si el borde admite el agarre, ambas manos quedan libres.
 	if _update_ledge_grab(delta):
+		_carry.drop(0.65)
 		update_animation_parameters(delta)
 		return
 	if air_jump_requested and is_wall_running and _wants_wall_step():
@@ -894,6 +927,13 @@ func _physics_process(delta):
 			else:
 				execute_bunny_hop(_bhop._bhop_queued_timing)
 	handle_box_pushing()
+	if is_off_balance or not vitality.is_conscious() or is_hard_landing:
+		_carry.drop()
+	else:
+		_carry.tick(delta, collision_shape.shape.height, stats.efficiency(&"fuerza"),
+			_spend_stamina, movement_input.uses_device_input, is_air_flipping)
+		if held_object:
+			_ledge._ledge_reach_remaining = 0.0
 	update_animation_parameters(delta)
 
 # =============================================================================

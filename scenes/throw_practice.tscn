@@ -1,0 +1,18 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/arena_ball.tscn" id="1_ball"]
+[ext_resource type="PackedScene" path="res://scenes/purple_physics_box.tscn" id="2_box"]
+[ext_resource type="PackedScene" path="res://scenes/orange_physics_box.tscn" id="3_box"]
+
+[node name="ThrowPractice" type="Node3D"]
+
+[node name="Ball" parent="." instance=ExtResource("1_ball")]
+position = Vector3(0.93, 0.17, -1.25)
+
+[node name="SmallBox" parent="." instance=ExtResource("2_box")]
+position = Vector3(2.05, 0.24, -1.25)
+size = Vector3(0.46, 0.46, 0.46)
+
+[node name="LargeBox" parent="." instance=ExtResource("3_box")]
+position = Vector3(2.28, 0.41, -2.85)
+size = Vector3(0.8, 0.8, 0.8)

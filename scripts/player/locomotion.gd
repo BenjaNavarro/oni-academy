@@ -46,7 +46,11 @@ func slope_ratio(body: CharacterBody3D, direction: Vector3, minimum_angle: float
 	var flat := Vector3(direction.x, 0.0, direction.z)
 	if flat.length_squared() < 0.0001:
 		return 0.0
-	var tangent := flat.normalized().slide(body.get_floor_normal())
+	# Al tocar una caja y el suelo en el mismo paso puede faltar la normal.
+	var normal := body.get_floor_normal()
+	if not normal.is_normalized():
+		return 0.0
+	var tangent := flat.normalized().slide(normal)
 	if tangent.length_squared() < 0.0001:
 		return 0.0
 	var rise := tangent.normalized().y

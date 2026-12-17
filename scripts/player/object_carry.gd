@@ -1,0 +1,311 @@
+extends RefCounted
+## El mismo cuerpo físico se recoge, acompaña al jugador y vuelve al escenario.
+## Las señales solo registran intenciones. Player resuelve la cornisa antes de tick.
+
+const CarryPose = preload("res://scripts/player/animation/carry_pose.gd")
+const CLAIM := &"_carried_by"
+const BALL := &"throwable_ball"
+const ArenaBall = preload("res://scripts/arena_ball.gd")
+const PICKUP := &"pickup"
+
+var held: RigidBody3D
+var candidate: RigidBody3D
+var use_requested := false
+var charge := 0.0
+var _button: StringName = &""
+var _throw_pending := false
+var _carrier: CharacterBody3D
+var _camera: Camera3D
+var _pose: CarryPose
+var _reach := 2.0
+var _charge_time := 0.7
+var _weight_limit := 15.0
+var _search := PhysicsShapeQueryParameters3D.new()
+var _saved_layer: int
+var _saved_gravity: float
+var _saved_rotation: bool
+var _saved_ccd: bool
+var _had_exception: bool
+var _size: Vector3
+var _obstructed := 0.0
+var _lift_time := 0.0
+var _released: RigidBody3D
+var _release_grace := 0.0
+var _release_shape: CollisionShape3D
+var _turning := false
+var _spin_basis: Basis
+var _skin: Node3D
+
+
+func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: float, charge_time: float, limit: float) -> void:
+	_carrier = body
+	_camera = camera
+	_reach = reach
+	_charge_time = charge_time
+	_weight_limit = limit
+	var sphere := SphereShape3D.new()
+	sphere.radius = _reach
+	_search.shape = sphere
+	_search.exclude = [body.get_rid()]
+	# Recoger también balones, aunque el personaje nunca pueda pisarlos como suelo.
+	_search.collision_mask = body.collision_mask | ArenaBall.LAYER
+	_pose = CarryPose.new()
+	_pose.setup(body, rig)
+
+
+func press(action: StringName) -> void:
+	if not is_instance_valid(held) or _button != &"":
+		return
+	if action == &"throw_object" or (action == &"attack" and held.is_in_group(BALL)):
+		_button = action
+
+
+func release(action: StringName) -> void:
+	if action == _button and _button != &"":
+		_throw_pending = true
+
+
+func cancel_charge() -> void:
+	_button = &""
+	_throw_pending = false
+	charge = 0.0
+
+
+func _visible_from(origin: Vector3, item: RigidBody3D) -> bool:
+	var query := PhysicsRayQueryParameters3D.create(origin, item.global_position,
+		_carrier.collision_mask, [_carrier.get_rid(), item.get_rid()])
+	query.hit_from_inside = true
+	return _carrier.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+
+func _find_candidate(origin: Vector3, strength: float) -> RigidBody3D:
+	_search.transform = Transform3D(Basis.IDENTITY, origin)
+	var best: RigidBody3D
+	var best_score := INF
+	var forward := -_camera.global_basis.z.normalized()
+	for hit in _carrier.get_world_3d().direct_space_state.intersect_shape(_search):
+		var item := hit.collider as RigidBody3D
+		if not item or item.freeze or not item.is_in_group(PICKUP) or item.has_meta(CLAIM):
+			continue
+		if item == _released or item.mass > _weight_limit * (1.0 + strength) or item.is_queued_for_deletion():
+			continue
+		var offset := item.global_position - origin
+		var distance := offset.length()
+		if distance > _reach or offset.dot(_carrier.global_basis.z.normalized()) > 0.08:
+			continue
+		var alignment := forward.dot(_camera.global_position.direction_to(item.global_position))
+		if alignment < 0.69:
+			continue
+		# Prima el centro de la vista. A igual ángulo gana el objeto más cercano.
+		var score := (1.0 - alignment) * 10.0 + 0.32 * distance
+		if score < best_score and _visible_from(origin, item) and _visible_from(_camera.global_position, item):
+			best_score = score
+			best = item
+	return best
+
+
+func _grab(item: RigidBody3D) -> void:
+	held = item
+	held.set_meta(CLAIM, _carrier.get_instance_id())
+	held.tree_exiting.connect(_on_item_exiting, CONNECT_ONE_SHOT)
+	_saved_layer = held.collision_layer
+	_saved_gravity = held.gravity_scale
+	_saved_rotation = held.lock_rotation
+	_saved_ccd = held.continuous_cd
+	var shape := held.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	_size = Vector3.ONE * 0.4
+	if shape and shape.shape is SphereShape3D:
+		_size = Vector3.ONE * (2.0 * shape.shape.radius) * shape.global_basis.get_scale()
+	elif shape and shape.shape is BoxShape3D:
+		_size = shape.shape.size * shape.global_basis.get_scale()
+	held.sleeping = false
+	held.gravity_scale = 0.0
+	held.angular_velocity = Vector3.ZERO
+	held.lock_rotation = true
+	held.continuous_cd = true
+	# Conserva su máscara contra el escenario. No tapa rayos de trepado ni de cámara.
+	held.collision_layer = 0
+	_had_exception = _carrier in held.get_collision_exceptions()
+	if not _had_exception:
+		held.add_collision_exception_with(_carrier)
+	_lift_time = 0.0
+	_obstructed = 0.0
+	candidate = null
+
+
+func _on_item_exiting() -> void:
+	_detach()
+
+
+func _detach(grace := 0.0) -> void:
+	if _turning:
+		grace = maxf(grace, 0.13)
+	_pose.let_go()
+	if held.tree_exiting.is_connected(_on_item_exiting):
+		held.tree_exiting.disconnect(_on_item_exiting)
+	held.remove_meta(CLAIM)
+	held.gravity_scale = _saved_gravity
+	held.lock_rotation = _saved_rotation
+	held.continuous_cd = _saved_ccd
+	held.collision_layer = _saved_layer
+	if grace > 0.0 and not _had_exception:
+		# Deja que el objeto salga del volumen del portador antes de volver a colisionar.
+		finish_release()
+		_released = held
+		_release_grace = grace
+		if _turning:
+			_release_shape = held.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	elif not _had_exception:
+		held.remove_collision_exception_with(_carrier)
+	_end_turn()
+	held.sleeping = false
+	held = null
+	cancel_charge()
+
+
+func finish_release() -> void:
+	if is_instance_valid(_released):
+		_released.remove_collision_exception_with(_carrier)
+	_released = null
+	_release_shape = null
+	_release_grace = 0.0
+
+
+func advance_release(delta: float) -> void:
+	if not is_instance_valid(_released):
+		return
+	_release_grace -= delta
+	if _release_grace > 0.0:
+		return
+	# Si el portador se detuvo en seco, la pelota puede quedar dentro del
+	# cilindro indefinidamente. A esta altura ya la resuelve el contacto de pies.
+	if _released is ArenaBall and _released.at_feet(_carrier):
+		finish_release()
+		return
+	# En plena vuelta, el pase puede salir desde detrás del cilindro del jugador.
+	# Restituir el contacto solo cuando el balón haya salido por completo.
+	if is_instance_valid(_release_shape) and _release_shape.is_inside_tree():
+		var probe := PhysicsShapeQueryParameters3D.new()
+		probe.shape = _release_shape.shape
+		# El jugador todavía tiene que ejecutar move_and_slide en este paso.
+		probe.margin = _carrier.velocity.length() * delta + 0.01
+		probe.transform = _release_shape.global_transform
+		probe.collision_mask = _carrier.collision_layer
+		for hit in _carrier.get_world_3d().direct_space_state.intersect_shape(probe):
+			if hit.collider == _carrier:
+				return
+	finish_release()
+
+
+func drop(grace := 0.0) -> void:
+	use_requested = false
+	candidate = null
+	cancel_charge()
+	if is_instance_valid(held):
+		held.linear_velocity = _carrier.velocity
+		_detach(grace)
+
+
+func _aim() -> Vector3:
+	var view := -_camera.global_basis.z.normalized()
+	var start := _camera.global_position
+	var end := start + view * 18.0
+	var ray := PhysicsRayQueryParameters3D.create(start, end, _carrier.collision_mask,
+		[_carrier.get_rid(), held.get_rid()])
+	var hit := _carrier.get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty() and (hit.position - held.global_position).dot(view) > 0.5:
+		end = hit.position
+	return held.global_position.direction_to(end)
+
+
+func _throw(strength: float, spend: Callable) -> void:
+	var power := charge
+	var cost := (5.0 + 0.7 * held.mass) * power
+	# Con la estamina agotada aún se puede hacer el pase corto.
+	if cost > 0.0 and not spend.call(cost, &"throw_object"):
+		power = 0.0
+	var ball := held.is_in_group(BALL)
+	var speed := lerpf(8.0, 18.0, power) if ball else lerpf(6.0, 13.5, power)
+	speed *= (1.0 + 0.30 * strength) / sqrt(1.0 + 0.20 * maxf(held.mass - 0.6, 0.0))
+	var item := held
+	var aim := _aim()
+	_pose.follow_through(aim)
+	_detach(0.13)
+	item.linear_velocity = aim * speed + _carrier.velocity
+	if not item.lock_rotation:
+		item.angular_velocity = _carrier.global_basis.x.normalized() * (lerpf(5.0, 12.0, power) if ball else -2.5)
+
+
+func _move_in_flip(lift: float) -> Vector3:
+	var basis := _carrier.global_basis.orthonormalized()
+	if not _turning:
+		_turning = true
+		_spin_basis = basis.transposed() * held.global_basis
+		_skin = held.get_node_or_null("Visual") as Node3D
+		held.linear_velocity = Vector3.ZERO
+		held.freeze = true
+	var grip := _pose.flip_grip(lift)
+	var center := _carrier.to_global(grip.origin)
+	# Si el barrido choca, las manos siguen la posición donde se detuvo el balón.
+	var hit := held.move_and_collide(center - held.global_position)
+	held.global_basis = basis * grip.basis * _spin_basis
+	_pose.clear_alignment()
+	_pose.align_ball(grip.basis, null if hit else _skin, _spin_basis)
+	return center - held.global_position
+
+
+func _end_turn() -> void:
+	if not _turning:
+		return
+	_turning = false
+	_pose.clear_alignment()
+	_skin = null
+	held.freeze = false
+	held.sleeping = false
+
+
+func tick(delta: float, height: float, strength: float, spend: Callable, show_hint: bool, flipping: bool) -> void:
+	var use := use_requested
+	use_requested = false
+	var up := _carrier.global_basis.y
+	var base := _carrier.global_position
+	var origin := base + up * (height * 0.51)
+	if not is_instance_valid(held):
+		candidate = _find_candidate(origin, strength) if use or show_hint else null
+		if not use or not candidate:
+			return
+		_grab(candidate)
+	else:
+		# Sincronizar el último fotograma visible antes de soltar o aterrizar.
+		if _turning and (use or not flipping):
+			_move_in_flip(smoothstep(0.0, 1.0, charge))
+		if use:
+			drop()
+			return
+
+	_lift_time += delta
+	if _button != &"" and not _throw_pending:
+		charge = minf(1.0, charge + delta / _charge_time)
+	var ball := held.is_in_group(BALL)
+	var lift := smoothstep(0.0, 1.0, charge)
+	var point := Vector3(0.0, height * 0.575, -0.51 - _size.z * 0.5)
+	if ball:
+		point += Vector3(0.085 + lift * 0.18, 0.05 + lift * 0.29, 0.06 + 0.13 * lift)
+	else:
+		point.y += 0.14 * lift
+	point.y = maxf(point.y, _size.y * 0.5 + 0.055)
+	var target := _carrier.to_global(point)
+	var offset := target - held.global_position
+	if ball and flipping:
+		offset = _move_in_flip(lift)
+	else:
+		_end_turn()
+		# El agarre normal conserva la inercia del objeto.
+		held.linear_velocity = (offset * minf(22.0, 1.0 / delta) + _carrier.velocity * 0.65).limit_length(14.0)
+	_obstructed = _obstructed + delta if offset.length() > 0.60 else 0.0
+	if _obstructed > 0.32 or not _visible_from(origin, held):
+		drop()
+		return
+	_pose.place(held.global_position, _size, ball, lift)
+	if _throw_pending and _lift_time >= 0.10:
+		_throw(strength, spend)

@@ -13,6 +13,34 @@ Las mecánicas actuales incluyen:
 
 La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
 
+## Agarre y lanzamiento
+
+En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **E** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás.
+
+| Control | Acción |
+| --- | --- |
+| E | Recoger el objeto seleccionado o dejar caer el que llevas sin lanzarlo. También cancela una carga. |
+| G | Un toque hace un lanzamiento corto. Mantén y suelta para lanzarlo con más fuerza. |
+| Clic izquierdo | Con el balón en las manos, funciona igual que G. Las cajas solo se lanzan con G. |
+| Ratón | Apuntar con la cámara. Levanta la vista para dar altura al pase. |
+
+En el aire, el intento de agarrarse o trepar tiene prioridad. Si no hay una cornisa válida, **E** actúa sobre los objetos y permite recibir el balón en vuelo. Si te sujetas a un borde con algo en las manos, lo sueltas para trepar. Ya colgado, **E** sigue sirviendo para subir. Una pulsación se resuelve una sola vez.
+
+El objeto conserva sus colisiones con el escenario durante el transporte. La velocidad de lanzamiento incorpora la del personaje. La masa reduce el alcance y la Fuerza aumenta la velocidad y el límite de peso. La carga consume estamina al soltar, con una reducción por Fuerza y Atleticismo. Si no alcanza la estamina, sale el pase corto. Perder el equilibrio o la conciencia deja caer el objeto.
+
+En el inspector de Player, **Agarre y lanzamiento** permite configurar la distancia de selección (2,05 m), el límite de masa base (15 kg) y el tiempo de carga completa (0,70 s). Para añadir un objeto, usa un `RigidBody3D` activo con colisión, visible para la máscara del jugador, y agrégalo al grupo `pickup`. Para ajustar las manos automáticamente, usa un hijo `CollisionShape3D` con esfera o caja centrada. El grupo adicional `throwable_ball` habilita el clic izquierdo y la pose de balón. La escena reutilizable está en `scenes/arena_ball.tscn`.
+
+Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero su movimiento solo usa la capa 1. Al caer sobre un balón suelto, el personaje llega al suelo y la pelota recibe un desvío horizontal por contacto. El balón conserva los rebotes contra el escenario y el torso. Para añadir otro balón, instancia `scenes/arena_ball.tscn` con su script y sus capas.
+
+Cuando un impacto agota la postura, el portador suelta la pelota aunque esté cargando un pase o girando. Para simular ese efecto desde otra mecánica se puede usar `posture.lose(cantidad, demora)` en el personaje.
+
+Después de la primera importación, ejecuta las pruebas de agarre y de contacto con el balón.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_object_carry.gd
+godot --headless --fixed-fps 60 --script tools/test_ball_contact.gd
+```
+
 ## Movimiento tumbado
 
 Pulsa **Z** una vez para tumbarte y otra vez para levantarte. Al soltar la tecla conservas la postura. Si el techo es bajo, el personaje se agacha o permanece tumbado según el espacio disponible.

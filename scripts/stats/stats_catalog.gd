@@ -47,6 +47,7 @@ const _ATTRIBUTES := [
 
 ## [acción, atributo principal, atributo secundario]
 const _ACTIONS := [
+	[&"throw_object", &"fuerza", &"atleticismo"],
 	[&"jump", &"atleticismo", &""],
 	[&"charged_jump", &"atleticismo", &"fuerza"],
 	[&"bunny_hop", &"atleticismo", &"agilidad"],

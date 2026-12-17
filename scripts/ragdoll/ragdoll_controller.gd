@@ -17,7 +17,7 @@ signal stopped
 const RAGDOLL_LAYER := 1 << 3
 const WORLD_MASK := 1
 
-## hueso -> { end: hueso donde termina el segmento, mass, radius (m), swing/twist (°) }
+## hueso -> { end: hueso donde termina el segwWWWmento, mass, radius (m), swing/twist (°) }
 ## El padre físico es el ancestro más cercano de esta tabla (lo resuelve _nearest_body).
 ## Sin deWAdos, cuello ni punta de pie: 16 cuerpos por personaje.
 const BONES := {
