@@ -16,6 +16,8 @@ var _ledge := preload("res://scripts/player/ledge_traversal.gd").new()
 var _beam := preload("res://scripts/player/beam_balance.gd").new()
 
 var _landing := preload("res://scripts/player/landing.gd").new()
+@onready var _roll_takeoff_y: float = global_position.y
+var _skip_low_roll := false
 
 const DiveAction = preload("res://scripts/player/dive_action.gd")
 var _dive := DiveAction.new()
@@ -152,6 +154,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.4, 2.0, 0.05, "suffix:s") var hard_landing_duration: float = 0.8
 ## Tiempo antes del impacto en que un toque de agacharse permite amortiguar la caída.
 @export_range(0.05, 0.5, 0.01, "suffix:s") var landing_roll_window: float = 0.30
+## Desnivel mínimo entre el último apoyo y el suelo de llegada. No modifica el daño.
+@export_range(0.05, 1.5, 0.05, "suffix:m") var landing_roll_min_drop: float = 0.25
 @export_group("")
 
 @export_group("Pendientes")
@@ -939,6 +943,15 @@ func _physics_process(delta):
 		# Conserva el salto anticipado de bunny hop si no hay pared disponible.
 		try_bunny_hop()
 
+	# Guardar el nivel de los pies, no el punto más alto del salto.
+	if is_on_floor():
+		_roll_takeoff_y = global_position.y
+		_skip_low_roll = false
+	# El contacto puede borrar la cadena o terminar el slide antes de decidir la rodada.
+	var hopping := _bhop_landing_queued or bhop_chain_count > 0 or _bhop._jedi_bound_started
+	if hopping or is_sliding or is_air_flipping:
+		_skip_low_roll = true
+
 	if _air.flip_request != Vector2.ZERO:
 		_start_air_flip(_air.flip_request)
 		_air.flip_request = Vector2.ZERO
@@ -1433,8 +1446,8 @@ func _stop_roll() -> void:
 func _start_air_flip(direction: Vector2) -> void:
 	if is_air_flipping or is_on_floor() or is_prone or is_diving or is_dashing or _air.flip_takeoff == Vector2.ZERO:
 		return
-	# Reservar C para una rodada si el aterrizaje fuerte es inminente.
-	if _anticipates_hard_landing(_landing.roll_time_left):
+	# Reservar C para la rodada si estamos por aterrizar en un nivel inferior.
+	if _anticipates_landing_roll(_landing.roll_time_left):
 		return
 	_air.start_flip(direction, air_flip_duration)
 	is_jedi_sprinting = false
@@ -1536,6 +1549,28 @@ func handle_box_pushing():
 func _anticipates_hard_landing(window: float) -> bool:
 	return _landing.anticipates(self, window, hard_landing_min_speed)
 
+func _can_roll_from_drop(landing_y: float) -> bool:
+	if _skip_low_roll or is_sliding or is_rolling or is_air_flipping or is_dashing or is_off_balance:
+		return false
+	if is_prone or is_diving or is_wall_running or not vitality.is_conscious():
+		return false
+	return _roll_takeoff_y - landing_y >= landing_roll_min_drop - 0.001
+
+# La predicción reserva la tecla para la rodada. Solo el contacto real puede iniciarla.
+func _anticipates_landing_roll(window: float) -> bool:
+	if window <= 0.0 or velocity.y >= 0.0:
+		return false
+	if _anticipates_hard_landing(window):
+		return true
+	if _skip_low_roll:
+		return false
+	var t: float = _time_until_landing(window)
+	if t < 0.0 or t > window:
+		return false
+	var fall_delta := 0.5 * get_gravity().y * t * (t + get_physics_process_delta_time())
+	var landing_y := global_position.y + velocity.y * t + fall_delta
+	return _can_roll_from_drop(landing_y)
+
 func _landing_roll_direction() -> Vector2:
 	return _landing.roll_direction(movement_input.get_move_vector(), global_basis, velocity)
 
@@ -1545,7 +1580,7 @@ func get_roll_direction() -> Vector3:
 		return _ground.roll_direction
 	if is_air_flipping:
 		return velocity.slide(Vector3.UP).normalized()
-	if _landing.roll_time_left > 0.0 and _anticipates_hard_landing(_landing.roll_time_left):
+	if _anticipates_landing_roll(_landing.roll_time_left):
 		var dir := _landing_roll_direction()
 		return (global_basis * Vector3(dir.x, 0.0, dir.y)).normalized()
 	return Vector3.ZERO
@@ -1577,10 +1612,16 @@ func _apply_fall_impact(falling_speed: float) -> void:
 	posture.lose(impact.posture, posture_recovery_delay)
 
 func _try_hard_landing(falling_speed: float) -> void:
-	if not is_on_floor() or falling_speed < hard_landing_min_speed or is_diving or is_prone:
+	if not is_on_floor() or falling_speed <= 0.0 or is_diving or is_prone:
 		return
 
-	var roll_dir := _landing_roll_direction() if not is_zero_approx(_landing.roll_time_left) else Vector2.ZERO
+	var roll_requested := not is_zero_approx(_landing.roll_time_left)
+	if falling_speed < hard_landing_min_speed:
+		roll_requested = roll_requested or movement_input.is_held(&"crouch")
+		if not roll_requested or not _can_roll_from_drop(global_position.y):
+			return
+
+	var roll_dir := _landing_roll_direction() if roll_requested else Vector2.ZERO
 	_reset_air_movement()
 	was_in_air = false
 	_ledge._ledge_use_requested = false
