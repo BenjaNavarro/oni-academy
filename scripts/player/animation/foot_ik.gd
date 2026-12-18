@@ -9,6 +9,8 @@ extends SkeletonModifier3D
 ## Distancias en metros para un personaje de escala 1; se multiplican por la escala
 ## del cuerpo.
 
+const BeamBalance = preload("res://scripts/player/beam_balance.gd")
+
 ## Altura máxima a la que sube un pie sobre el origen del cuerpo.
 const MAX_STEP_UP := 0.45
 ## Máximo que baja un pie (y la cadera) bajo el origen del cuerpo.
@@ -20,6 +22,7 @@ const HEIGHT_RESPONSE := 16.0
 const NORMAL_RESPONSE := 12.0
 
 var _body: CharacterBody3D
+var _beam: BeamBalance
 var _rig: Skeleton3D
 var _hips := -1
 ## [izquierda, derecha]; cada una [muslo, rodilla, tobillo].
@@ -44,8 +47,9 @@ var _offset: Array[float] = [0.0, 0.0]
 var _normal: Array[Vector3] = [Vector3.UP, Vector3.UP]
 
 
-func setup(body: CharacterBody3D, rig: Skeleton3D) -> void:
+func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance) -> void:
 	_body = body
+	_beam = beam
 	_rig = rig
 	_hips = rig.find_bone("mixamorig_Hips")
 	var sides := ["Left", "Right"]
@@ -92,7 +96,7 @@ func update_ground(grounded: bool) -> void:
 		_target_offset[i] = clampf(hit.position.y - base_y, -MAX_DROP * s, MAX_STEP_UP * s)
 		var normal: Vector3 = hit.normal
 		if normal.y > 0.2:
-			_target_normal[i] = normal
+			_target_normal[i] = normal.normalized()
 
 
 func _probe(space: PhysicsDirectSpaceState3D, at: Vector3, base_y: float, s: float) -> Dictionary:
@@ -112,7 +116,8 @@ func _process_modification_with_delta(delta: float) -> void:
 	var rig_xf := _rig.global_transform
 	var to_rig := rig_xf.affine_inverse()
 	for i in 2:
-		_anim_ankle[i] = rig_xf * _rig.get_bone_global_pose(_legs[i][2]).origin
+		var ankle := rig_xf * _rig.get_bone_global_pose(_legs[i][2]).origin
+		_anim_ankle[i] = _beam.foot_target(_body, ankle, i) if _beam.active else ankle
 	_has_anim = true
 
 	_weight = move_toward(_weight, 1.0 if _enabled else 0.0, delta / BLEND_TIME)
@@ -120,7 +125,12 @@ func _process_modification_with_delta(delta: float) -> void:
 	var normal_k := 1.0 - exp(-NORMAL_RESPONSE * delta)
 	for i in 2:
 		_offset[i] = lerpf(_offset[i], _target_offset[i], height_k)
-		_normal[i] = _normal[i].slerp(_target_normal[i], normal_k).normalized()
+		# Si el pie ya está alineado, slerp intentaría normalizar un eje casi nulo.
+		var goal := _target_normal[i]
+		if _normal[i].is_equal_approx(goal):
+			_normal[i] = goal
+		else:
+			_normal[i] = _normal[i].slerp(goal, normal_k).normalized()
 	if _weight <= 0.0001:
 		return
 
@@ -137,8 +147,8 @@ func _process_modification_with_delta(delta: float) -> void:
 
 	for i in 2:
 		var leg: Array = _legs[i]
-		var ankle := rig_xf * _rig.get_bone_global_pose(leg[2]).origin
-		var target := ankle + Vector3.UP * (_offset[i] * w - drop)
+		# El objetivo se guardó antes de bajar la cadera y coincide con el sondeo.
+		var target := _anim_ankle[i] + Vector3.UP * (_offset[i] * w)
 		_solve(leg, to_rig * target)
 		# Recuperar la orientación animada del pie y sumarle la del suelo.
 		var tilt := Basis.IDENTITY

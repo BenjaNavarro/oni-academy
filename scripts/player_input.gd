@@ -15,9 +15,9 @@ func _input(event: InputEvent) -> void:
 	for action in ACTIONS:
 		if event.is_action_pressed(action):
 			if not event.is_echo():
-				action_pressed.emit(action)
+				emit_action(action, true)
 		elif event.is_action_released(action):
-			action_released.emit(action)
+			emit_action(action, false)
 
 func get_move_vector() -> Vector2:
 	return Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back")

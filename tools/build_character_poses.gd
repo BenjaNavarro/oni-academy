@@ -401,7 +401,13 @@ func pose_vault(kind: String, p: float) -> void:
 	var hanging := kind == "vault_hang"
 	var start: Vector3 = Traversal.VAULT_START[kind]
 	var height_delta := 1.0 + start.y
-	var root_motion := Traversal.vault_root(start, Traversal.VAULT_END, p, hanging)
+	var on_top := kind.begins_with("vault_box_")
+	var finish := Traversal.BOX_END if on_top else Traversal.VAULT_END
+	var root_motion := Traversal.vault_root(start, finish, p, hanging, on_top)
+	# Mantener el apoyo lateral de la valla, frenar sobre la superficie y cargar
+	# el peso en el pie derecho mientras se recoge el izquierdo.
+	var plant := smoothstep(0.62, 0.92, p) if on_top else 0.0
+	var stand := smoothstep(0.84, 1.0, p) if on_top else 0.0
 	var times := [0.0, 0.22, 0.41, 0.56, 0.69, 0.84, 1.0]
 	var initial := Vector3(0, -0.864, -0.185) if hanging else start + world_pos("Hips")
 	var gather := Vector3(0, -0.46, -0.18) if hanging else Vector3(0, -0.075 + height_delta * 0.78, -0.44)
@@ -411,6 +417,10 @@ func pose_vault(kind: String, p: float) -> void:
 	var lean := pose_track(times, [Vector3(4, 0, 0), Vector3(18 if hanging else 33 + height_delta * 38, 0, 0),
 		Vector3(42, -12, 6), Vector3(49, -24, 21), Vector3(34, -30, 27),
 		Vector3(20, -13, 13), Vector3(9, 0, 0)], p)
+	if on_top:
+		var settle := Vector3(-0.055, 0.80, 0.47)
+		hips = hips.lerp(settle, plant).lerp(world_pos("Hips") + finish, stand)
+		lean = lean.lerp(Vector3(23, -4, 3), plant).lerp(Vector3.ZERO, stand)
 	move_hips(hips - root_motion)
 	rotate_world_axis("Hips", Vector3.UP, lean.y)
 	rotate_world("Spine", lean.x * 0.72)
@@ -428,16 +438,27 @@ func pose_vault(kind: String, p: float) -> void:
 			Vector3(-0.45 + sx * 0.12, 0.27 if left else 0.39, 0.045 if left else 0.40),
 			Vector3(-0.26 + sx * 0.075, 0.32 if left else 0.36, 0.40 if left else 0.82),
 			Vector3(sx * 0.12, 0.26 if left else 0.16, 0.48 if left else 0.97)], p)
-		var tuck := smoothstep(0.24, 0.50, p) * (1.0 - smoothstep(0.73, 1.0, p))
+		if on_top:
+			# En el escalón de 35 cm se recogen las piernas antes de tocar el piso.
+			foot.y = maxf(foot.y, start.y + 0.10 + 0.19 * smoothstep(0.21, 0.39, p))
+			var ankle := Vector3(0.13, 0.095, 0.43) if left else Vector3(-0.13, 0.092, 0.60)
+			var contact_phase := smoothstep(0.71, 0.94, p) if left else smoothstep(0.62, 0.82, p)
+			foot = foot.lerp(ankle, contact_phase)
+		var tuck := smoothstep(0.24, 0.50, p) * (1.0 - smoothstep(0.67 if on_top else 0.73, 0.88 if on_top else 1.0, p))
 		var knee := Vector3.BACK.lerp(Vector3(-0.90, 0.55, 0.28), tuck)
 		solve_limb(side+"UpLeg", side+"Leg", side+"Foot", foot - root_motion, knee)
+		var flat := world_rotation(side+"Foot")
 		rotate_world(side+"Foot", 24.0 * tuck)
+		if on_top:
+			set_world_rotation(side+"Foot", world_rotation(side+"Foot").slerp(flat, plant))
 		var contact := 1.0 if hanging else smoothstep(0.0, 0.27, p)
 		var release := smoothstep(0.57, 0.83, p) if left else smoothstep(0.35, 0.63, p)
 		var grip := Vector3(sx * 0.20, 0.035, 0.02)
 		var start_hand := start + Vector3(sx * 0.22, 0.91, 0.08)
 		var wind := hips + Vector3(sx * 0.44, 0.22 if left else 0.43, -0.20 if left else 0.31)
 		wind.y -= 0.20 * smoothstep(0.77, 1.0, p)
+		if on_top:
+			wind = wind.lerp(base_positions[side+"Hand"] + finish, smoothstep(0.74, 1.0, p))
 		var hand := start_hand.lerp(grip, contact).lerp(wind, release)
 		var pole := Vector3(sx, -0.25, -0.85)
 		solve_limb(side+"Arm", side+"ForeArm", side+"Hand", hand - root_motion, pole)
@@ -1187,12 +1208,15 @@ func build():
 	var running_backwards_only := args.has("--running-backwards-only")
 	var diagonal_only := args.has("--diagonal-only")
 	var ledge_only := args.has("--ledge-only")
+	var boxes_only := args.has("--boxes-only")
 	var traversal_only := args.has("--traversal-only")
 	var wall_run_only := args.has("--wall-run-only")
 	var wall_jump_only := args.has("--wall-jump-only")
 	var hard_landing_only := args.has("--hard-landing-only")
 	var kinds: Array[String]
-	if traversal_only:
+	if boxes_only:
+		kinds = ["vault_box_step", "vault_box_hurdle", "vault_box_mid", "vault_box_low", "vault_box_fence"]
+	elif traversal_only:
 		kinds = ["vault_hurdle", "vault_low", "vault_fence", "vault_hang", "beam_idle", "beam_walk"]
 	elif args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
@@ -1244,7 +1268,9 @@ func build():
 		var shimmy := kind.begins_with("ledge_shimmy_")
 		var wall_jump := kind.begins_with("wall_jump_")
 		var air_flip := AIR_FLIP_AXES.has(kind)
-		if traversal_only:
+		if boxes_only:
+			clip.length = {"vault_box_step": 0.68, "vault_box_hurdle": 0.74, "vault_box_mid": 0.80, "vault_box_low": 0.86, "vault_box_fence": 0.96}[kind]
+		elif traversal_only:
 			clip.length = {"vault_hurdle": 0.70, "vault_low": 0.78, "vault_fence": 0.88, "vault_hang": 1.18, "beam_idle": 2.65, "beam_walk": 1.0}[kind]
 		elif dodge_only:
 			clip.length = 0.30
@@ -1278,7 +1304,7 @@ func build():
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if traversal_only or dodge_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
+		if boxes_only or traversal_only or dodge_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1294,14 +1320,16 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if traversal_only or diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
+		if boxes_only or traversal_only or diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
 	var output := "res://assets/animations/character_poses.tres"
-	if traversal_only:
+	if boxes_only:
+		output = "res://assets/animations/box_poses.tres"
+	elif traversal_only:
 		output = "res://assets/animations/traversal_poses.tres"
 	elif dodge_only:
 		output = "res://assets/animations/dodge_poses.tres"
@@ -1333,7 +1361,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--traversal-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--traversal-only", "--boxes-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

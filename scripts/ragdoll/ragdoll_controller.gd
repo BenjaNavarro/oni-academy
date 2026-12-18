@@ -13,7 +13,7 @@ signal started
 signal stopped
 
 ## Capa física propia: choca solo con el mundo (capa 1). No choca con la cápsula del
-## personaje ni consigo misma, así que los miembros no se enganchan entre sí.
+## personaje ni consigo mismaWAs, así que los miembros no se enganchan entre sí.
 const RAGDOLL_LAYER := 1 << 3
 const WORLD_MASK := 1
 

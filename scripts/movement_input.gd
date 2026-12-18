@@ -7,11 +7,18 @@ extends Node
 ## Se emite al comenzar a pulsar una acción (sin repeticiones del sistema operativo).
 signal action_pressed(action: StringName)
 ## Se emite al soltar una acción.
-signal action_released(wAaction: StringName)
+signal action_released(action: StringName)
 
 ## true si la fuente es un dispositivo real (teclado y ratón). Activa la cámara con
 ## ratón y su captura en el personaje; un bot lo deja en false.
 var uses_device_input: bool = false
+
+## Notifica una transición desde el teclado, un bot o una repetición.
+func emit_action(action: StringName, pressed: bool) -> void:
+	if pressed:
+		action_pressed.emit(action)
+	else:
+		action_released.emit(action)
 
 ## Vector de movimiento en el rango -1..1: x = izquierda/derecha, y = adelante(-)/atrás(+).
 ## Equivale a Input.get_vector("move_left", "move_right", "move_forward", "move_back").

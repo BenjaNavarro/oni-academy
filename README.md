@@ -86,9 +86,10 @@ El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por 
 
 En el mapa de F5, la reja de práctica está unos pasos a la izquierda y hacia adelante desde el punto inicial. La primera franja turquesa marca su borde. El muro de carrera por pared mide 40 cm de ancho.
 
-- **E de pie** frente a una valla baja permite pasarla con apoyo de manos. Si llevas algo o ves la indicación para recoger un objeto, **E** conserva esa función.
+- **E de pie** frente a una valla baja permite pasarla con apoyo de manos. La cámara conserva su distancia e inclinación al cruzar una valla, subir a una caja o pisar una viga. Si llevas algo o ves la indicación para recoger un objeto, **E** conserva esa función.
 - **E en el aire** permite agarrarse. Una vez colgado, pulsa **E** para subir al centro de un muro estrecho o **Shift + E** para pasarlo de largo. Si el borde es demasiado fino para caminar, basta con **E** para cruzar.
-- **A y D** recorren el muro si la cámara sigue mirando hacia la pared. Gira el ratón en la dirección de la viga para caminar con **W y S**. El personaje abre los brazos y corrige el paso hacia el centro. Para salir, salta en la dirección que quieras o sigue hasta el extremo.
+- Al aterrizar en una viga o baranda, el personaje mira hacia donde apunta la cámara y sale de la órbita libre. Mueve el ratón para girar sobre tu eje, incluso con los brazos extendidos.
+- Si miras a lo largo de la viga, avanza o retrocede con **W y S**. Si miras hacia un costado, usa **A y D** para dar pasos laterales. La guía te mantiene en el centro. Para salir, salta en la dirección que quieras o sigue hasta el extremo.
 - Con una salida bloqueada el personaje conserva el agarre. **S** permite soltarse.
 
 Se usan las colisiones físicas de superficies estáticas. A escala 1, el salto desde el suelo admite alturas de 0,50 a 1,45 m y espesores de hasta 46 cm. En altura, entre 24 y 70 cm de ancho se puede caminar en equilibrio. El cruce busca una superficie de caída hasta 4,5 m más abajo y comprueba el espacio para el cuerpo. La caída conserva las reglas de impacto y amortiguación del juego.
@@ -98,6 +99,20 @@ La velocidad máxima en la viga se configura en el inspector con `Beam Speed` (1
 ```sh
 godot --headless --script tools/build_character_poses.gd -- --traversal-only
 godot --headless --fixed-fps 60 --script tools/test_traversal.gd
+godot --headless --fixed-fps 60 --script tools/test_traversal_camera.gd
+```
+
+## Subir a cajas bajas
+
+Acércate de frente a un bloque amarillo o a una caja azul del mapa de F5 y pulsa **E** una vez. El personaje se apoya en el borde, recoge las piernas y planta los pies encima. Si mantienes **W**, continúa caminando al terminar. Si sueltas las teclas, se queda de pie sobre la caja.
+
+Desde el suelo, la subida se activa en superficies fijas de más de 46 cm de profundidad y entre 0,30 y 1,45 m de altura a escala 1. Debe haber espacio para el cuerpo y apoyo para los dos pies. Las vallas finas mantienen el salto al otro lado y recoger objetos sigue teniendo prioridad.
+
+Las cinco variantes de altura vienen incluidas. Para regenerarlas y ejecutar las pruebas desde la raíz del proyecto, usa estos comandos.
+
+```sh
+godot --headless --script tools/build_character_poses.gd -- --boxes-only
+godot --headless --fixed-fps 60 --script tools/test_box_vault.gd
 ```
 
 ## Wall run

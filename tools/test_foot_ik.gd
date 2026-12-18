@@ -42,6 +42,25 @@ func _flat_ankle_height() -> float:
 func _run() -> void:
 	var ankle := await _flat_ankle_height()
 
+	# Al salir de una pendiente, ambos pies vuelven a la horizontal. Seguir
+	# interpolando durante varios segundos solía producir un eje casi nulo.
+	var slope := fixture(Vector3(0, 0.54, 0))
+	var ramp := box(slope, Vector3(0, 0.3, 0), Vector3(5, 0.2, 5))
+	ramp.rotation.x = -0.18
+	var standing = slope.get_node("Player")
+	_attach(standing)
+	await _settle(standing, 70)
+	check(standing.is_on_floor() and _ik._normal[0].z < -0.17 and _ik._normal[1].z < -0.17, "ambos pies se adaptan a la pendiente")
+	ramp.rotation.x = 0.0
+	await _settle(standing, 5)
+	for i in 2:
+		var normal: Vector3 = _ik._normal[i]
+		check(normal.is_normalized() and normal.z < 0.0 and normal.z > -0.17, "el pie %d vuelve gradualmente" % i)
+	await _settle(standing, 360)
+	for i in 2:
+		check(_ik._normal[i] == Vector3.UP, "el pie %d deja de girar en suelo plano" % i)
+	await dispose(slope)
+
 	# Escalón de 0,2 m que empieza entre ambos pies (en reposo quedan en x ≈ -0,2 y -0,03).
 	var world := fixture(Vector3(0, 0.25, 0))
 	box(world, Vector3(0.39, 0.1, 0), Vector3(1.0, 0.2, 2.0))

@@ -158,6 +158,20 @@ func _flat_top(at: Vector3, s: float) -> bool:
 	var hit := _cast_movement_ray(at + Vector3.UP * 0.05 * s, at - Vector3.UP * 0.05 * s)
 	return not hit.is_empty() and hit.normal.y > 0.98 and _is_static_traversal_surface(hit.collider)
 
+## El centro y las dos plantas necesitan apoyo en la misma cara. No confundir
+## un cruce bloqueado o la esquina de una caja con una superficie para aterrizar.
+func has_box_support(landing: Vector3, normal: Vector3, wall: Node3D) -> bool:
+	if not has_clearance(landing, wall):
+		return false
+	var s := _body.global_basis.x.length()
+	var side := Vector3.UP.cross(normal)
+	for sign_x in [-1.0, 1.0]:
+		var foot: Vector3 = landing + (side * sign_x * 0.18 - normal * 0.10) * s
+		var hit := _cast_movement_ray(foot, foot - Vector3.UP * LEDGE_CLEARANCE * 3.0)
+		if hit.is_empty() or hit.collider != wall or hit.normal.y < 0.94:
+			return false
+	return true
+
 func has_clearance(landing: Vector3, wall: Node3D) -> bool:
 	var support := _cast_movement_ray(landing, landing - Vector3.UP * LEDGE_CLEARANCE * 3.0)
 	if support.is_empty() or support.collider != wall or support.normal.y < 0.94:

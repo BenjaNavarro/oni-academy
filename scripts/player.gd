@@ -583,7 +583,7 @@ func _ready():
 	_traversal.setup(self, collision_shape)
 	_ledge.setup(self, collision_shape, animation_player, _traversal, _reset_air_movement, _on_ledge_climb_finished)
 	_turn_in_place.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
-	_foot_ik.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
+	_foot_ik.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _beam)
 	_edge_slip.setup(self)
 	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
@@ -1174,8 +1174,7 @@ func try_bunny_hop():
 	if not is_on_floor():
 		var time_to_land := _time_until_landing(bhop_prelanding_window)
 		if time_to_land <= bhop_prelanding_window:
-			_bhop_landing_queued = true
-			_bhop._bhop_queued_timing = "perfect" if time_to_land <= bhop_prelanding_window * 0.5 else "good"
+			_bhop.queue_landing(time_to_land, bhop_prelanding_window)
 			return
 
 	# Evaluar timing
@@ -1650,19 +1649,20 @@ func update_animation_parameters(delta: float):
 		_model_animation._jedi_visual_hold = maxf(0.0, _model_animation._jedi_visual_hold - delta)
 	else:
 		_model_animation._jedi_visual_hold = 0.0
+	var was_balancing := _beam.active
 	_beam.update(self, _traversal, _feet_can_plant() and not (is_crouching or is_charging or is_dashing
-		or is_hard_landing or _melee.is_busy or held_object))
+		or is_hard_landing or _melee.is_busy or held_object), delta)
 	visuals.position = _ledge.vault_offset
-	if _beam.active:
-		_beam.turn(visuals, global_basis, delta)
-	elif is_wall_running:
+	if _beam.active and not was_balancing and movement_input.uses_device_input:
+		rotate_y(_camera_controller.take_orbit_yaw())
+	if is_wall_running:
 		var local_dir := global_basis.inverse() * _wall_run.direction
 		visuals.rotation.y = atan2(-local_dir.x, -local_dir.z)
 	else:
 		_update_dive_body_yaw(delta)
 	if movement_input.uses_device_input:
 		_camera_controller.update_shoulder(delta, _wall_run.side)
-		_camera_controller.frame_traversal(delta, _beam.active, _ledge.vaulting, _ledge.camera_drop)
+		_camera_controller.follow_vault_height(_ledge.camera_drop)
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	_update_model_animation(h_speed, delta)
@@ -1673,7 +1673,7 @@ func update_animation_parameters(delta: float):
 	_foot_ik.update_ground(_feet_can_plant())
 	_edge_slip.update(delta, not _beam.active and _foot_ik.probed and not _foot_ik.supported.has(true))
 	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
-	_turn_in_place.set_ground_pose(is_on_floor() and active_model_animation == "runtime/idle",
+	_turn_in_place.set_ground_pose(is_on_floor() and active_model_animation in ["runtime/idle", "runtime/beam_idle"],
 		is_on_floor() and _model_animation.kneel_blend_left > 0.0)
 
 	# Si existe AnimationTree configurado, sincronizamos parámetros de forma segura

@@ -77,7 +77,11 @@ func timing(grounded: bool, settings: Settings) -> String:
 		return "good"
 	return "miss"
 
-func launch(timing: String, move: Vector2, sprinting: bool, basis: Basis, gravity: Vector3, settings: Settings, incoming_velocity: Vector3) -> Launch:
+func queue_landing(time_to_land: float, prelanding_window: float) -> void:
+	_bhop_landing_queued = true
+	_bhop_queued_timing = "perfect" if time_to_land <= prelanding_window * 0.5 else "good"
+
+func launch(jump_timing: String, move: Vector2, sprinting: bool, basis: Basis, gravity: Vector3, settings: Settings, incoming_velocity: Vector3) -> Launch:
 	var result := Launch.new()
 	var velocity := Vector3.ZERO
 	bhop_window_active = false
@@ -91,7 +95,7 @@ func launch(timing: String, move: Vector2, sprinting: bool, basis: Basis, gravit
 	var forward_amount = -input_dir.y
 
 	var boost = settings.bhop_speed_increment
-	if timing == "perfect":
+	if jump_timing == "perfect":
 		boost *= settings.bhop_perfect_timing_multiplier
 
 	var bonus_to_add = 0.0
