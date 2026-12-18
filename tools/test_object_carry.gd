@@ -111,6 +111,9 @@ func _run() -> void:
 	await frames(20)
 	var cube := stage.get_node("ThrowPractice/SmallBox") as RigidBody3D
 	check(player.held_object == cube, "Se pueden recoger las cajas existentes")
+	tap(KEY_Q)
+	await frames(24)
+	check(player.held_object == cube and absf(player.to_local(cube.global_position).x) < 0.10, "Q mantiene la caja centrada")
 	mouse(true)
 	mouse(false)
 	await frames(2)
@@ -119,6 +122,7 @@ func _run() -> void:
 	await frames(2)
 	check(not player.held_object and cube.linear_velocity.z < -4.5, "Toque de G arroja una caja")
 	await _test_ball_arm()
+	await _test_ball_handoff()
 	await _test_throw()
 	await _test_pickup()
 	await _test_ledge()
@@ -208,6 +212,66 @@ func _test_ball_arm() -> void:
 	await frames(14)
 	check(not player.held_object and absf(item.linear_velocity.z) < 1.5,
 		"E todavía puede soltar el balón antes de que salga de la mano")
+
+
+func _test_ball_handoff() -> void:
+	fixture()
+	var item := ball()
+	var rig := player.get_node("visuals/mixamo_base/Armature/Skeleton3D") as Skeleton3D
+	var left := rig.find_bone("mixamorig_LeftHand")
+	var right := rig.find_bone("mixamorig_RightHand")
+	await frames(6)
+	tap(KEY_E)
+	await frames(24)
+	var tucked := item.position
+	key(KEY_Q, true)
+	await frames(11)
+	check(player.held_object == item and absf(item.position.x) < 0.18 and item.position.z < tucked.z - 0.12,
+		"Q cruza el balón por delante del pecho")
+	await frames(29)
+	key(KEY_Q, false)
+	check(player.held_object == item and item.position.x < -0.20, "Mantener Q solo cambia una vez de mano")
+	var grip: Array[float] = []
+	var free_hand: Array[float] = []
+	var measure := func():
+		grip.append(rig.to_global(rig.get_bone_global_pose(left).origin).distance_to(item.position))
+		free_hand.append(rig.to_global(rig.get_bone_global_pose(right).origin).distance_to(item.position))
+	rig.skeleton_updated.connect(measure)
+	await frames(6)
+	rig.skeleton_updated.disconnect(measure)
+	check(not grip.is_empty() and grip.max() < 0.28 and free_hand.min() > 0.31,
+		"La izquierda sostiene el balón y la derecha queda libre")
+	tap(KEY_Q)
+	await frames(26)
+	check(item.position.distance_to(tucked) < 0.09, "Otra Q devuelve el balón al brazo derecho")
+
+	key(KEY_G, true)
+	await frames(20)
+	tap(KEY_Q)
+	await frames(26)
+	check(player.held_object == item and item.position.x < -0.20 and item.position.y > 1.50,
+		"Se puede pasar la carga al hombro izquierdo")
+	key(KEY_G, false)
+	await _await_pass()
+	check(item.position.x < -0.10 and item.linear_velocity.z < -12.0, "G lanza desde la izquierda hacia la mira")
+
+	fixture()
+	item = ball()
+	await frames(6)
+	tap(KEY_E)
+	await frames(24)
+	tap(KEY_Q)
+	await frames(5)
+	mouse(true)
+	mouse(false)
+	await frames(5)
+	check(player.held_object == item and is_zero_approx(player._carry.charge), "El cruce no añade potencia al pase")
+	for i in 24:
+		await physics_frame
+		if not player.held_object:
+			break
+	check(not player.held_object and item.position.x < -0.10 and item.linear_velocity.z < -6.0,
+		"Al soltar el clic durante el cambio, completa el pase desde la nueva mano")
 
 
 func _test_throw() -> void:

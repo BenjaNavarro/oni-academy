@@ -7,6 +7,7 @@ const CLAIM := &"_carried_by"
 const BALL := &"throwable_ball"
 const ArenaBall = preload("res://scripts/arena_ball.gd")
 const PICKUP := &"pickup"
+const HANDOFF_TIME := 0.32
 
 var held: RigidBody3D
 var candidate: RigidBody3D
@@ -30,6 +31,7 @@ var _size: Vector3
 var _obstructed := 0.0
 var _lift_time := 0.0
 var _windup := 0.0
+var _target_hand := 1.0
 var _released: RigidBody3D
 var _release_grace := 0.0
 var _release_shape: CollisionShape3D
@@ -55,6 +57,12 @@ func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: floa
 	_search.collision_mask = body.collision_mask | ArenaBall.LAYER
 	_pose = CarryPose.new()
 	_pose.setup(body, rig)
+
+
+func switch_ball_hand() -> void:
+	# Una vez soltado el botón de pase, completar el gesto ya elegido.
+	if is_instance_valid(held) and held.is_in_group(BALL) and not _throw_pending:
+		_target_hand = 1.0 - _target_hand
 
 
 func press(action: StringName) -> void:
@@ -135,6 +143,8 @@ func _grab(item: RigidBody3D) -> void:
 		held.add_collision_exception_with(_carrier)
 	_lift_time = 0.0
 	_windup = 0.0
+	_target_hand = 1.0
+	_pose.hand_blend = _target_hand
 	_obstructed = 0.0
 	candidate = null
 
@@ -300,11 +310,12 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 	var lift := smoothstep(0.0, 1.0, charge)
 	var offset: Vector3
 	if ball:
+		_pose.hand_blend = move_toward(_pose.hand_blend, _target_hand, delta / HANDOFF_TIME)
 		# La preparación del brazo es independiente de la potencia. Un toque
 		# rápido completa el gesto sin sumar carga después de soltar el botón.
 		var duration := 0.10 if _throw_pending else 0.22
-		if _throw_pending and is_equal_approx(_windup, 1.0):
-			# La mano comienza el avance antes de que el balón salga.
+		# Si se soltó el botón en el cruce, la carga ya quedó fija. Esperar a la mano receptora.
+		if _throw_pending and is_equal_approx(_windup, 1.0) and is_equal_approx(_pose.hand_blend, _target_hand):
 			_pose.delivery = minf(1.0, _pose.delivery + delta / 0.065)
 		_windup = move_toward(_windup, 1.0 if _button != &"" else 0.0, delta / duration)
 		lift = smoothstep(0.0, 1.0, _windup)

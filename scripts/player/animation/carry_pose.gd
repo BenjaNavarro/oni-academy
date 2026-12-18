@@ -2,6 +2,8 @@ extends SkeletonModifier3D
 ## Ajusta solo los brazos tras la animación normal. Las piernas siguen el clip actual.
 var roll_clearance := 0.0
 var delivery := 0.0
+## 0 = izquierda, 1 = derecha. La física y el esqueleto comparten el mismo avance.
+var hand_blend := 1.0
 var _rig: Skeleton3D
 var _body: Node3D
 var _arms: Array[int] = []
@@ -13,7 +15,7 @@ var _holding := false
 var _follow := 0.0
 var _aim: Vector3
 var _chest: int
-var _shoulder: int
+var _shoulders: Array[int] = []
 var _hips: int
 var _rest_inverse: Basis
 var _grip_frame := Basis.IDENTITY
@@ -28,8 +30,8 @@ func setup(body: Node3D, rig: Skeleton3D) -> void:
 	var rest := body.global_transform.affine_inverse() * rig.global_transform * rig.get_bone_global_rest(_hips)
 	_rest_inverse = rest.basis.orthonormalized().transposed()
 	_chest = rig.find_bone("mixamorig_Spine2")
-	_shoulder = rig.find_bone("mixamorig_RightArm")
 	for side in ["Left", "Right"]:
+		_shoulders.append(rig.find_bone("mixamorig_" + side + "Arm"))
 		_arms.append(rig.find_bone("mixamorig_" + side + "Hand"))
 	active = false
 	influence = 0.0
@@ -57,18 +59,25 @@ func turn_basis() -> Basis:
 	return hips.basis.orthonormalized() * _rest_inverse
 
 
-## Posiciones relativas al hombro derecho. La misma referencia sirve al
-## correr, agacharse y rodar, incluso cuando el torso está invertido.
+## El balón describe un arco por delante del pecho, incluso al rodar o girar.
 func ball_grip(lift: float) -> Transform3D:
 	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
 	var chest := (to_body * _rig.get_bone_global_pose(_chest)).basis.orthonormalized()
 	var frame := Basis(-chest.x, chest.y, -chest.z)
-	var shoulder := to_body * _rig.get_bone_global_pose(_shoulder).origin
+	var left := _rig.get_bone_global_pose(_shoulders[0]).origin
+	var right := _rig.get_bone_global_pose(_shoulders[1]).origin
+	var blend := smoothstep(0.0, 1.0, hand_blend)
+	var shoulder := to_body * left.lerp(right, blend)
 	# Separar el balón de las costillas antes de levantarlo junto a la oreja.
 	var offset := Vector3(0.147, -0.228, -0.15).lerp(Vector3(0.173, 0.315, -0.067), lift)
 	offset += Vector3(0.065, 0.0, -0.18) * sin(PI * lift)
 	offset += Vector3(-0.07, 0.03, -0.43) * delivery
 	offset.y += 0.055 * sin(PI * delivery)
+	var side := 2.0 * blend - 1.0
+	var arc := 1.0 - side * side
+	offset.x *= side
+	offset.y = lerpf(offset.y, -0.13, arc)
+	offset.z = lerpf(offset.z, -0.40, arc)
 	var center := shoulder + frame * offset
 	center.y = maxf(center.y, roll_clearance)
 	return Transform3D(frame, center)
@@ -115,7 +124,11 @@ func _process_modification_with_delta(delta: float) -> void:
 		frame = grip.basis
 		_skin.global_transform = Transform3D(_body.global_basis.orthonormalized() * turn_basis() * _spin_basis, _body.to_global(center))
 	if _ball:
-		_ball_arm(to_rig, frame, center)
+		for i in 2:
+			# Las dos manos se apoyan en el centro. El brazo libre recupera su animación.
+			var contact := 1.0 - smoothstep(0.52, 0.94, absf(hand_blend - float(i)))
+			if contact > 0.0:
+				_ball_arm(i, contact, to_rig, frame, center)
 		return
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
@@ -132,23 +145,39 @@ func _process_modification_with_delta(delta: float) -> void:
 		_solve(_arms[i], to_rig * hand, to_rig.basis * frame * pole, to_rig.basis * frame, fingers, palm)
 
 
-## El antebrazo recoge el balón contra las costillas. Al armar el pase la
-## palma rota hacia delante y el codo se abre. El brazo izquierdo queda libre.
-func _ball_arm(to_rig: Transform3D, frame: Basis, center: Vector3) -> void:
-	var wrist := Vector3(0.192, -0.061, 0.033).slerp(Vector3(0.045, -0.086, 0.174), _lift)
-	var pole := Vector3(1.0, -0.21, 0.61).lerp(Vector3(0.9, -0.75, 0.7), _lift)
+## Reflejar solo las direcciones del agarre. La orientación de la mano
+## se reconstruye en _solve sin aplicar escala negativa al esqueleto.
+func _ball_arm(i: int, weight: float, to_rig: Transform3D, chest: Basis, center: Vector3) -> void:
+	var frame := Basis(-chest.x, chest.y, chest.z) if i == 0 else chest
+	var lift := _lift * smoothstep(0.0, 0.5, absf(hand_blend - 0.5))
+	var wrist := Vector3(0.192, -0.061, 0.033).slerp(Vector3(0.045, -0.086, 0.174), lift)
+	var pole := Vector3(1.0, -0.21, 0.61).lerp(Vector3(0.9, -0.75, 0.7), lift)
 	pole = pole.lerp(Vector3(0.7, -0.55, -0.9), delivery)
-	var fingers := Vector3(-0.24, -0.25, -1.0).slerp(Vector3(-0.10, 1.0, 0.0), _lift)
+	var fingers := Vector3(-0.24, -0.25, -1.0).slerp(Vector3(-0.10, 1.0, 0.0), lift)
 	var palm := -wrist
 	var hand := center + frame * wrist
 	if _follow > 0.0:
 		var reach := smoothstep(0.0, 0.105, 0.24 - _follow)
-		var shoulder := to_rig.affine_inverse() * _rig.get_bone_global_pose(_shoulder).origin
+		var shoulder := to_rig.affine_inverse() * _rig.get_bone_global_pose(_shoulders[i]).origin
 		hand = hand.lerp(shoulder + _aim * 0.59, reach)
 		hand.y += 0.11 * sin(PI * reach)
 		fingers = fingers.lerp(Vector3(-0.2, -0.35, -1.0), reach)
 		palm = palm.lerp(Vector3(-0.1, -0.2, -0.05), reach)
-	_solve(_arms[1], to_rig * hand, to_rig.basis * frame * pole, to_rig.basis * frame, fingers, palm)
+	var local_frame := to_rig.basis * frame
+	var wrist_id := _arms[i]
+	if weight >= 1.0:
+		_solve(wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
+		return
+
+	# Mezclar las rotaciones locales para mantener el largo de cada brazo.
+	var bones: Array[int] = [_shoulders[i], _rig.get_bone_parent(wrist_id), wrist_id]
+	var original: Array[Quaternion] = []
+	for bone in bones:
+		original.append(_rig.get_bone_pose_rotation(bone))
+	_solve(wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
+	for j in bones.size():
+		var target := _rig.get_bone_pose_rotation(bones[j])
+		_rig.set_bone_pose_rotation(bones[j], original[j].slerp(target, weight))
 
 
 func _solve(wrist: int, goal: Vector3, pole: Vector3, frame: Basis, finger_dir: Vector3, palm_dir: Vector3) -> void:

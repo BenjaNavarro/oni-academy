@@ -647,6 +647,10 @@ func _notification(what: int) -> void:
 		_carry.cancel_charge()
 
 func _input(event):
+	# Compartir la pulsación con la cámara, sin consumir el evento.
+	if movement_input.uses_device_input and event.is_action_pressed(&"bow"):
+		_carry.switch_ball_hand()
+
 	# DEBUG: K mata al personaje para probar el ragdoll.
 	if OS.is_debug_build() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_K:
 		print("[Ragdoll] K: matando (vitalidad máx. %.1f)" % vitality.max_vitality)
