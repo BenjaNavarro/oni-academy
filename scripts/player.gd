@@ -25,6 +25,7 @@ var _dive := DiveAction.new()
 ## Combate cuerpo a cuerpo: hombro adelantado, golpes, patadas y guardia.
 const MeleeController = preload("res://scripts/player/melee/melee_controller.gd")
 var _melee := MeleeController.new()
+var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new()
 @onready var _melee_pose := preload("res://scripts/player/animation/melee_pose.gd").new()
 ## IK de pies: apoyo en desniveles y orillas. Va después de los pasos de giro y
 ## antes del melee, para que la patada mande sobre la pierna que golpea.
@@ -528,11 +529,15 @@ func _setup_melee() -> void:
 	context.refund_stamina = func(amount: float) -> void: stamina = minf(stamina + amount, max_stamina)
 	context.take_damage = func(trauma: float) -> void: take_damage(trauma)
 	context.set_camera_side = _camera_controller.set_shoulder_side
+	context.rod_grip = _weapons.pose.rod_grip
 	_melee.setup(context)
 
 ## Puede golpear o guardar: en el suelo, consciente, en equilibrio y sin otra maniobra.
 func _can_melee() -> bool:
-	if not is_on_floor() or held_object or not vitality.is_conscious() or is_off_balance:
+	return is_on_floor() and _hands_free()
+
+func _hands_free() -> bool:
+	if held_object or not vitality.is_conscious() or is_off_balance:
 		return false
 	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_dashing
 		or is_dodging or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running)
@@ -591,11 +596,13 @@ func _ready():
 	_edge_slip.setup(self)
 	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
+	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
+	posture.posture_broken.connect(_carry.drop)
+	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee)
 	_setup_melee()
 	posture.posture_broken.connect(_dive.cancel_tackle)
 	posture.posture_broken.connect(_melee.cancel)
-	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
-	posture.posture_broken.connect(_carry.drop)
+	posture.posture_broken.connect(_weapons.cancel)
 
 	# DEBUG: Ver qué valores tiene REALMENTE al iniciar
 	print("=== VALORES INICIALES ===")
@@ -629,6 +636,7 @@ func _on_vitality_state_changed(new_state: int) -> void:
 		_tackle_pose.reset_pose()
 		_melee.cancel()
 		_melee_pose.reset_pose()
+		_weapons.select(&"unarmed")
 		_foot_ik.reset_pose()
 		_carry.drop()
 	if new_state != VitalityPool.State.DEAD:
@@ -649,6 +657,8 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_carry.cancel_charge()
+		if _weapons.equipped != &"unarmed":
+			_weapons.cancel()
 
 func _input(event):
 	# Compartir la pulsación con la cámara, sin consumir el evento.
@@ -682,6 +692,8 @@ func _on_action_pressed(action: StringName) -> void:
 	if action == &"attack" and is_diving and not held_object:
 		if vitality.is_conscious() and not is_off_balance:
 			_dive.start_tackle()
+		return
+	if _weapons.press(action, _hands_free() and not _beam.active, movement_input.get_move_vector()):
 		return
 	# Combate cuerpo a cuerpo. Con un objeto en las manos, attack sigue siendo el pase.
 	if action in [&"bow", &"block-aim", &"kick"] or (action == &"attack" and not held_object):
@@ -769,6 +781,7 @@ func _on_action_pressed(action: StringName) -> void:
 			_air_jump_requested = true
 
 func _on_action_released(action: StringName) -> void:
+	_weapons.release(action)
 	_carry.release(action)
 	_melee.release(action)
 	if is_hard_landing or is_ledge_hanging or is_ledge_climbing:
@@ -1340,7 +1353,7 @@ func handle_movement_logic(delta):
 		if bhop_speed_bonus > 0.0 and current_speed >= speed_run and forward_amount > bhop_forward_threshold_partial:
 			current_speed = minf(current_speed + bhop_speed_bonus, bhop_max_speed)
 		current_speed *= _slope_speed_multiplier()
-	current_speed *= _melee.speed_factor()
+	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * _weapons.pose.aim)
 	if _beam.active and is_on_floor() and velocity.y <= 0.0 and not (is_crouching or is_prone):
 		velocity = _beam.guide(self, direction, minf(beam_speed, current_speed), delta)
 	else:
@@ -1714,6 +1727,9 @@ func update_animation_parameters(delta: float):
 	if is_tackling or _tackle_pose.active:
 		var landing_time := _time_until_landing(_tackle_pose.LANDING_WINDOW) if is_tackling else 0.0
 		_tackle_pose.update_pose(delta, is_tackling, _dive.tackle_connected, landing_time)
+	if held_object:
+		_weapons.select(&"unarmed")
+	_weapons.tick(delta, _hands_free() and not _beam.active, orbit_camera_active)
 	_melee_pose.update_pose(delta, _melee)
 	_foot_ik.update_ground(_feet_can_plant())
 	_edge_slip.update(delta, not _beam.active and _foot_ik.probed and not _foot_ik.supported.has(true))

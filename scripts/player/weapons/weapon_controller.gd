@@ -1,0 +1,181 @@
+extends RefCounted
+## Selección rápida para el mapa de pruebas. La entrada solo pide disparar,
+## las consultas de colisión se resuelven en el siguiente paso de física.
+
+const Pose = preload("res://scripts/player/animation/weapon_pose.gd")
+const Melee = preload("res://scripts/player/melee/melee_controller.gd")
+const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
+const Shot = preload("res://scripts/player/weapons/shot_effect.gd")
+const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff"]
+const GUNS := {
+	&"pistol": {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, "impulse": 3.0},
+	&"rifle": {"capacity": 5, "interval": 0.68, "reload": 1.55, "damage": 38.0, "impulse": 6.0},
+}
+const RANGE := 100.0
+
+var equipped: StringName = &"unarmed"
+var ammo := {}
+var pose: Pose
+var reload_left := 0.0
+var cooldown := 0.0
+var _last_gun: StringName
+var hit_flash := 0.0
+var _body: CharacterBody3D
+var _camera: Camera3D
+var _melee: Melee
+var _fire_requested := false
+var _aim_held := false
+var _arm: SpringArm3D
+var _arm_length: float
+
+
+func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: SpringArm3D, melee: Melee) -> void:
+	_body = body
+	_camera = camera
+	_arm = arm
+	_arm_length = arm.spring_length
+	_melee = melee
+	pose = Pose.new()
+	pose.setup(body, rig, melee.strike)
+	for gun in GUNS:
+		ammo[gun] = GUNS[gun].capacity
+
+
+func select(slot: StringName) -> void:
+	if equipped == slot:
+		return
+	cancel()
+	_melee.cancel_strike()
+	_melee.guard.break_guard()
+	equipped = slot
+	pose.weapon = slot
+	pose.model.build(slot)
+
+
+func cancel() -> void:
+	_fire_requested = false
+	_aim_held = false
+	reload_left = 0.0
+	hit_flash = 0.0
+	pose.aim = 0.0
+	pose.recoil = 0.0
+	pose.reload_blend = 0.0
+	pose.block = 0.0
+	pose.set_drawn(false)
+	_arm.spring_length = _arm_length
+
+
+func press(action: StringName, allowed: bool, move: Vector2) -> bool:
+	if action in SLOTS:
+		if not _melee.is_busy and (action == &"unarmed" or allowed):
+			select(action)
+		return true
+	if equipped == &"unarmed":
+		return false
+	if action == &"bow":
+		return _melee.is_busy or reload_left > 0.0
+	if action == &"kick":
+		return cooldown > 0.0 or reload_left > 0.0 or _fire_requested
+	if equipped not in GUNS:
+		if action != &"attack":
+			return false
+		if allowed:
+			var kind := Catalog.Kind.BATON if equipped == &"baton" else Catalog.Kind.STAFF
+			_melee.press(action, move, false, kind)
+		return true
+	var ready := allowed and not _melee.is_busy and reload_left <= 0.0
+	match action:
+		&"block-aim":
+			_aim_held = allowed
+		&"attack":
+			if ready and cooldown <= 0.0 and ammo[equipped] > 0:
+				_fire_requested = true
+		&"reload-grab":
+			if ready and not _fire_requested and ammo[equipped] < GUNS[equipped].capacity:
+				reload_left = GUNS[equipped].reload
+		_:
+			return false
+	return true
+
+
+func release(action: StringName) -> void:
+	if action == &"block-aim":
+		_aim_held = false
+
+
+func tick(delta: float, allowed: bool, orbit: bool) -> void:
+	cooldown = maxf(0.0, cooldown - delta)
+	hit_flash = maxf(0.0, hit_flash - delta)
+	if equipped == &"unarmed":
+		return
+	if not allowed or _melee.stagger_left > 0.0:
+		cancel()
+		return
+	pose.side = _melee.lead_side
+	pose.set_drawn(true)
+	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, 9.0 * delta)
+	if equipped not in GUNS:
+		return
+	var gun: Dictionary = GUNS[equipped]
+	if reload_left > 0.0:
+		reload_left = maxf(0.0, reload_left - delta)
+		pose.reload_blend = sin(PI * reload_left / gun.reload)
+		if reload_left == 0.0:
+			ammo[equipped] = gun.capacity
+	var ready := not orbit and not _melee.is_busy and reload_left <= 0.0
+	pose.aim = move_toward(pose.aim, 1.0 if _aim_held and ready else 0.0, delta * 6.0)
+	_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
+	# Primero sale el disparo, después sube el cañón.
+	var elapsed := float(gun.interval) - cooldown
+	pose.recoil = smoothstep(0.018, 0.065, elapsed) * (1.0 - smoothstep(0.065, 0.22, elapsed)) if _last_gun == equipped else 0.0
+	if orbit:
+		pose.aim_point = Vector3.FORWARD * RANGE
+	else:
+		var origin := _camera.global_position
+		var end := origin - _camera.global_basis.z.normalized() * RANGE
+		var sight := _ray(origin, end)
+		pose.aim_point = _body.to_local(sight.get("position", end))
+		# Una cámara al volver de la órbita puede mirar detrás del hombro.
+		if pose.aim_point.z >= 0.0:
+			pose.aim_point = Vector3.FORWARD * RANGE
+			ready = false
+	if _fire_requested and ready:
+		_fire(gun)
+	_fire_requested = false
+
+
+func _ray(from: Vector3, to: Vector3) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(from, to, _body.collision_mask | 2, [_body.get_rid()])
+	query.hit_from_inside = true
+	return _body.get_world_3d().direct_space_state.intersect_ray(query)
+
+
+func _fire(gun: Dictionary) -> void:
+	ammo[equipped] -= 1
+	cooldown = gun.interval
+	_last_gun = equipped
+	var muzzle := _body.to_global(pose.firearm_grip() * pose.model.muzzle)
+	var chest := _body.to_global(pose.chest())
+	var point := _body.to_global(pose.aim_point)
+	# La cámara puede ver por encima del obstáculo, o el cañón atravesarlo.
+	# Comprobar el tramo interior antes de trazar desde la boca del arma.
+	var hit := _ray(chest, muzzle)
+	if not hit.is_empty():
+		muzzle = chest
+	elif (point - muzzle).dot(-_body.global_basis.z) > 0.0:
+		hit = _ray(muzzle, point + muzzle.direction_to(point) * 0.02)
+	else:
+		muzzle = chest
+		hit = _ray(chest, point + chest.direction_to(point) * 0.02)
+	if not hit.is_empty():
+		point = hit.position
+		var target: Node3D = hit.collider
+		if target.has_method(&"take_damage"):
+			target.take_damage(0.0, gun.damage)
+			hit_flash = 0.14
+		if target is RigidBody3D:
+			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)
+			hit_flash = 0.14
+	var effect := Shot.new()
+	_body.add_child(effect)
+	effect.play_shot(muzzle, point, not hit.is_empty(), equipped == &"rifle")

@@ -7,7 +7,7 @@ extends RefCounted
 ## golpea hacia abajo; retroceder golpea hacia arriba (uppercut). Sin dirección el
 ## golpe es recto, y corriendo hacia adelante es una estocada.
 
-enum Kind { PUNCH, KICK }
+enum Kind { PUNCH, KICK, BATON, STAFF }
 ## Sentido en que viaja el golpe, visto desde el personaje (izquierda = su izquierda).
 enum Cut { STRAIGHT, UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT, THRUST }
 
@@ -16,6 +16,20 @@ const MOVE_DEADZONE := 0.35
 ## Valores de partida de cada tipo de golpe. Distancias en metros para un personaje
 ## de escala 1; el controlador las multiplica por la escala real.
 const _BASE := {
+	Kind.BATON: {
+		"windup": 0.15, "active": 0.19, "recover": 0.24,
+		"stamina": 7.0, "trauma": 12.0, "posture": 21.0,
+		"knockback": 2.0, "hitstun": 0.26,
+		"reach": 0.80, "radius": 0.12,
+		"lunge_speed": 0.0, "lunge_time": 0.0,
+	},
+	Kind.STAFF: {
+		"windup": 0.26, "active": 0.25, "recover": 0.40,
+		"stamina": 12.0, "trauma": 17.0, "posture": 35.0,
+		"knockback": 3.8, "hitstun": 0.34,
+		"reach": 1.44, "radius": 0.14,
+		"lunge_speed": 0.0, "lunge_time": 0.0,
+	},
 	Kind.PUNCH: {
 		"windup": 0.16, "active": 0.10, "recover": 0.26,
 		"stamina": 5.0, "trauma": 7.0, "posture": 14.0,
@@ -84,7 +98,11 @@ static func classify(move: Vector2, running: bool) -> int:
 ## Técnica completa (diccionario con claves de texto) para un tipo y una dirección.
 static func technique(kind: int, cut: int) -> Dictionary:
 	var result: Dictionary = _BASE[kind].duplicate()
-	var cuts: Dictionary = _PUNCH_CUTS if kind == Kind.PUNCH else _KICK_CUTS
+	var cuts: Dictionary = {}
+	if kind == Kind.PUNCH:
+		cuts = _PUNCH_CUTS
+	elif kind == Kind.KICK:
+		cuts = _KICK_CUTS
 	var tweak: Dictionary = cuts.get(cut, {})
 	for key in tweak:
 		if key == "mul":

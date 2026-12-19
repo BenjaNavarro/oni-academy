@@ -13,6 +13,26 @@ Las mecánicas actuales incluyen:
 
 La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
 
+## Prueba de armas
+
+Pulsa **F5**, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
+
+| Tecla | Equipo | Manos | Clic izquierdo | Clic derecho |
+| --- | --- | --- | --- | --- |
+| 1 | Pistola | Una | Disparar, 10 cartuchos | Apuntar |
+| 2 | Rifle semiautomático | Dos | Disparar, 5 cartuchos | Apuntar |
+| 3 | Vara corta | Una | Barrido rápido, 7 de estamina base | Guardia |
+| 4 | Vara larga | Dos | Barrido de mayor alcance, 12 de estamina base | Guardia |
+| 0 | Sin arma | Libres | Puño o amague | Guardia |
+
+**Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **E** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. El personaje libera las manos temporalmente para rodar, trepar y equilibrarse sobre vigas.
+
+Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas y empujan objetos físicos.
+
+Con una vara, basta un clic para completar un golpe. **A** y **D** invierten el barrido respecto al movimiento lateral. Se conservan los bloqueos y desvíos del combate a puño limpio. El golpe causa trauma y pérdida de postura, y solo puede alcanzar una vez a cada objetivo durante el barrido.
+
+Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), las varas en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y los agarres en [weapon_pose.gd](scripts/player/animation/weapon_pose.gd). Después de importar el proyecto, ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_weapons.gd`.
+
 ## Agarre y lanzamiento
 
 En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **E** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás.
@@ -34,7 +54,7 @@ Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero
 
 ## Combate cuerpo a cuerpo
 
-Por ahora solo con las manos y los pies. La lógica está en [`scripts/player/melee/`](scripts/player/melee/) y la pose en [`melee_pose.gd`](scripts/player/animation/melee_pose.gd). Con un objeto en las manos, el clic izquierdo sigue siendo el pase.
+Con **0** vuelves al combate con las manos y los pies. La lógica está en [`scripts/player/melee/`](scripts/player/melee/) y la pose en [`melee_pose.gd`](scripts/player/animation/melee_pose.gd). Con un objeto en las manos, el clic izquierdo sigue siendo el pase.
 
 | Control | Acción |
 | --- | --- |

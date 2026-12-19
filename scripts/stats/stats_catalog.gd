@@ -60,6 +60,7 @@ const _ACTIONS := [
 	[&"wall_jump", &"parkour", &"fuerza"],
 	[&"climb", &"parkour", &"fuerza"],
 	[&"ledge_hang", &"parkour", &"fuerza"],
+	[&"melee_weapon", &"cuerpo_a_cuerpo", &"fuerza"],
 	[&"melee_punch", &"cuerpo_a_cuerpo", &"fuerza"],
 	[&"melee_kick", &"cuerpo_a_cuerpo", &"agilidad"],
 	[&"melee_block", &"cuerpo_a_cuerpo", &"resistencia"],

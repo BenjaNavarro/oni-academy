@@ -1,5 +1,5 @@
 extends RefCounted
-## Combate cuerpo a cuerpo de un personaje, por ahora con las manos y los pies.
+## Combate cuerpo a cuerpo de un personaje, con manos, pies y varas.
 ##
 ## - bow: cambia el hombro adelantado y el lado de la cámara.
 ## - attack: puñetazo direccional. Un toque rápido es un amague, que no golpea.
@@ -51,6 +51,8 @@ const FRONT_COS := 0.15
 ## Lo que el controlador necesita del personaje que lo usa.
 class Context extends RefCounted:
 	var body: CharacterBody3D
+	## Transformación global de la empuñadura en la fase activa.
+	var rod_grip: Callable
 	var posture: PosturePool
 	## (costo: float, accion: StringName) -> bool
 	var spend_stamina: Callable
@@ -104,6 +106,7 @@ var _buffered_kind := -1
 var _buffer_left := 0.0
 var _lunge_total := 0.0
 var _sweep_shape := SphereShape3D.new()
+var _rod_shape := CapsuleShape3D.new()
 
 
 func setup(context: Context) -> void:
@@ -115,7 +118,7 @@ func setup(context: Context) -> void:
 # =============================================================================
 
 ## Devuelve verdadero si la acción era de combate (aunque no se pudiera ejecutar).
-func press(action: StringName, move: Vector2, running: bool) -> bool:
+func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kind.PUNCH) -> bool:
 	match action:
 		&"bow":
 			_swap_shoulder()
@@ -124,7 +127,7 @@ func press(action: StringName, move: Vector2, running: bool) -> bool:
 				and _ctx.spend_stamina.call(PARRY_STAMINA, &"melee_block")
 			guard.press(can_parry)
 		&"attack":
-			_request(Catalog.Kind.PUNCH, move, running)
+			_request(kind, move, running)
 		&"kick":
 			_request(Catalog.Kind.KICK, move, running)
 		_:
@@ -167,11 +170,19 @@ func _request(kind: int, move: Vector2, running: bool) -> void:
 
 func _start(kind: int, move: Vector2, running: bool) -> void:
 	var cut := Catalog.classify(move, running)
+	var rod := kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	if rod:
+		var travel := Catalog.travel_sign(cut)
+		if travel == 0:
+			travel = -lead_side
+		cut = Catalog.Cut.LEFT if travel < 0 else Catalog.Cut.RIGHT
 	var tech := Catalog.technique(kind, cut)
 	var action_id: StringName = &"melee_punch" if kind == Catalog.Kind.PUNCH else &"melee_kick"
+	if rod:
+		action_id = &"melee_weapon"
 	if not _ctx.spend_stamina.call(float(tech["stamina"]), action_id):
 		return
-	var side := Catalog.limb_side(kind, cut, lead_side, _alternate)
+	var side := lead_side if rod else Catalog.limb_side(kind, cut, lead_side, _alternate)
 	if Catalog.travel_sign(cut) == 0:
 		_alternate += 1
 	var windup_scale := RIPOSTE_WINDUP if riposte_left > 0.0 else 1.0
@@ -278,12 +289,21 @@ func _sweep() -> void:
 	var forward := _forward()
 	var reach := float(strike.tech["reach"]) * unit
 	var radius := float(strike.tech["radius"]) * unit
-	_sweep_shape.radius = radius
-	var origin := body.global_position + Vector3.UP * (float(strike.tech["height"]) * unit) \
-		+ forward * (reach - radius)
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = _sweep_shape
-	query.transform = Transform3D(Basis.IDENTITY, origin)
+	if strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
+		# El eje largo de la cápsula (+Y) sigue el eje de la vara (-Z).
+		var grip: Transform3D = _ctx.rod_grip.call(strike)
+		_rod_shape.radius = radius
+		_rod_shape.height = reach + 2.0 * radius
+		query.shape = _rod_shape
+		query.transform = Transform3D(grip.basis.orthonormalized() * Basis(Vector3.RIGHT, -PI / 2.0),
+			grip.origin - grip.basis.z.normalized() * reach * 0.5)
+	else:
+		_sweep_shape.radius = radius
+		var origin := body.global_position + Vector3.UP * (float(strike.tech["height"]) * unit) \
+			+ forward * (reach - radius)
+		query.shape = _sweep_shape
+		query.transform = Transform3D(Basis.IDENTITY, origin)
 	# Los balones están en su propia capa y también se pueden patear.
 	query.collision_mask = body.collision_mask | (1 << 1)
 	query.exclude = [body.get_rid()]
@@ -303,6 +323,8 @@ func _sweep() -> void:
 			strike.hit_targets.append(target)
 			var result: int = target.receive_melee_hit(_make_hit(direction))
 			hit_landed.emit(target, result)
+			if not strike.is_busy():
+				return
 		elif target is RigidBody3D:
 			strike.hit_targets.append(target)
 			_push_body(target as RigidBody3D, direction)

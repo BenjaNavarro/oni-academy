@@ -1,4 +1,5 @@
 extends SkeletonModifier3D
+const ArmIK = preload("res://scripts/player/animation/arm_ik.gd")
 ## Ajusta solo los brazos tras la animación normal. Las piernas siguen el clip actual.
 var roll_clearance := 0.0
 var delivery := 0.0
@@ -142,11 +143,11 @@ func _process_modification_with_delta(delta: float) -> void:
 		var pole := Vector3(0.58 * side, -0.96, 0.32)
 		var fingers := Vector3(-0.13 * side, 0.20, -1.0)
 		var palm := Vector3(-side, 0.24, 0.0)
-		_solve(_arms[i], to_rig * hand, to_rig.basis * frame * pole, to_rig.basis * frame, fingers, palm)
+		ArmIK.solve(_rig, _arms[i], to_rig * hand, to_rig.basis * frame * pole, to_rig.basis * frame, fingers, palm)
 
 
 ## Reflejar solo las direcciones del agarre. La orientación de la mano
-## se reconstruye en _solve sin aplicar escala negativa al esqueleto.
+## se reconstruye en ArmIK sin aplicar escala negativa al esqueleto.
 func _ball_arm(i: int, weight: float, to_rig: Transform3D, chest: Basis, center: Vector3) -> void:
 	var frame := Basis(-chest.x, chest.y, chest.z) if i == 0 else chest
 	var lift := _lift * smoothstep(0.0, 0.5, absf(hand_blend - 0.5))
@@ -166,7 +167,7 @@ func _ball_arm(i: int, weight: float, to_rig: Transform3D, chest: Basis, center:
 	var local_frame := to_rig.basis * frame
 	var wrist_id := _arms[i]
 	if weight >= 1.0:
-		_solve(wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
+		ArmIK.solve(_rig, wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
 		return
 
 	# Mezclar las rotaciones locales para mantener el largo de cada brazo.
@@ -174,39 +175,7 @@ func _ball_arm(i: int, weight: float, to_rig: Transform3D, chest: Basis, center:
 	var original: Array[Quaternion] = []
 	for bone in bones:
 		original.append(_rig.get_bone_pose_rotation(bone))
-	_solve(wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
+	ArmIK.solve(_rig, wrist_id, to_rig * hand, local_frame * pole, local_frame, fingers, palm)
 	for j in bones.size():
 		var target := _rig.get_bone_pose_rotation(bones[j])
 		_rig.set_bone_pose_rotation(bones[j], original[j].slerp(target, weight))
-
-
-func _solve(wrist: int, goal: Vector3, pole: Vector3, frame: Basis, finger_dir: Vector3, palm_dir: Vector3) -> void:
-	if wrist < 0:
-		return
-	var elbow := _rig.get_bone_parent(wrist)
-	var shoulder := _rig.get_bone_parent(elbow)
-	var arm := _rig.get_bone_global_pose(shoulder)
-	var forearm := _rig.get_bone_global_pose(elbow)
-	var hand := _rig.get_bone_global_pose(wrist)
-	var a := arm.origin.distance_to(forearm.origin)
-	var b := forearm.origin.distance_to(hand.origin)
-	var axis := arm.origin.direction_to(goal)
-	if axis.is_zero_approx():
-		return
-	var d := clampf(arm.origin.distance_to(goal), absf(a - b) + 0.001, a + b - 0.001)
-	var along := (a * a - b * b + d * d) / (2.0 * d)
-	var bend := pole.slide(axis).normalized()
-	var joint := arm.origin + axis * along + bend * sqrt(maxf(0.0, a * a - along * along))
-	arm.basis = Basis(Quaternion(arm.origin.direction_to(forearm.origin), arm.origin.direction_to(joint))) * arm.basis
-	_rig.set_bone_global_pose(shoulder, arm)
-	forearm = _rig.get_bone_global_pose(elbow)
-	hand = _rig.get_bone_global_pose(wrist)
-	var desired := forearm.origin.direction_to(arm.origin + axis * d)
-	forearm.basis = Basis(Quaternion(forearm.origin.direction_to(hand.origin), desired)) * forearm.basis
-	_rig.set_bone_global_pose(elbow, forearm)
-	hand = _rig.get_bone_global_pose(wrist)
-	# En este rig +Y apunta a los dedos y +Z a la palma.
-	var fingers := (frame * finger_dir).normalized()
-	var palm := (frame * palm_dir).slide(fingers).normalized()
-	hand.basis = Basis(fingers.cross(palm), fingers, palm).scaled(hand.basis.get_scale())
-	_rig.set_bone_global_pose(wrist, hand)
