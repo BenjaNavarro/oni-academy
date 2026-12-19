@@ -24,6 +24,11 @@ class_name CharacterProfile
 
 # Postura
 @export var max_posture: float = 100.0
+
+# Inventario
+@export var carry_capacity: float = 25.0
+## Objetos iniciales (id -> cantidad). Vacío = los del Player.
+@export var starting_items: Dictionary = {}
 ## Nivel inicial por atributo (id -> nivel), p. ej. { &"acrobacias": 40.0 }.
 ## Los atributos omitidos parten de 0. Ver scripts/stats/stats_catalog.gd.
 @export var attribute_levels: Dictionary = {}

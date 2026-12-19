@@ -78,6 +78,10 @@ func posture_max_multiplier() -> float:
 	return 1.0 + Catalog.POSTURE_MAX_BONUS * efficiency(&"fuerza")
 
 
+func carry_capacity_multiplier() -> float:
+	return 1.0 + Catalog.CARRY_CAPACITY_BONUS * efficiency(&"fuerza")
+
+
 func posture_recovery_multiplier() -> float:
 	return 1.0 + Catalog.POSTURE_RECOVERY_BONUS * efficiency(&"agilidad")
 

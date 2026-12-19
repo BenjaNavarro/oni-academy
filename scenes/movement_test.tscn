@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://scripts/throw_hint.gd" id="5_throw_hint"]
 
 [ext_resource type="PackedScene" path="res://scenes/practice_target.tscn" id="6_target"]
+[ext_resource type="Script" path="res://scripts/inventory_panel.gd" id="7_inventory"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
 sky_top_color = Color(0.18, 0.29, 0.43, 1)
@@ -480,6 +481,12 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("5_throw_hint")
+
+[node name="InventoryPanel" type="Control" parent="Instructions"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("7_inventory")
 
 [node name="PauseController" type="CanvasLayer" parent="."]
 script = ExtResource("2_pause")

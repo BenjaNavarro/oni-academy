@@ -6,6 +6,7 @@ const Pose = preload("res://scripts/player/animation/weapon_pose.gd")
 const Melee = preload("res://scripts/player/melee/melee_controller.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Shot = preload("res://scripts/player/weapons/shot_effect.gd")
+const Inventory = preload("res://scripts/inventory/inventory.gd")
 const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff"]
 const GUNS := {
 	&"pistol": {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, "impulse": 3.0},
@@ -27,9 +28,13 @@ var _fire_requested := false
 var _aim_held := false
 var _arm: SpringArm3D
 var _arm_length: float
+var _inventory: Inventory
 
 
-func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: SpringArm3D, melee: Melee) -> void:
+func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: SpringArm3D, melee: Melee, inventory: Inventory = null) -> void:
+	_inventory = inventory
+	if inventory:
+		inventory.changed.connect(_on_inventory_changed)
 	_body = body
 	_camera = camera
 	_arm = arm
@@ -52,6 +57,16 @@ func select(slot: StringName) -> void:
 	pose.model.build(slot)
 
 
+## Sin inventario, todas las armas están disponibles.
+func owns(slot: StringName) -> bool:
+	return slot == &"unarmed" or _inventory == null or _inventory.has(slot)
+
+
+func _on_inventory_changed() -> void:
+	if not owns(equipped):
+		select(&"unarmed")
+
+
 func cancel() -> void:
 	_fire_requested = false
 	_aim_held = false
@@ -67,7 +82,7 @@ func cancel() -> void:
 
 func press(action: StringName, allowed: bool, move: Vector2) -> bool:
 	if action in SLOTS:
-		if not _melee.is_busy and (action == &"unarmed" or allowed):
+		if not _melee.is_busy and (action == &"unarmed" or (allowed and owns(action))):
 			select(action)
 		return true
 	if equipped == &"unarmed":

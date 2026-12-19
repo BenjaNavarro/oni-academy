@@ -33,6 +33,21 @@ Con una vara, basta un clic para completar un golpe. **A** y **D** invierten el 
 
 Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), las varas en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y los agarres en [weapon_pose.gd](scripts/player/animation/weapon_pose.gd). Después de importar el proyecto, ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_weapons.gd`.
 
+## Inventario
+
+El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de F5, la esquina inferior izquierda muestra la carga y **Tab** despliega la lista con el peso de cada objeto.
+
+| Objeto | Peso |
+| --- | --- |
+| Pistola | 0,9 kg |
+| Rifle semiautomático | 3,8 kg |
+| Vara corta | 0,6 kg |
+| Vara larga | 1,8 kg |
+
+La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Por ahora la carga solo se muestra: todavía no afecta a la movilidad ni a la estamina. Los objetos que se recogen con **E** se llevan en las manos y no cuentan.
+
+Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catalog.gd) y las reglas en [inventory.gd](scripts/inventory/inventory.gd). La capacidad y los objetos iniciales se ajustan en el grupo *Inventario* del Player o en un `CharacterProfile`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_inventory.gd`.
+
 ## Agarre y lanzamiento
 
 En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **E** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás.

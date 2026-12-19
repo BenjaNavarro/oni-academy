@@ -27,6 +27,8 @@ const WAKE_RATIO_MENTALITY_BONUS := 0.3
 ## Fuerza aumenta la postura máxima; Agilidad acelera su recuperación.
 const POSTURE_MAX_BONUS := 0.3
 const POSTURE_RECOVERY_BONUS := 0.5
+## Fuerza aumenta la carga que se lleva sin sobrecarga.
+const CARRY_CAPACITY_BONUS := 0.6
 ## Acrobacias reduce el daño y la pérdida de postura por caídas.
 const FALL_DAMAGE_REDUCTION := 0.5
 

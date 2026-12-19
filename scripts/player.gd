@@ -26,6 +26,10 @@ var _dive := DiveAction.new()
 const MeleeController = preload("res://scripts/player/melee/melee_controller.gd")
 var _melee := MeleeController.new()
 var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new()
+## Objetos que lleva el personaje y su peso. Las armas solo se equipan si están aquí.
+const Inventory = preload("res://scripts/inventory/inventory.gd")
+var inventory := Inventory.new()
+var _base_carry_capacity := 25.0
 @onready var _melee_pose := preload("res://scripts/player/animation/melee_pose.gd").new()
 ## IK de pies: apoyo en desniveles y orillas. Va después de los pasos de giro y
 ## antes del melee, para que la patada mande sobre la pierna que golpea.
@@ -70,6 +74,13 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export var profile: CharacterProfile
 ## Fuente de entrada de movimiento. Vacía = teclado (PlayerInput).
 @export var movement_input: MovementInput
+
+@export_group("Inventario")
+## Kilogramos que se cargan sin sobrecarga, antes del bonus de Fuerza.
+@export_range(1.0, 200.0, 0.5, "suffix:kg") var carry_capacity: float = 25.0
+## Objetos iniciales (id -> cantidad). Ver scripts/inventory/item_catalog.gd.
+@export var starting_items: Dictionary = {&"pistol": 1, &"rifle": 1, &"baton": 1, &"staff": 1}
+@export_group("")
 
 # --- ESTADÍSTICAS BASE ---
 @export var speed_base = 2.5
@@ -561,6 +572,7 @@ func _apply_stats() -> void:
 	vitality.wake_ratio = stats.wake_ratio()
 	vitality.set_max(_base_max_vitality * stats.vitality_multiplier())
 	posture.set_max(_base_max_posture * stats.posture_max_multiplier())
+	inventory.capacity = _base_carry_capacity * stats.carry_capacity_multiplier()
 
 func _is_running_for_stamina_recovery() -> bool:
 	if is_dashing or is_diving or is_prone or is_sliding or is_rolling or is_ledge_hanging or is_ledge_climbing or is_hard_landing:
@@ -598,7 +610,7 @@ func _ready():
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
 	posture.posture_broken.connect(_carry.drop)
-	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee)
+	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee, inventory)
 	_setup_melee()
 	posture.posture_broken.connect(_dive.cancel_tackle)
 	posture.posture_broken.connect(_melee.cancel)
@@ -617,7 +629,13 @@ func _ready():
 		max_stamina = profile.max_stamina
 		max_vitality = profile.max_vitality
 		max_posture = profile.max_posture
+		carry_capacity = profile.carry_capacity
+		if not profile.starting_items.is_empty():
+			starting_items = profile.starting_items
 	_base_max_stamina = max_stamina
+	_base_carry_capacity = carry_capacity
+	for id in starting_items:
+		inventory.add(id, int(starting_items[id]))
 	_base_max_vitality = max_vitality
 	_base_max_posture = max_posture
 	stats = CharacterStats.new(profile.attribute_levels if profile else {})
