@@ -44,6 +44,8 @@ El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo 
 | Vara corta | 0,6 kg |
 | Vara larga | 1,8 kg |
 
+Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. El lanzamiento está en [weapon_pickup.gd](scripts/inventory/weapon_pickup.gd).
+
 La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Por ahora la carga solo se muestra: todavía no afecta a la movilidad ni a la estamina. Los objetos que se recogen con **E** se llevan en las manos y no cuentan.
 
 Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catalog.gd) y las reglas en [inventory.gd](scripts/inventory/inventory.gd). La capacidad y los objetos iniciales se ajustan en el grupo *Inventario* del Player o en un `CharacterProfile`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_inventory.gd`.

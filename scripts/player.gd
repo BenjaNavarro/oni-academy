@@ -29,6 +29,7 @@ var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new
 ## Objetos que lleva el personaje y su peso. Las armas solo se equipan si están aquí.
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 var inventory := Inventory.new()
+const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
 var _base_carry_capacity := 25.0
 @onready var _melee_pose := preload("res://scripts/player/animation/melee_pose.gd").new()
 ## IK de pies: apoyo en desniveles y orillas. Va después de los pasos de giro y
@@ -543,6 +544,37 @@ func _setup_melee() -> void:
 	context.rod_grip = _weapons.pose.rod_grip
 	_melee.setup(context)
 
+## Lanza el arma desde la mano. Sigue el mismo costo y alcance que los objetos.
+func _throw_weapon(weapon: StringName, from: Transform3D, power: float) -> void:
+	if inventory.remove(weapon) == 0:
+		return
+	var item := WeaponPickup.create(weapon)
+	var cost := (5.0 + 0.7 * item.mass) * power
+	# Con la estamina agotada aún se puede soltar el arma con un tiro corto.
+	if cost > 0.0 and not _spend_stamina(cost, &"throw_object"):
+		power = 0.0
+	var speed := lerpf(6.0, 15.0, power) * (1.0 + 0.30 * stats.efficiency(&"fuerza"))
+	speed /= sqrt(1.0 + 0.20 * maxf(item.mass - 0.6, 0.0))
+	get_parent().add_child(item)
+	item.global_transform = from.orthonormalized()
+	var view := -player_camera.global_basis.z.normalized()
+	var end := player_camera.global_position + view * 18.0
+	var ray := PhysicsRayQueryParameters3D.create(player_camera.global_position, end, collision_mask | 2, [get_rid(), item.get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if not hit.is_empty() and (hit.position - from.origin).dot(view) > 0.5:
+		end = hit.position
+	var aim := from.origin.direction_to(end)
+	# Las varas giran de punta a punta; las armas de fuego, más despacio.
+	var spin := global_basis.x.normalized() * (-11.0 if weapon in [&"baton", &"staff"] else -6.0)
+	item.launch(self, aim * speed + velocity, spin)
+
+## Las armas sueltas vuelven al inventario si queda sitio en su pila.
+func _stow_item(body: RigidBody3D) -> bool:
+	if not body is WeaponPickup or inventory.add(body.item_id) == 0:
+		return false
+	body.queue_free()
+	return true
+
 ## Puede golpear o guardar: en el suelo, consciente, en equilibrio y sin otra maniobra.
 func _can_melee() -> bool:
 	return is_on_floor() and _hands_free()
@@ -611,6 +643,8 @@ func _ready():
 	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
 	posture.posture_broken.connect(_carry.drop)
 	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee, inventory)
+	_weapons.thrown.connect(_throw_weapon)
+	_carry.stow = _stow_item
 	_setup_melee()
 	posture.posture_broken.connect(_dive.cancel_tackle)
 	posture.posture_broken.connect(_melee.cancel)

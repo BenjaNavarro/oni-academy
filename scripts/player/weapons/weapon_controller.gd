@@ -13,6 +13,11 @@ const GUNS := {
 	&"rifle": {"capacity": 5, "interval": 0.68, "reload": 1.55, "damage": 38.0, "impulse": 6.0},
 }
 const RANGE := 100.0
+## Segundos para cargar el lanzamiento al máximo.
+const THROW_CHARGE_TIME := 0.7
+
+## El arma sale de las manos. Player la retira del inventario y la lanza.
+signal thrown(weapon: StringName, from: Transform3D, power: float)
 
 var equipped: StringName = &"unarmed"
 var ammo := {}
@@ -21,6 +26,9 @@ var reload_left := 0.0
 var cooldown := 0.0
 var _last_gun: StringName
 var hit_flash := 0.0
+## Carga 0..1 del lanzamiento; negativa si no se está preparando.
+var throw_charge := -1.0
+var _throw_released := false
 var _body: CharacterBody3D
 var _camera: Camera3D
 var _melee: Melee
@@ -70,6 +78,8 @@ func _on_inventory_changed() -> void:
 func cancel() -> void:
 	_fire_requested = false
 	_aim_held = false
+	throw_charge = -1.0
+	_throw_released = false
 	reload_left = 0.0
 	hit_flash = 0.0
 	pose.aim = 0.0
@@ -87,6 +97,15 @@ func press(action: StringName, allowed: bool, move: Vector2) -> bool:
 		return true
 	if equipped == &"unarmed":
 		return false
+	if action == &"throw_object":
+		if allowed and throw_charge < 0.0 and not _melee.is_busy and reload_left <= 0.0 and not _fire_requested:
+			throw_charge = 0.0
+			_throw_released = false
+			_aim_held = false
+		return true
+	# Preparando el lanzamiento, el resto de acciones del arma esperan.
+	if throw_charge >= 0.0 and action in [&"attack", &"block-aim", &"reload-grab", &"bow", &"kick"]:
+		return true
 	if action == &"bow":
 		return _melee.is_busy or reload_left > 0.0
 	if action == &"kick":
@@ -114,6 +133,8 @@ func press(action: StringName, allowed: bool, move: Vector2) -> bool:
 
 
 func release(action: StringName) -> void:
+	if action == &"throw_object" and throw_charge >= 0.0:
+		_throw_released = true
 	if action == &"block-aim":
 		_aim_held = false
 
@@ -129,6 +150,17 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 	pose.side = _melee.lead_side
 	pose.set_drawn(true)
 	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, 9.0 * delta)
+	if throw_charge >= 0.0:
+		throw_charge = minf(1.0, throw_charge + delta / THROW_CHARGE_TIME)
+		pose.aim = move_toward(pose.aim, 0.0, delta * 6.0)
+		_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
+		if _throw_released and pose.active:
+			var weapon := equipped
+			var power := throw_charge
+			throw_charge = -1.0
+			_throw_released = false
+			thrown.emit(weapon, pose.model.global_transform, power)
+		return
 	if equipped not in GUNS:
 		return
 	var gun: Dictionary = GUNS[equipped]

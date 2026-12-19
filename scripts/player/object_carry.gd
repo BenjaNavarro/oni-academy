@@ -38,6 +38,9 @@ var _release_shape: CollisionShape3D
 var _turning := false
 var _spin_basis: Basis
 var _skin: Node3D
+## Guarda en el inventario lo que se recoge en vez de llevarlo en brazos.
+## Recibe el cuerpo y devuelve true si lo guardó.
+var stow := Callable()
 
 
 func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: float, charge_time: float, limit: float) -> void:
@@ -293,6 +296,9 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 	if not is_instance_valid(held):
 		candidate = _find_candidate(origin, strength) if use or show_hint else null
 		if not use or not candidate:
+			return
+		if stow.is_valid() and stow.call(candidate):
+			candidate = null
 			return
 		_grab(candidate)
 	else:

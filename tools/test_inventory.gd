@@ -4,11 +4,13 @@ extends "res://tools/test_object_carry.gd"
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const Stats = preload("res://scripts/stats/character_stats.gd")
+const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
 
 
 func _run() -> void:
 	_rules()
 	await _player()
+	await _throwing()
 	await _panel()
 	if stage:
 		stage.free()
@@ -74,6 +76,77 @@ func _player() -> void:
 	tap(KEY_2)
 	await frames(5)
 	check(w.equipped == &"rifle", "Recuperar el rifle permite equiparlo")
+
+
+func _pickups() -> Array:
+	return stage.get_children().filter(func(n: Node) -> bool: return n is WeaponPickup)
+
+
+func _throwing() -> void:
+	fixture()
+	var dummy := PlayerScene.instantiate()
+	dummy.scale = Vector3.ONE
+	dummy.position = Vector3(0.0, 0, -4.0)
+	var bot := Bot.new()
+	dummy.add_child(bot)
+	dummy.movement_input = bot
+	stage.add_child(dummy)
+	dummy.rotation.y = PI
+	await frames(10)
+	var inv = player.inventory
+	var w = player._weapons
+	tap(KEY_3)
+	await frames(10)
+	check(w.equipped == &"baton" and w.pose.active, "3 equipa la vara corta")
+	var stamina_before: float = player.stamina
+	key(KEY_G, true)
+	await frames(30)
+	check(w.throw_charge > 0.5 and w.equipped == &"baton", "Mantener G carga el lanzamiento sin soltar el arma")
+	_click()
+	await frames(5)
+	check(not player._melee.strike.is_busy(), "Cargando, el clic no golpea")
+	key(KEY_G, false)
+	await frames(2)
+	var thrown := _pickups()
+	check(thrown.size() == 1 and thrown[0].item_id == &"baton", "Soltar G lanza la vara")
+	check(not inv.has(&"baton") and w.equipped == &"unarmed", "El arma lanzada sale del inventario y de la mano")
+	check(player.stamina < stamina_before, "Lanzar cuesta estamina")
+	if thrown.is_empty():
+		return
+	var item: RigidBody3D = thrown[0]
+	check(item.linear_velocity.length() > 6.0 and item.linear_velocity.dot(-player.global_basis.z) > 0.0, "La vara sale hacia adelante")
+	await frames(40)
+	check(dummy.vitality.trauma > 0.0, "La vara golpea a quien está delante")
+
+	# Recoger: dejar la vara delante del jugador, quieta en el suelo.
+	dummy.queue_free()
+	item.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
+	item.linear_velocity = Vector3.ZERO
+	item.angular_velocity = Vector3.ZERO
+	await frames(40)
+	check(player._carry.candidate == item, "La vara del suelo se ofrece para recoger")
+	tap(KEY_E)
+	await frames(3)
+	check(inv.has(&"baton") and not is_instance_valid(player.held_object), "E guarda la vara en el inventario, no en brazos")
+	check(not is_instance_valid(item) or item.is_queued_for_deletion(), "La vara deja el escenario")
+	tap(KEY_3)
+	await frames(10)
+	check(w.equipped == &"baton", "La vara recogida se vuelve a equipar")
+
+	# Con el arma ya en el inventario, otra igual se lleva en brazos.
+	tap(KEY_0)
+	var spare := WeaponPickup.create(&"pistol")
+	stage.add_child(spare)
+	spare.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
+	await frames(40)
+	tap(KEY_E)
+	await frames(5)
+	check(player.held_object == spare and inv.count(&"pistol") == 1, "Una pistola repetida se lleva en brazos")
+
+
+func _click() -> void:
+	mouse(true)
+	mouse(false)
 
 
 func _panel() -> void:

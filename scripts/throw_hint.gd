@@ -1,6 +1,9 @@
 extends Control
 ## Ayuda contextual exclusiva del mapa de pruebas. No instala HUD en Player.
 
+const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
+const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
+
 @onready var player = $"../../Player"
 
 
@@ -29,6 +32,13 @@ func _draw() -> void:
 	if weapons.equipped != &"unarmed":
 		if not weapons.pose.active:
 			return
+		if weapons.throw_charge >= 0.0:
+			var middle := size * 0.5
+			draw_arc(middle, 7.0, 0, TAU, 40, Color(ink, 0.7), 3.8, true)
+			draw_arc(middle, 7.0, 0, TAU, 40, Color.WHITE, 1.6, true)
+			draw_arc(middle, 11.0, -PI / 2, -PI / 2 + TAU * weapons.throw_charge, 48, accent, 3.0, true)
+			_draw_label("Suelta G para lanzar el arma", font, ink, accent)
+			return
 		if weapons.equipped in weapons.GUNS:
 			if not player.orbit_camera_active:
 				var center := size * 0.5
@@ -45,11 +55,11 @@ func _draw() -> void:
 			elif weapons.pose.aim > 0.0 or _hint_left == 0.0:
 				return
 			else:
-				label = "Clic izq.   Disparar    ·    Clic der.   Apuntar    ·    R   Recargar    ·    Q   Cambiar mano    ·    0   Guardar"
+				label = "Clic izq.   Disparar    ·    Clic der.   Apuntar    ·    R   Recargar    ·    G   Lanzar    ·    Q   Cambiar mano    ·    0   Guardar"
 		elif _hint_left == 0.0:
 			return
 		else:
-			label = "Clic izq.   Golpear    ·    Clic der.   Guardia    ·    Q   Cambiar mano    ·    0   Guardar"
+			label = "Clic izq.   Golpear    ·    Clic der.   Guardia    ·    Q   Cambiar mano    ·    G   Lanzar    ·    0   Guardar"
 	elif is_instance_valid(carry.held):
 		var center := size * 0.5
 		var radius := 7.0
@@ -67,9 +77,16 @@ func _draw() -> void:
 		var pos := camera.unproject_position(target)
 		draw_circle(pos, 9, ink, true, -1.0, true)
 		draw_circle(pos, 6, accent, false, 2.4, true)
-		label = "E   Recoger balón" if carry.candidate.is_in_group(&"throwable_ball") else "E   Recoger objeto"
+		if carry.candidate is WeaponPickup and not player.inventory.has(carry.candidate.item_id):
+			label = "E   Guardar %s" % ItemCatalog.display_name(carry.candidate.item_id)
+		else:
+			label = "E   Recoger balón" if carry.candidate.is_in_group(&"throwable_ball") else "E   Recoger objeto"
 	else:
 		return
+	_draw_label(label, font, ink, accent)
+
+
+func _draw_label(label: String, font: Font, ink: Color, accent: Color) -> void:
 	var font_size := 16 if size.x > 790 else 12
 	var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var left := (size.x - width) * 0.5
