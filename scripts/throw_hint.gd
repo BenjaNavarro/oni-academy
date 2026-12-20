@@ -2,7 +2,7 @@ extends Control
 ## Ayuda contextual exclusiva del mapa de pruebas. No instala HUD en Player.
 
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
-const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
+const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 
 @onready var player = $"../../Player"
 
@@ -14,14 +14,15 @@ var _hint_left := 0.0
 func _process(delta: float) -> void:
 	if _last_slot != player._weapons.equipped:
 		_last_slot = player._weapons.equipped
-		$"../Controls".visible = _last_slot == &"unarmed"
 		_hint_left = 4.0
+	# La lista de controles solo con las manos libres y sin el menú de inventario.
+	$"../Controls".visible = _last_slot == &"unarmed" and not player.inventory_open
 	_hint_left = maxf(0.0, _hint_left - delta)
 	queue_redraw()
 
 
 func _draw() -> void:
-	if not player.movement_input.uses_device_input:
+	if not player.movement_input.uses_device_input or player.inventory_open:
 		return
 	var carry = player._carry
 	var font := ThemeDB.fallback_font
@@ -30,7 +31,7 @@ func _draw() -> void:
 	var label := ""
 	var weapons = player._weapons
 	if weapons.equipped != &"unarmed":
-		if not weapons.pose.active:
+		if not weapons.pose.gripping():
 			return
 		if weapons.throw_charge >= 0.0:
 			var middle := size * 0.5
@@ -44,10 +45,6 @@ func _draw() -> void:
 				var center := size * 0.5
 				draw_circle(center, 3.5, ink, true, -1.0, true)
 				draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
-				if weapons.hit_flash > 0.0:
-					for i in 4:
-						var d := Vector2.RIGHT.rotated(PI * 0.25 + i * PI * 0.5)
-						draw_line(center + d * 6, center + d * 11, accent, 2.0, true)
 			if weapons.reload_left > 0.0:
 				label = "Recargando…"
 			elif weapons.ammo[weapons.equipped] == 0:
@@ -77,8 +74,8 @@ func _draw() -> void:
 		var pos := camera.unproject_position(target)
 		draw_circle(pos, 9, ink, true, -1.0, true)
 		draw_circle(pos, 6, accent, false, 2.4, true)
-		if carry.candidate is WeaponPickup and not player.inventory.has(carry.candidate.item_id):
-			label = "E   Guardar %s" % ItemCatalog.display_name(carry.candidate.item_id)
+		if carry.candidate is ItemPickup and player.inventory.count(carry.candidate.item_id) < ItemCatalog.stack_limit(carry.candidate.item_id):
+			label = "E   Guardar %s" % carry.candidate.display_name()
 		else:
 			label = "E   Recoger balón" if carry.candidate.is_in_group(&"throwable_ball") else "E   Recoger objeto"
 	else:

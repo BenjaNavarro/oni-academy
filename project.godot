@@ -145,6 +145,8 @@ staff={
 [layer_names]
 
 3d_physics/layer_2="Balones"
+3d_physics/layer_3="Rampas de escalera"
+3d_physics/layer_4="Objetos sueltos"
 
 [rendering]
 

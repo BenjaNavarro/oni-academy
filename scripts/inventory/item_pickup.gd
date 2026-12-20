@@ -1,45 +1,52 @@
 extends RigidBody3D
-## Arma suelta en el escenario. Se lanza desde el inventario y vuelve a él con E.
+## Objeto suelto en el escenario: un arma lanzada, una mochila soltada o una pila
+## de suministros. Con E o desde el menú de inventario vuelve al inventario.
 ## Mientras vuela, el primer golpe fuerte daña a quien pueda recibir daño.
 
 const Catalog = preload("res://scripts/inventory/item_catalog.gd")
-const Model = preload("res://scripts/player/weapons/weapon_model.gd")
+const Models = preload("res://scripts/inventory/item_models.gd")
 const PICKUP := &"pickup"
+## Grupo de los objetos de inventario sueltos, para el menú.
+const ITEMS := &"inventory_items"
+## Capa propia: el personaje no los pisa ni choca con ellos (no los usa como suelo
+## ni como escalón), pero ellos sí chocan con el mundo, los personajes y los balones.
+const LAYER := 1 << 3
 ## Velocidad relativa mínima para que el impacto cuente (m/s).
 const IMPACT_SPEED := 4.0
 ## Trauma por kg·m/s de impulso.
 const IMPACT_TRAUMA := 0.9
 
 var item_id: StringName
+## Unidades de la pila. Al llegar a 0 el objeto deja el escenario.
+var count := 1:
+	set(value):
+		count = value
+		mass = maxf(Catalog.weight(item_id) * maxi(count, 1), 0.1)
 var _thrower: Node3D
 var _armed := false
 
 
-static func create(id: StringName) -> RigidBody3D:
+static func create(id: StringName, amount := 1) -> RigidBody3D:
 	var item := new()
 	item.item_id = id
-	item.name = "Thrown_%s" % id
-	item.mass = maxf(Catalog.weight(id), 0.1)
+	item.count = amount
+	item.name = "Item_%s" % id
 	item.continuous_cd = true
+	item.collision_layer = LAYER
+	item.collision_mask = 1 | (1 << 1) | LAYER
 	item.contact_monitor = true
 	item.max_contacts_reported = 4
 	item.add_to_group(PICKUP)
+	item.add_to_group(ITEMS)
 	var material := PhysicsMaterial.new()
 	material.friction = 0.7
 	material.bounce = 0.15
 	item.physics_material_override = material
-	var model := Model.new()
+	var model := Models.build(id)
 	model.name = "Visual"
 	item.add_child(model)
-	model.build(id)
 	# La caja de colisión envuelve las piezas del modelo.
-	var bounds := AABB()
-	var first := true
-	for part in model.get_children():
-		if part is MeshInstance3D:
-			var box: AABB = part.transform * part.mesh.get_aabb()
-			bounds = box if first else bounds.merge(box)
-			first = false
+	var bounds := Models.bounds(model)
 	var shape := BoxShape3D.new()
 	shape.size = bounds.size.max(Vector3.ONE * 0.05)
 	var collider := CollisionShape3D.new()
@@ -49,6 +56,20 @@ static func create(id: StringName) -> RigidBody3D:
 	item.add_child(collider)
 	item.body_entered.connect(item._on_body_entered)
 	return item
+
+
+func display_name() -> String:
+	var label := Catalog.display_name(item_id)
+	return label if count <= 1 else "%s ×%d" % [label, count]
+
+
+## Quita unidades de la pila; sin unidades, deja el escenario.
+func take(amount: int) -> void:
+	count -= amount
+	if count <= 0:
+		remove_from_group(ITEMS)
+		remove_from_group(PICKUP)
+		queue_free()
 
 
 ## Sale volando sin chocar con quien lo lanza durante `grace` segundos.

@@ -1,0 +1,137 @@
+extends RefCounted
+## Modelos de los objetos del inventario, construidos con primitivas. Las armas
+## usan weapon_model.gd; el resto se arma aquí. Sirven para los objetos sueltos,
+## el equipo sobre el cuerpo y la mochila abierta en el suelo.
+
+const WeaponModel = preload("res://scripts/player/weapons/weapon_model.gd")
+
+const CANVAS := Color("4d5a3c")
+const CANVAS_DARK := Color("38432b")
+const LEATHER := Color("5a3524")
+const GAUZE := Color("eeeae0")
+const MED_RED := Color("c23b3b")
+const AMMO_GREEN := Color("3f4a33")
+const AMMO_DARK := Color("2b2f36")
+## Ángulo de la tapa de la mochila abierta.
+const FLAP_OPEN := deg_to_rad(105.0)
+
+static var _materials := {}
+
+
+static func build(id: StringName) -> Node3D:
+	match id:
+		&"pistol", &"rifle", &"baton", &"staff":
+			var model := WeaponModel.new()
+			model.build(id)
+			return model
+		&"backpack":
+			return backpack()
+		&"bandage":
+			var roll := Node3D.new()
+			tube(roll, 0.035, 0.075, GAUZE, Vector3.ZERO, Vector3.RIGHT)
+			tube(roll, 0.0355, 0.012, Color("c9b48a"), Vector3(0.02, 0, 0), Vector3.RIGHT)
+			return roll
+		&"medkit":
+			var kit := Node3D.new()
+			box(kit, Vector3(0.24, 0.1, 0.17), MED_RED, Vector3.ZERO)
+			box(kit, Vector3(0.12, 0.012, 0.035), GAUZE, Vector3(0, 0.051, 0))
+			box(kit, Vector3(0.035, 0.012, 0.12), GAUZE, Vector3(0, 0.051, 0))
+			box(kit, Vector3(0.08, 0.02, 0.02), AMMO_DARK, Vector3(0, 0.06, -0.07))
+			return kit
+		&"pistol_ammo", &"rifle_ammo":
+			var big := id == &"rifle_ammo"
+			var crate := Node3D.new()
+			var size := Vector3(0.17, 0.09, 0.1) if big else Vector3(0.11, 0.065, 0.075)
+			box(crate, size, AMMO_GREEN if big else AMMO_DARK, Vector3.ZERO)
+			box(crate, Vector3(size.x + 0.002, 0.016, size.z * 0.55), WeaponModel.BRASS, Vector3(0, size.y * 0.15, 0))
+			return crate
+	var unknown := Node3D.new()
+	box(unknown, Vector3.ONE * 0.12, Color.MAGENTA, Vector3.ZERO)
+	return unknown
+
+
+## Mochila de lona. Origen en el centro, +Z hacia arriba y +Y hacia fuera de la
+## espalda. La tapa cuelga de un nodo "Flap" con bisagra en el borde trasero
+## superior: rotarlo en X hasta FLAP_OPEN la abre.
+static func backpack() -> Node3D:
+	var pack := Node3D.new()
+	box(pack, Vector3(0.34, 0.15, 0.42), CANVAS, Vector3(0, 0, 0))
+	box(pack, Vector3(0.24, 0.05, 0.17), CANVAS_DARK, Vector3(0, 0.095, -0.07))
+	for x in [-0.185, 0.185]:
+		box(pack, Vector3(0.05, 0.11, 0.2), CANVAS_DARK, Vector3(x, 0.0, -0.06))
+	box(pack, Vector3(0.06, 0.008, 0.008), WeaponModel.MINT, Vector3(0, 0.122, -0.07))
+	# Interior oscuro, visible con la tapa abierta.
+	box(pack, Vector3(0.3, 0.11, 0.004), Color("1f2419"), Vector3(0, 0.0, 0.211))
+	var hinge := Vector3(0, -0.0765, 0.232)
+	var flap := Node3D.new()
+	flap.name = "Flap"
+	flap.position = hinge
+	pack.add_child(flap)
+	box(flap, Vector3(0.355, 0.165, 0.12), CANVAS_DARK, Vector3(0, 0.006, 0.17) - hinge)
+	for x in [-0.085, 0.085]:
+		box(flap, Vector3(0.035, 0.172, 0.2), LEATHER, Vector3(x, 0.004, 0.1) - hinge)
+		box(flap, Vector3(0.045, 0.012, 0.03), WeaponModel.BRASS, Vector3(x, 0.094, 0.02) - hinge)
+	box(flap, Vector3(0.12, 0.025, 0.025), LEATHER, Vector3(0, -0.03, 0.235) - hinge)
+	return pack
+
+
+## Caja que envuelve todas las mallas del modelo, en sus coordenadas.
+static func bounds(root: Node3D) -> AABB:
+	var result := [AABB(), true]
+	_merge(root, Transform3D.IDENTITY, result)
+	return result[0]
+
+
+static func _merge(node: Node3D, xform: Transform3D, result: Array) -> void:
+	for child in node.get_children():
+		if not child is Node3D:
+			continue
+		var t: Transform3D = xform * child.transform
+		if child is MeshInstance3D and child.mesh:
+			var box_aabb: AABB = t * child.mesh.get_aabb()
+			result[0] = box_aabb if result[1] else result[0].merge(box_aabb)
+			result[1] = false
+		_merge(child, t, result)
+
+
+static func material(color: Color) -> StandardMaterial3D:
+	if not _materials.has(color):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = color
+		mat.roughness = 0.4 if color == WeaponModel.BRASS else 0.8
+		if color == WeaponModel.BRASS:
+			mat.metallic = 0.45
+		if color == WeaponModel.MINT:
+			mat.emission_enabled = true
+			mat.emission = color
+		_materials[color] = mat
+	return _materials[color]
+
+
+static func box(parent: Node3D, size: Vector3, color: Color, at: Vector3) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = material(color)
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.position = at
+	parent.add_child(part)
+	return part
+
+
+## Cilindro con el eje a lo largo de `axis`.
+static func tube(parent: Node3D, radius: float, length: float, color: Color, at: Vector3, axis := Vector3.UP) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.radial_segments = 14
+	mesh.rings = 1
+	mesh.height = length
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.material = material(color)
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.position = at
+	if axis != Vector3.UP:
+		part.basis = Basis(Quaternion(Vector3.UP, axis.normalized()))
+	parent.add_child(part)
+	return part

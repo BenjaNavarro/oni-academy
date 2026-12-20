@@ -10,6 +10,7 @@ func _run() -> void:
 	await _cover()
 	await _rods()
 	await _grips()
+	await _maneuvers()
 	await _compatibility()
 	stage.free()
 	await process_frame
@@ -168,6 +169,59 @@ func _grips() -> void:
 			tap(KEY_Q)
 		_button(MOUSE_BUTTON_RIGHT, false)
 		await frames(12)
+
+
+## Mide la muñeca principal contra el arma mientras dura la maniobra.
+func _follow(label: String, during: Callable, steps: int) -> void:
+	var pose = player._weapons.pose
+	var rig: Skeleton3D = player.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var errors: Array[float] = []
+	var hidden := [false]
+	var measure := func():
+		if not during.call():
+			return
+		hidden[0] = hidden[0] or not pose.model.visible
+		var hand := rig.find_bone("mixamorig_RightHand" if pose.side == 1 else "mixamorig_LeftHand")
+		var actual := rig.to_global(rig.get_bone_global_pose(hand).origin)
+		errors.append(actual.distance_to(pose.model.to_global(pose._wrist(true))))
+	rig.skeleton_updated.connect(measure)
+	for i in steps:
+		await physics_frame
+	rig.skeleton_updated.disconnect(measure)
+	check(not errors.is_empty(), label + " ocurre")
+	check(not hidden[0], label + " conserva el arma visible")
+	check(not errors.is_empty() and errors.max() < 0.03, label + " mantiene el arma en la mano (%.3f)" % (errors.max() if errors else INF))
+
+
+func _maneuvers() -> void:
+	for slot in [KEY_2, KEY_3]:
+		fixture()
+		await frames(10)
+		tap(slot)
+		await frames(12)
+		var w = player._weapons
+		# Rodada desde reposo.
+		key(KEY_C, true)
+		await frames(10)
+		key(KEY_SHIFT, true)
+		key(KEY_W, true)
+		await frames(3)
+		key(KEY_W, false)
+		key(KEY_C, false)
+		key(KEY_SHIFT, false)
+		await _follow("Rodada %d" % slot, func(): return player.is_rolling and w.pose.loose >= 1.0, 70)
+		await frames(30)
+		check(w.pose.gripping() and w.pose.model.visible, "Tras la rodada vuelve el agarre %d" % slot)
+		# Slide en carrera.
+		key(KEY_SHIFT, true)
+		key(KEY_W, true)
+		await frames(40)
+		key(KEY_SHIFT, false)
+		tap(KEY_C)
+		await _follow("Slide %d" % slot, func(): return player.is_sliding and w.pose.loose >= 1.0, 40)
+		key(KEY_W, false)
+		await frames(80)
+		check(w.equipped != &"unarmed" and w.pose.gripping(), "Tras el slide vuelve el agarre %d" % slot)
 
 
 func _compatibility() -> void:

@@ -1,0 +1,111 @@
+extends SkeletonModifier3D
+## Equipo visible sobre el cuerpo: la mochila y las armas que no están en la mano.
+## Cada pieza se coloca respecto de la pose de reposo de un hueso y lo sigue
+## durante la animación. Solo dibuja; no afecta a la física ni al inventario.
+
+const Model = preload("res://scripts/player/weapons/weapon_model.gd")
+const Inventory = preload("res://scripts/inventory/inventory.gd")
+
+const Items = preload("res://scripts/inventory/item_models.gd")
+
+## Tiempo que tarda la mochila en pasar de la espalda al suelo, o de vuelta.
+const PACK_MOVE_TIME := 0.45
+## Mochila en el suelo, abierta, a la derecha y un poco por delante del personaje (ejes del
+## personaje, que mira hacia -Z): de pie, con la tapa abriéndose hacia fuera.
+const PACK_GROUND := Transform3D(Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), Vector3(0.62, 0.21, -0.3))
+
+## id -> [hueso, desplazamiento desde el hueso en reposo (m, ejes del personaje),
+## hacia dónde apunta la boca o la punta, hacia dónde mira la parte superior del arma].
+## El personaje mira hacia -Z y +X es su derecha.
+const MOUNTS := {
+	&"backpack": [&"mixamorig_Spine2", Vector3(0.0, -0.06, 0.19), Vector3.DOWN, Vector3.BACK],
+	&"rifle": [&"mixamorig_Spine2", Vector3(0.0, -0.02, 0.31), Vector3(0.55, 1.0, 0.0), Vector3.BACK],
+	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, 1.0, 0.0), Vector3.BACK],
+	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
+	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
+}
+
+var pieces := {}  # id -> Node3D
+var _placements := {}  # id -> Transform3D en reposo, ejes del personaje
+var _bones := {}  # id -> índice de hueso
+var _rest := {}  # id -> reposo del hueso en ejes del personaje
+var _body: Node3D
+var _rig: Skeleton3D
+var _inventory: Inventory
+var _equipped := func() -> StringName: return &"unarmed"
+## Pide dejar la mochila en el suelo (true) o llevarla a la espalda (false).
+var pack_out_target := false
+## 0 = a la espalda, 1 = en el suelo y abierta.
+var pack_out := 0.0
+
+
+## `equipped` devuelve el arma que está en la mano, que no se dibuja en el cuerpo.
+func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callable) -> void:
+	_body = body
+	_rig = rig
+	_inventory = inventory
+	_equipped = equipped
+	name = "BodyGear"
+	var to_body := body.global_transform.affine_inverse() * rig.global_transform
+	for id in MOUNTS:
+		var mount: Array = MOUNTS[id]
+		var bone := rig.find_bone(mount[0])
+		if bone < 0:
+			continue
+		var piece := Items.backpack() if id == &"backpack" else _weapon(id)
+		piece.name = "Gear_%s" % id
+		piece.visible = false
+		body.add_child(piece)
+		var rest := to_body * rig.get_bone_global_rest(bone)
+		var basis := Basis.looking_at(Vector3(mount[2]).normalized(), mount[3])
+		# El centro de la pieza, no su empuñadura, queda en el punto de montaje.
+		var center := Items.bounds(piece).get_center()
+		var origin: Vector3 = rest.origin + mount[1] - basis * center
+		pieces[id] = piece
+		_bones[id] = bone
+		_rest[id] = rest
+		_placements[id] = Transform3D(basis, origin)
+	rig.add_child(self)
+
+
+func _process_modification_with_delta(delta: float) -> void:
+	pack_out = move_toward(pack_out, 1.0 if pack_out_target else 0.0, delta / PACK_MOVE_TIME)
+	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
+	var held: StringName = _equipped.call()
+	for id in pieces:
+		var piece: Node3D = pieces[id]
+		piece.visible = _inventory.has(id) and id != held
+		if not piece.visible:
+			continue
+		# Movimiento del hueso desde su reposo, expresado en ejes del personaje.
+		var moved: Transform3D = (to_body * _rig.get_bone_global_pose(_bones[id])) * _rest[id].affine_inverse()
+		moved.basis = moved.basis.orthonormalized()
+		piece.transform = moved * _placements[id]
+		if id == &"backpack" and pack_out > 0.0:
+			piece.transform = _pack_transform(piece.transform)
+
+
+## Mezcla la mochila entre la espalda y el suelo, con un arco hacia arriba, y
+## abre la tapa en el último tramo.
+func _pack_transform(on_back: Transform3D) -> Transform3D:
+	var t := smoothstep(0.0, 1.0, pack_out)
+	var result := on_back.interpolate_with(PACK_GROUND, t)
+	result.origin.y += sin(PI * t) * 0.25
+	var flap: Node3D = pieces[&"backpack"].get_node("Flap")
+	flap.rotation.x = Items.FLAP_OPEN * smoothstep(0.6, 1.0, pack_out)
+	return result
+
+
+## Si la mochila está fuera (o saliendo) de la espalda.
+func pack_is_out() -> bool:
+	return pack_out > 0.0
+
+
+func _weapon(id: StringName) -> Node3D:
+	var model := Items.build(id)
+	if id == &"pistol":
+		# Funda de cuero: cubre el cañón y deja la empuñadura a mano.
+		Items.box(model, Vector3(0.072, 0.082, 0.235), Items.LEATHER, Vector3(0, Model.BORE - 0.004, -0.088))
+		Items.box(model, Vector3(0.076, 0.03, 0.05), Items.LEATHER, Vector3(0, Model.BORE + 0.03, 0.03))
+		Items.box(model, Vector3(0.02, 0.012, 0.02), Model.BRASS, Vector3(0, Model.BORE + 0.048, 0.03))
+	return model

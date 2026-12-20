@@ -25,7 +25,6 @@ var pose: Pose
 var reload_left := 0.0
 var cooldown := 0.0
 var _last_gun: StringName
-var hit_flash := 0.0
 ## Carga 0..1 del lanzamiento; negativa si no se está preparando.
 var throw_charge := -1.0
 var _throw_released := false
@@ -58,6 +57,7 @@ func select(slot: StringName) -> void:
 	if equipped == slot:
 		return
 	cancel()
+	pose.set_drawn(false)
 	_melee.cancel_strike()
 	_melee.guard.break_guard()
 	equipped = slot
@@ -81,12 +81,10 @@ func cancel() -> void:
 	throw_charge = -1.0
 	_throw_released = false
 	reload_left = 0.0
-	hit_flash = 0.0
 	pose.aim = 0.0
 	pose.recoil = 0.0
 	pose.reload_blend = 0.0
 	pose.block = 0.0
-	pose.set_drawn(false)
 	_arm.spring_length = _arm_length
 
 
@@ -141,20 +139,21 @@ func release(action: StringName) -> void:
 
 func tick(delta: float, allowed: bool, orbit: bool) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
-	hit_flash = maxf(0.0, hit_flash - delta)
 	if equipped == &"unarmed":
 		return
-	if not allowed or _melee.stagger_left > 0.0:
+	pose.side = _melee.lead_side
+	# Durante una maniobra el arma sigue en la mano, pero no se usa.
+	pose.loose_target = not allowed or _melee.stagger_left > 0.0
+	pose.set_drawn(true)
+	if pose.loose_target:
 		cancel()
 		return
-	pose.side = _melee.lead_side
-	pose.set_drawn(true)
 	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, 9.0 * delta)
 	if throw_charge >= 0.0:
 		throw_charge = minf(1.0, throw_charge + delta / THROW_CHARGE_TIME)
 		pose.aim = move_toward(pose.aim, 0.0, delta * 6.0)
 		_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
-		if _throw_released and pose.active:
+		if _throw_released and pose.gripping():
 			var weapon := equipped
 			var power := throw_charge
 			throw_charge = -1.0
@@ -192,7 +191,9 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 
 
 func _ray(from: Vector3, to: Vector3) -> Dictionary:
-	var query := PhysicsRayQueryParameters3D.create(from, to, _body.collision_mask | 2, [_body.get_rid()])
+	# Las rampas invisibles de escalera no detienen las balas; los peldaños sí.
+	var mask: int = (_body.collision_mask & ~preload("res://scripts/stairs.gd").RAMP_LAYER) | 2
+	var query := PhysicsRayQueryParameters3D.create(from, to, mask, [_body.get_rid()])
 	query.hit_from_inside = true
 	return _body.get_world_3d().direct_space_state.intersect_ray(query)
 
@@ -219,10 +220,8 @@ func _fire(gun: Dictionary) -> void:
 		var target: Node3D = hit.collider
 		if target.has_method(&"take_damage"):
 			target.take_damage(0.0, gun.damage)
-			hit_flash = 0.14
 		if target is RigidBody3D:
 			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)
-			hit_flash = 0.14
 	var effect := Shot.new()
 	_body.add_child(effect)
 	effect.play_shot(muzzle, point, not hit.is_empty(), equipped == &"rifle")

@@ -7,7 +7,7 @@ const Catalog = preload("res://scripts/inventory/item_catalog.gd")
 
 signal changed
 
-## Kilogramos que el personaje carga sin pasar a sobrecarga. Player la ajusta con Fuerza.
+## Kilogramos que el personaje carga sin contenedores. Player la ajusta con Fuerza.
 var capacity := 25.0:
 	set(value):
 		if not is_equal_approx(capacity, value):
@@ -70,9 +70,17 @@ func total_weight() -> float:
 	return total
 
 
+## Capacidad base más lo que suman los contenedores, como la mochila.
+func total_capacity() -> float:
+	var total := capacity
+	for id in _counts:
+		total += Catalog.capacity_bonus(id) * _counts[id]
+	return total
+
+
 ## Fracción de la capacidad ocupada; supera 1 con sobrecarga.
 func load_ratio() -> float:
-	return total_weight() / capacity
+	return total_weight() / total_capacity()
 
 
 func load_level() -> int:

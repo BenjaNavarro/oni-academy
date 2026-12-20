@@ -91,6 +91,13 @@ var _moving_backwards: bool = false
 var _strafe_direction: int = 0
 var _diagonal_direction: int = 0
 var _jedi_visual_hold: float = 0.0
+## Pierna adelantada en el último salto en carrera: "right" es running_jump_right o
+## una zancada de jedi_sprint desde la fase 0,5; "left", lo contrario.
+var last_takeoff := ""
+## Tiempo en el suelo desde el último aterrizaje. Si es corto, el salto encadena.
+var _ground_time := INF
+## Saltos con menos tiempo en el suelo que esto alternan el pie del anterior.
+const CHAIN_GROUND_TIME := 0.3
 
 func setup(animations: AnimationPlayer, rig: Skeleton3D) -> void:
 	animation_player = animations
@@ -118,6 +125,7 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 	if animation_player == null or not animation_player.has_animation_library("runtime"):
 		return
 	kneel_blend_left = maxf(0.0, kneel_blend_left - delta)
+	_ground_time = _ground_time + delta if f.grounded else 0.0
 	var clip_name := _select_clip(f, h_speed)
 	var animation_name := "runtime/" + clip_name
 	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
@@ -433,10 +441,20 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	return 0.20 if next_clip == "idle" else 0.15
 
 func _next_step_jump_clip() -> String:
+	return "running_jump_" + next_takeoff()
+
+
+## Elige y registra el pie del próximo despegue en carrera. Al encadenar saltos
+## (bunny hop o zancadas), alterna con el anterior; si viene corriendo, sigue la
+## fase de la carrera para despegar con el pie que toca.
+func next_takeoff() -> String:
+	var side := "right"
 	var clip_name := _active_base_clip()
-	if animation_player and clip_name in ["running", "jump_charge_run"]:
+	if last_takeoff != "" and _ground_time < CHAIN_GROUND_TIME:
+		side = "left" if last_takeoff == "right" else "right"
+	elif animation_player and clip_name in ["running", "jump_charge_run", "jedi_sprint"]:
 		var length := animation_player.get_animation(active_model_animation).length
 		var phase := fposmod(animation_player.current_animation_position / maxf(length, 0.001) - float(GAIT_PHASE_OFFSETS[clip_name]), 1.0)
-		return "running_jump_left" if phase >= 0.25 and phase < 0.75 else "running_jump_right"
-	return "running_jump_right"
-
+		side = "left" if phase >= 0.25 and phase < 0.75 else "right"
+	last_takeoff = side
+	return side

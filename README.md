@@ -25,7 +25,7 @@ Pulsa **F5**, gira unos 90° a la derecha y busca los dos blancos rojos. El disc
 | 4 | Vara larga | Dos | Barrido de mayor alcance, 12 de estamina base | Guardia |
 | 0 | Sin arma | Libres | Puño o amague | Guardia |
 
-**Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **E** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. El personaje libera las manos temporalmente para rodar, trepar y equilibrarse sobre vigas.
+**Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **E** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. Al rodar, girar en el aire, hacer slide, trepar o equilibrarse sobre vigas, el arma sigue en la mano principal y acompaña la animación, pero no se puede usar. Al terminar, vuelve al agarre normal.
 
 Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas y empujan objetos físicos.
 
@@ -35,7 +35,7 @@ Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_cont
 
 ## Inventario
 
-El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de F5, la esquina inferior izquierda muestra la carga y **Tab** despliega la lista con el peso de cada objeto.
+El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de F5, la esquina inferior izquierda muestra la carga y **Tab** abre el menú de inventario.
 
 | Objeto | Peso |
 | --- | --- |
@@ -43,10 +43,31 @@ El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo 
 | Rifle semiautomático | 3,8 kg |
 | Vara corta | 0,6 kg |
 | Vara larga | 1,8 kg |
+| Mochila | 1,4 kg, +15 kg de capacidad |
+| Venda | 0,05 kg, pila de 20 |
+| Botiquín | 0,6 kg, pila de 3 |
+| Munición de pistola | 0,012 kg por bala, pila de 120 |
+| Munición de rifle | 0,025 kg por bala, pila de 90 |
 
-Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. El lanzamiento está en [weapon_pickup.gd](scripts/inventory/weapon_pickup.gd).
+### Menú de inventario
 
-La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Por ahora la carga solo se muestra: todavía no afecta a la movilidad ni a la estamina. Los objetos que se recogen con **E** se llevan en las manos y no cuentan.
+**Tab** abre el menú si el personaje está en el suelo y con las manos libres. Al abrirlo se agacha, guarda el arma y deja la mochila abierta en el suelo, a su derecha. No camina ni gira la cámara mientras el menú está abierto, y el ratón queda libre. **Tab** o **Esc** lo cierran; entonces vuelve a la espalda la mochila, el personaje se levanta y saca el arma elegida.
+
+El menú tiene tres columnas:
+
+- **Cerca**: objetos sueltos a menos de 2,5 m. Clic para recogerlos. Si la pila se llena, el resto queda en el suelo.
+- **Mochila**: suministros y la carga actual. Clic derecho suelta la pila delante del personaje.
+- **Equipo**: mochila y una ranura para cada arma. Clic elige el arma que irá a la mano al cerrar, y clic derecho la suelta.
+
+También se puede arrastrar un objeto entre columnas: hacia Cerca lo suelta y desde Cerca lo recoge. Si el personaje cae, se desmaya o pierde el equilibrio, el menú se cierra. Junto a la salida del mapa hay vendas, un botiquín y munición en el suelo para probarlo.
+
+El menú está en [inventory_menu.gd](scripts/inventory_menu.gd). Las acciones de recoger y soltar están en `pick_up`, `drop_item` y `set_inventory_open` de [player.gd](scripts/player.gd). Los modelos de los objetos están en [item_models.gd](scripts/inventory/item_models.gd).
+
+Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 4, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
+
+Las armas que no están en la mano se ven sobre el cuerpo: la pistola en una funda en la cadera derecha, la vara corta colgada a la izquierda, y el rifle y la vara larga cruzados en la espalda junto a la mochila. Siguen la animación de la columna y la cadera. Las posiciones se ajustan en [body_gear.gd](scripts/player/animation/body_gear.gd).
+
+La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. La mochila suma 15 kg. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Por ahora la carga solo se muestra: todavía no afecta a la movilidad ni a la estamina. Los objetos que se recogen con **E** se llevan en las manos y no cuentan.
 
 Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catalog.gd) y las reglas en [inventory.gd](scripts/inventory/inventory.gd). La capacidad y los objetos iniciales se ajustan en el grupo *Inventario* del Player o en un `CharacterProfile`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_inventory.gd`.
 
@@ -113,6 +134,8 @@ En el suelo, mantén **A**, **D** o **S** y da un toque corto de **Espacio** (ha
 
 Mantén Espacio más tiempo para cargar el salto. El salto hacia adelante, las diagonales y los controles aéreos conservan su comportamiento. El inspector permite ajustar el umbral compartido en `Sprint Jump Tap Max Time`.
 
+El salto sale al soltar Espacio. Si al cargar pasas la orilla, sueltas hasta 0,12 s después y todavía saltas (`Jump Coyote Time`). Mientras cargas en una orilla, el borde no te empuja al vacío. Prueba: `godot --headless --fixed-fps 60 --script tools/test_edge_jump.gd`.
+
 ## Desplazamiento por cornisas
 
 Pulsa **E** en el aire frente al borde. Una vez colgado, mantén **A** o **D** para moverte de lado. Suelta la dirección para quedar colgado, pulsa **E** para subir desde el nuevo punto o **S** para soltarte. El personaje se detiene ante obstáculos y al terminar la cornisa. Puede pasar entre bloques contiguos a la misma altura.
@@ -152,6 +175,14 @@ godot --headless --script tools/build_character_poses.gd -- --boxes-only
 godot --headless --fixed-fps 60 --script tools/test_box_vault.gd
 ```
 
+## Escalera
+
+A la derecha del mapa, junto a los huecos, hay una escalera de nueve escalones de 18 cm, un descanso a 1,62 m y la bajada por el otro lado. Se sube y se baja caminando o corriendo, sin saltar.
+
+El cuerpo del jugador es un cilindro de base plana que no puede subir un escalón vertical. Por eso la escalera tiene una rampa invisible en la capa física 3 ("Rampas de escalera"), que solo pisa el jugador y que pasa 3 cm por encima de las narices. La IK de pies ignora la rampa y apoya los pies en los peldaños. Para el resto del mundo, los peldaños son sólidos comunes: balones, cajas, balas y cámara chocan con ellos.
+
+Para agregar otra escalera, instancia [stairs.tscn](scenes/stairs.tscn) y ajusta en el inspector la cantidad de escalones, la altura, la huella, el ancho, el descanso y si tiene bajada. La escalera avanza hacia −Z desde su origen. El código está en [stairs.gd](scripts/stairs.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_stairs.gd`.
+
 ## Wall run
 
 En el mapa de F5, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
@@ -166,6 +197,10 @@ La sección **Wall Run** del inspector ajusta el ritmo, la velocidad, la graveda
 Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_run.gd`. Para regenerar las dos animaciones usa `godot --headless --script tools/build_character_poses.gd -- --wall-run-only`.
 
 ## Registro de avances
+
+### 20 de diciembre de 2026 — Pierna alterna al encadenar saltos
+
+Al encadenar saltos en carrera, bunny hops o zancadas de esprint, cada salto lleva adelante la pierna contraria al anterior. Un salto cuenta como encadenado si el personaje pasó menos de **0,3 s** en el suelo. Si viene corriendo, la pierna sigue la fase de la carrera. Antes, un salto desde el aire o recién aterrizado tomaba siempre la misma pierna. La elección está en `next_takeoff` de [model_animation.gd](scripts/player/animation/model_animation.gd). Prueba: [test_stride_feet.gd](tools/test_stride_feet.gd).
 
 ### 14 de diciembre de 2026 — Inercia al cambiar de dirección
 

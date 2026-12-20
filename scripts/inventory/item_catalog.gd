@@ -2,7 +2,7 @@ extends RefCounted
 ## Definiciones de objetos del inventario. Pesos en kilogramos, valores iniciales para balancear.
 ## Las armas usan el mismo id que su acción de selección en weapon_controller.gd.
 
-enum Kind { WEAPON }
+enum Kind { WEAPON, CONTAINER, SUPPLY }
 
 ## Niveles de carga según la fracción de la capacidad ocupada. Por ahora solo se
 ## informan: el efecto sobre la movilidad y la estamina queda para más adelante.
@@ -16,13 +16,29 @@ const LOAD_THRESHOLDS := [
 ]
 const OVERLOADED_NAME := "Sobrecarga"
 
-## id -> {name, weight, kind, stack}
+## id -> {name, weight, kind, stack}; los contenedores suman `capacity` kg.
 const ITEMS := {
 	&"pistol": {"name": "Pistola", "weight": 0.9, "kind": Kind.WEAPON, "stack": 1},
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
 	&"baton": {"name": "Vara corta", "weight": 0.6, "kind": Kind.WEAPON, "stack": 1},
 	&"staff": {"name": "Vara larga", "weight": 1.8, "kind": Kind.WEAPON, "stack": 1},
+	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},
+	# Suministros: por ahora solo ocupan peso.
+	&"bandage": {"name": "Venda", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 20},
+	&"medkit": {"name": "Botiquín", "weight": 0.6, "kind": Kind.SUPPLY, "stack": 3},
+	&"pistol_ammo": {"name": "Munición de pistola", "weight": 0.012, "kind": Kind.SUPPLY, "stack": 120},
+	&"rifle_ammo": {"name": "Munición de rifle", "weight": 0.025, "kind": Kind.SUPPLY, "stack": 90},
 }
+
+## Huecos de equipo del menú, en orden: [id del objeto, etiqueta del hueco].
+## Lo que no tiene hueco va dentro de la mochila.
+const EQUIPMENT := [
+	[&"backpack", "Mochila"],
+	[&"rifle", "Arma principal"],
+	[&"staff", "Arma larga"],
+	[&"pistol", "Pistola"],
+	[&"baton", "Cuerpo a cuerpo"],
+]
 
 
 static func has(id: StringName) -> bool:
@@ -35,6 +51,21 @@ static func weight(id: StringName) -> float:
 
 static func display_name(id: StringName) -> String:
 	return ITEMS[id].name if ITEMS.has(id) else String(id)
+
+
+static func kind(id: StringName) -> int:
+	return int(ITEMS[id].kind) if ITEMS.has(id) else -1
+
+
+static func is_equipment(id: StringName) -> bool:
+	for slot in EQUIPMENT:
+		if slot[0] == id:
+			return true
+	return false
+
+
+static func capacity_bonus(id: StringName) -> float:
+	return float(ITEMS[id].get("capacity", 0.0)) if ITEMS.has(id) else 0.0
 
 
 static func stack_limit(id: StringName) -> int:

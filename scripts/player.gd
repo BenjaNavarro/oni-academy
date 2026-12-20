@@ -29,7 +29,9 @@ var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new
 ## Objetos que lleva el personaje y su peso. Las armas solo se equipan si están aquí.
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 var inventory := Inventory.new()
-const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
+const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
+## Mochila y armas guardadas, visibles sobre el cuerpo.
+var _gear := preload("res://scripts/player/animation/body_gear.gd").new()
 var _base_carry_capacity := 25.0
 @onready var _melee_pose := preload("res://scripts/player/animation/melee_pose.gd").new()
 ## IK de pies: apoyo en desniveles y orillas. Va después de los pasos de giro y
@@ -80,7 +82,7 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 ## Kilogramos que se cargan sin sobrecarga, antes del bonus de Fuerza.
 @export_range(1.0, 200.0, 0.5, "suffix:kg") var carry_capacity: float = 25.0
 ## Objetos iniciales (id -> cantidad). Ver scripts/inventory/item_catalog.gd.
-@export var starting_items: Dictionary = {&"pistol": 1, &"rifle": 1, &"baton": 1, &"staff": 1}
+@export var starting_items: Dictionary = {&"pistol": 1, &"rifle": 1, &"baton": 1, &"staff": 1, &"backpack": 1}
 @export_group("")
 
 # --- ESTADÍSTICAS BASE ---
@@ -207,6 +209,10 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 
 # --- SALTO PROTOTYPE ---
 @export var jump_base_force = 2.0
+## Tras dejar el suelo con Espacio mantenido (pasar la orilla, resbalar del borde),
+## soltar dentro de este margen todavía salta. Más tarde, la carga se cancela.
+@export_range(0.0, 0.3, 0.01, "suffix:s") var jump_coyote_time: float = 0.12
+var _jump_coyote_left := 0.0
 @export var air_control = 0.3
 @export var long_jump_boost = 5.0
 @export var bunny_hop_boost = 2.0
@@ -327,6 +333,12 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 var is_jedi_sprinting: bool = false
 
 # --- VARIABLES DE ESTADO ---
+## Menú de inventario abierto: ver set_inventory_open.
+var inventory_open := false
+signal inventory_toggled(open: bool)
+const INVENTORY_REACH := 2.5
+var _inventory_weapon: StringName = &"unarmed"
+
 var is_crouching: bool:
 	get:
 		return _stance.crouching
@@ -548,7 +560,7 @@ func _setup_melee() -> void:
 func _throw_weapon(weapon: StringName, from: Transform3D, power: float) -> void:
 	if inventory.remove(weapon) == 0:
 		return
-	var item := WeaponPickup.create(weapon)
+	var item := ItemPickup.create(weapon)
 	var cost := (5.0 + 0.7 * item.mass) * power
 	# Con la estamina agotada aún se puede soltar el arma con un tiro corto.
 	if cost > 0.0 and not _spend_stamina(cost, &"throw_object"):
@@ -568,12 +580,101 @@ func _throw_weapon(weapon: StringName, from: Transform3D, power: float) -> void:
 	var spin := global_basis.x.normalized() * (-11.0 if weapon in [&"baton", &"staff"] else -6.0)
 	item.launch(self, aim * speed + velocity, spin)
 
-## Las armas sueltas vuelven al inventario si queda sitio en su pila.
+## Los objetos sueltos vuelven al inventario si queda sitio en su pila.
 func _stow_item(body: RigidBody3D) -> bool:
-	if not body is WeaponPickup or inventory.add(body.item_id) == 0:
-		return false
-	body.queue_free()
+	return body is ItemPickup and pick_up(body) > 0
+
+
+# --- MENÚ DE INVENTARIO ---
+## Abierto, el personaje se agacha, deja la mochila en el suelo y revisa el equipo
+## sin moverse. Las armas se enfundan y la elegida vuelve a la mano al cerrar.
+
+## Recoge lo que quepa de un objeto suelto. Devuelve cuántas unidades guardó.
+func pick_up(item: Node) -> int:
+	if not item is ItemPickup or not is_instance_valid(item) or item.is_queued_for_deletion():
+		return 0
+	var added := inventory.add(item.item_id, item.count)
+	if added > 0:
+		item.take(added)
+	return added
+
+
+## Suelta unidades de un objeto delante del personaje. Devuelve el objeto creado.
+func drop_item(id: StringName, amount := 1) -> RigidBody3D:
+	var removed := inventory.remove(id, amount)
+	if removed == 0:
+		return null
+	if _inventory_weapon == id:
+		_inventory_weapon = &"unarmed"
+	var item: RigidBody3D = ItemPickup.create(id, removed)
+	var forward := -global_basis.z.normalized()
+	var side := global_basis.x.normalized() * randf_range(-0.3, 0.3)
+	get_parent().add_child(item)
+	item.global_position = global_position + forward * 0.85 + side + Vector3.UP * 0.35
+	item.rotation.y = randf() * TAU
+	return item
+
+
+## Objetos sueltos al alcance, del más cercano al más lejano.
+func nearby_items(radius := INVENTORY_REACH) -> Array[RigidBody3D]:
+	var found: Array[RigidBody3D] = []
+	for node in get_tree().get_nodes_in_group(ItemPickup.ITEMS):
+		var item := node as RigidBody3D
+		if item == null or item == held_object or item.is_queued_for_deletion():
+			continue
+		var offset := item.global_position - global_position
+		if absf(offset.y) < 1.6 and Vector2(offset.x, offset.z).length() <= radius:
+			found.append(item)
+	found.sort_custom(func(a: Node3D, b: Node3D) -> bool:
+		return a.global_position.distance_squared_to(global_position) < b.global_position.distance_squared_to(global_position))
+	return found
+
+
+## En el suelo, consciente, de pie o agachado y con las manos libres.
+func can_open_inventory() -> bool:
+	return is_on_floor() and _hands_free() and not is_charging
+
+
+## Abre o cierra el menú. Devuelve false si ahora no se puede abrir.
+func set_inventory_open(open: bool) -> bool:
+	if open == inventory_open:
+		return true
+	if open:
+		if not can_open_inventory():
+			return false
+		inventory_open = true
+		_inventory_weapon = _weapons.equipped
+		_weapons.select(&"unarmed")
+		wants_uncrouch = false
+		if not is_crouching:
+			is_crouching = true
+			apply_crouch(true)
+	else:
+		inventory_open = false
+		# Se queda agachado solo si sigue manteniendo la tecla de agacharse.
+		if is_crouching and not movement_input.is_held(&"crouch"):
+			wants_uncrouch = true
+		if _weapons.owns(_inventory_weapon):
+			_weapons.select(_inventory_weapon)
+		_inventory_weapon = &"unarmed"
+	_gear.pack_out_target = inventory_open
+	inventory_toggled.emit(inventory_open)
 	return true
+
+
+## Elige el arma de la mano. Con el menú abierto, la saca al cerrarlo.
+func equip(slot: StringName) -> void:
+	if not _weapons.owns(slot):
+		return
+	if inventory_open:
+		_inventory_weapon = slot
+	else:
+		_weapons.select(slot)
+
+
+## El arma en la mano, o la que sacará al cerrar el menú.
+func chosen_weapon() -> StringName:
+	return _inventory_weapon if inventory_open else _weapons.equipped
 
 ## Puede golpear o guardar: en el suelo, consciente, en equilibrio y sin otra maniobra.
 func _can_melee() -> bool:
@@ -644,6 +745,8 @@ func _ready():
 	posture.posture_broken.connect(_carry.drop)
 	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee, inventory)
 	_weapons.thrown.connect(_throw_weapon)
+	# Después de las armas: lo que no está en la mano se ve sobre el cuerpo.
+	_gear.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, inventory, func() -> StringName: return _weapons.equipped)
 	_carry.stow = _stow_item
 	_setup_melee()
 	posture.posture_broken.connect(_dive.cancel_tackle)
@@ -722,13 +825,15 @@ func _input(event):
 		print("[Ragdoll] K: matando (vitalidad máx. %.1f)" % vitality.max_vitality)
 		vitality.take_damage(0.0, vitality.max_vitality)
 		return
+	if inventory_open and event is InputEventMouseMotion:
+		return
 	var yaw := _camera_controller.handle_input(event, movement_input.uses_device_input, mouse_sensitivity, not is_ledge_hanging and not is_ledge_climbing)
 	if yaw != 0.0:
 		rotate_y(yaw)
 		_turn_in_place.add_yaw(yaw)
 
 func _on_action_pressed(action: StringName) -> void:
-	if is_hard_landing:
+	if is_hard_landing or inventory_open:
 		return
 	if action == &"use":
 		_carry.use_requested = not (is_ledge_hanging or is_ledge_climbing)
@@ -833,6 +938,8 @@ func _on_action_pressed(action: StringName) -> void:
 			_air_jump_requested = true
 
 func _on_action_released(action: StringName) -> void:
+	if inventory_open and action == &"crouch":
+		return
 	_weapons.release(action)
 	_carry.release(action)
 	_melee.release(action)
@@ -982,6 +1089,8 @@ func _physics_process(delta):
 	if stamina_recover_timer <= 0.0 and _is_running_for_stamina_recovery():
 		rate *= running_stamina_recover_multiplier
 	_stamina_pool.tick(delta, rate, max_stamina)
+	if inventory_open and not can_open_inventory():
+		set_inventory_open(false)
 	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())
 	posture.tick(delta, posture_recovery_rate * stats.posture_recovery_multiplier())
 	_melee.tick(delta, movement_input.get_move_vector(), _melee_running(), _can_melee())
@@ -1292,6 +1401,12 @@ func execute_bunny_hop(timing: String):
 		_start_running_step_jump()
 	else:
 		_air.running_step = false
+		if bhop_chain_count >= bhop_min_chain_for_boost:
+			# La zancada de jedi_sprint lleva adelante la pierna contraria al salto anterior.
+			_bhop._jedi_bound_start_phase = 0.5 if _model_animation.next_takeoff() == "right" else 0.0
+		else:
+			# El clip genérico "jump" lleva la pierna izquierda adelante.
+			_model_animation.last_takeoff = "left"
 	if launch.feedback:
 		play_bhop_feedback(timing)
 	is_crouch_jumping = false
@@ -1323,6 +1438,7 @@ func handle_normal_jump_start():
 		# La anticipación tiene su propio clip, sincronizado con la fuerza acumulada.
 
 func handle_jump_charge(delta):
+	_jump_coyote_left = jump_coyote_time if is_on_floor() else maxf(0.0, _jump_coyote_left - delta)
 	if not is_charging:
 		_jump.sprint_pending = false
 		return
@@ -1334,6 +1450,9 @@ func handle_jump_charge(delta):
 			_jump.sprint_pending = false
 			bhop_speed_bonus = 0.0
 			bhop_chain_count = 0
+	elif movement_input.is_held(&"jump") and _jump_coyote_left > 0.0 and velocity.y <= 0.0:
+		# Recién salido del borde: conservar la carga sin sumar más hasta que suelte.
+		pass
 	elif movement_input.just_released(&"jump") and is_charging:
 		if _jump.sprint_pending:
 			# Toque corto: ejecutar el salto de sprint / bunny hop.
@@ -1372,7 +1491,7 @@ func release_jump_charge():
 # =============================================================================
 
 func handle_movement_logic(delta):
-	var input_dir = movement_input.get_move_vector()
+	var input_dir = Vector2.ZERO if inventory_open else movement_input.get_move_vector()
 	var direction = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
 	var forward_amount = -input_dir.y
 	if is_sliding:
@@ -1784,7 +1903,8 @@ func update_animation_parameters(delta: float):
 	_weapons.tick(delta, _hands_free() and not _beam.active, orbit_camera_active)
 	_melee_pose.update_pose(delta, _melee)
 	_foot_ik.update_ground(_feet_can_plant())
-	_edge_slip.update(delta, not _beam.active and _foot_ik.probed and not _foot_ik.supported.has(true))
+	# Preparando un salto en la orilla, el borde no empuja: el salto sale desde ahí.
+	_edge_slip.update(delta, not _beam.active and not is_charging and _foot_ik.probed and not _foot_ik.supported.has(true))
 	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
 	_turn_in_place.set_ground_pose(is_on_floor() and active_model_animation in ["runtime/idle", "runtime/beam_idle"],
 		is_on_floor() and _model_animation.kneel_blend_left > 0.0)

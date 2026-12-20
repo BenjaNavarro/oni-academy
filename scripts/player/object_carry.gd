@@ -6,6 +6,7 @@ const CarryPose = preload("res://scripts/player/animation/carry_pose.gd")
 const CLAIM := &"_carried_by"
 const BALL := &"throwable_ball"
 const ArenaBall = preload("res://scripts/arena_ball.gd")
+const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const PICKUP := &"pickup"
 const HANDOFF_TIME := 0.32
 
@@ -56,8 +57,8 @@ func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: floa
 	# Nunca heredar el giro ni el impulso del balón como plataforma móvil.
 	body.platform_floor_layers &= ~ArenaBall.LAYER
 	body.platform_wall_layers &= ~ArenaBall.LAYER
-	# Recoger también balones, aunque el personaje nunca pueda pisarlos como suelo.
-	_search.collision_mask = body.collision_mask | ArenaBall.LAYER
+	# Recoger también balones y objetos sueltos, aunque el personaje nunca los pise.
+	_search.collision_mask = body.collision_mask | ArenaBall.LAYER | ItemPickup.LAYER
 	_pose = CarryPose.new()
 	_pose.setup(body, rig)
 

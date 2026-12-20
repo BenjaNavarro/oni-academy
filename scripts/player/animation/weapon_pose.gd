@@ -15,6 +15,11 @@ var recoil := 0.0
 var reload_blend := 0.0
 var block := 0.0
 var aim_point := Vector3.FORWARD * 100
+## 0 = agarre con IK; 1 = el arma acompaña la mano animada (rodadas, giros, trepadas).
+var loose := 0.0
+var loose_target := false
+## Segundos para pasar de un modo al otro.
+const LOOSE_BLEND_TIME := 0.14
 var _body: CharacterBody3D
 var _rig: Skeleton3D
 var _shoulders: Array[int] = []
@@ -42,8 +47,32 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, strike: Strike) -> void:
 
 
 func set_drawn(drawn: bool) -> void:
+	if drawn and not active:
+		# Al desenfundar durante una maniobra, aparecer directamente en la mano.
+		loose = 1.0 if loose_target else 0.0
 	active = drawn
 	model.visible = drawn
+
+
+## El agarre completo está listo: sin maniobra en curso ni transición.
+func gripping() -> bool:
+	return active and loose == 0.0
+
+
+## Transformación del arma (local al personaje) si la mano principal la sostiene
+## tal como queda la muñeca, con los mismos ejes que usa el IK.
+func _in_hand() -> Transform3D:
+	var gun := weapon in [&"pistol", &"rifle"]
+	var main := 1 if side > 0 else 0
+	var hand := _rig.get_bone_global_pose(_hands[main])
+	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
+	var hand_body := to_body * Transform3D(hand.basis.orthonormalized(), hand.origin)
+	var fingers := Vector3.FORWARD if gun else Vector3.DOWN
+	var palm := Vector3(-side, 0, 0)
+	# En este rig +Y apunta a los dedos y +Z a la palma.
+	var grip_axes := Basis(fingers.cross(palm), fingers, palm)
+	var orientation := hand_body.basis.orthonormalized() * grip_axes.inverse()
+	return Transform3D(orientation, hand_body.origin - orientation * _wrist(true))
 
 
 func _shoulder(i: int) -> Vector3:
@@ -124,28 +153,43 @@ func _fit(grip: Transform3D) -> Transform3D:
 	return grip
 
 
-func _process_modification_with_delta(_delta: float) -> void:
+func _process_modification_with_delta(delta: float) -> void:
 	var gun := weapon in [&"pistol", &"rifle"]
+	loose = move_toward(loose, 1.0 if loose_target else 0.0, delta / LOOSE_BLEND_TIME)
+	var grip: Transform3D
 	if gun:
-		model.transform = firearm_grip()
+		grip = firearm_grip()
 	else:
-		model.global_transform = rod_grip(_strike)
+		grip = _body.global_transform.affine_inverse() * rod_grip(_strike)
+	if loose > 0.0:
+		var weight := smoothstep(0.0, 1.0, loose)
+		model.transform = grip.interpolate_with(_in_hand(), weight)
+	else:
+		model.transform = grip
+	if loose >= 1.0:
+		# La animación manda sobre los brazos; solo cerrar la mano principal.
+		_curl(1 if side > 0 else 0, gun, true)
+		return
 	var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
 	var frame := to_rig.basis * model.basis
 	for i in 2:
 		var s := -1 if i == 0 else 1
 		var main := s == side
-		if not main and weapon in [&"pistol", &"baton"]:
+		if not main and (weapon in [&"pistol", &"baton"] or loose > 0.5):
 			continue
 		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
 		var fingers := Vector3.FORWARD if gun else Vector3.DOWN
 		var wrist := to_rig * (model.transform * _wrist(main))
 		var pole := to_rig.basis * Vector3(0.58 * s, -0.95, 0.32)
 		ArmIK.solve(_rig, _hands[i], wrist, pole, frame, fingers, palm)
-		for j in _fingers[i].size():
-			var bone: int = _fingers[i][j]
-			var curl: float = [0.18, 1.14, 0.88][j % 3]
-			if gun and main and j < 3:
-				curl *= 0.42
-			var rest := _rig.get_bone_rest(bone).basis.get_rotation_quaternion()
-			_rig.set_bone_pose_rotation(bone, rest * Quaternion(Vector3.RIGHT, curl))
+		_curl(i, gun, main)
+
+
+func _curl(i: int, gun: bool, main: bool) -> void:
+	for j in _fingers[i].size():
+		var bone: int = _fingers[i][j]
+		var curl: float = [0.18, 1.14, 0.88][j % 3]
+		if gun and main and j < 3:
+			curl *= 0.42
+		var rest := _rig.get_bone_rest(bone).basis.get_rotation_quaternion()
+		_rig.set_bone_pose_rotation(bone, rest * Quaternion(Vector3.RIGHT, curl))

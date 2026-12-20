@@ -15,6 +15,7 @@ const BeamBalance = preload("res://scripts/player/beam_balance.gd")
 const MAX_STEP_UP := 0.45
 ## Máximo que baja un pie (y la cadera) bajo el origen del cuerpo.
 const MAX_DROP := 0.5
+const STAIR_RAMP_LAYER := preload("res://scripts/stairs.gd").RAMP_LAYER
 ## Inclinación máxima del pie para seguir la normal.
 const MAX_FOOT_TILT := deg_to_rad(30.0)
 const BLEND_TIME := 0.15
@@ -102,7 +103,8 @@ func update_ground(grounded: bool) -> void:
 func _probe(space: PhysicsDirectSpaceState3D, at: Vector3, base_y: float, s: float) -> Dictionary:
 	var from := Vector3(at.x, base_y + MAX_STEP_UP * s, at.z)
 	var to := Vector3(at.x, base_y - MAX_DROP * s, at.z)
-	var query := PhysicsRayQueryParameters3D.create(from, to, _body.collision_mask, [_body.get_rid()])
+	# Las rampas de escalera solo sostienen el cuerpo: los pies buscan los peldaños.
+	var query := PhysicsRayQueryParameters3D.create(from, to, _body.collision_mask & ~STAIR_RAMP_LAYER, [_body.get_rid()])
 	var hit := space.intersect_ray(query)
 	# Otros personajes no sirven de apoyo para los pies.
 	if not hit.is_empty() and hit.collider is Node and (hit.collider as Node).is_in_group(&"characters"):
@@ -147,7 +149,7 @@ func _process_modification_with_delta(delta: float) -> void:
 
 	for i in 2:
 		var leg: Array = _legs[i]
-		# El objetivo se guardó antes de bajar la cadera y coincide con el sondeo.
+		# El objetivo se swsguardó antes de bajar la cadera y coincide con el sondeo.
 		var target := _anim_ankle[i] + Vector3.UP * (_offset[i] * w)
 		_solve(leg, to_rig * target)
 		# Recuperar la orientación animada del pie y sumarle la del suelo.

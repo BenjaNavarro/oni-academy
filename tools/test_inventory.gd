@@ -4,14 +4,16 @@ extends "res://tools/test_object_carry.gd"
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const Stats = preload("res://scripts/stats/character_stats.gd")
-const WeaponPickup = preload("res://scripts/inventory/weapon_pickup.gd")
+const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 
 
 func _run() -> void:
 	_rules()
 	await _player()
 	await _throwing()
+	await _gear()
 	await _panel()
+	await _step_on_items()
 	if stage:
 		stage.free()
 	await process_frame
@@ -39,6 +41,9 @@ func _rules() -> void:
 	check(near(inv.load_ratio(), 0.45) and inv.load_level() == ItemCatalog.Load.MEDIUM, "La carga se mide contra la capacidad")
 	inv.add(&"staff")
 	check(inv.load_level() == ItemCatalog.Load.OVERLOADED and inv.load_ratio() > 1.0, "Se puede exceder la capacidad")
+	inv.add(&"backpack")
+	check(near(inv.total_capacity(), 17.0) and inv.load_level() == ItemCatalog.Load.LIGHT, "La mochila amplía la capacidad")
+	inv.remove(&"backpack")
 	check(ItemCatalog.load_level(0.0) == ItemCatalog.Load.LIGHT and ItemCatalog.load_level(1.0) == ItemCatalog.Load.HEAVY, "Límites de los niveles")
 
 	var weak := Stats.new()
@@ -52,8 +57,9 @@ func _player() -> void:
 	await frames(10)
 	var inv = player.inventory
 	var w = player._weapons
-	check(inv.items().size() == 4, "El jugador empieza con las cuatro armas de prueba")
-	check(near(inv.total_weight(), 7.1), "Peso inicial de las armas")
+	check(inv.items().size() == 5 and inv.has(&"backpack"), "El jugador empieza con las cuatro armas de prueba y la mochila")
+	check(near(inv.total_weight(), 8.5), "Peso inicial de las armas y la mochila")
+	check(near(inv.total_capacity(), inv.capacity + 15.0), "La mochila suma capacidad")
 	check(near(inv.capacity, player.carry_capacity * player.stats.carry_capacity_multiplier()), "La capacidad sale del Player y la Fuerza")
 
 	player.stats.train(&"fuerza", 500.0)
@@ -79,7 +85,7 @@ func _player() -> void:
 
 
 func _pickups() -> Array:
-	return stage.get_children().filter(func(n: Node) -> bool: return n is WeaponPickup)
+	return stage.get_children().filter(func(n: Node) -> bool: return n is ItemPickup)
 
 
 func _throwing() -> void:
@@ -135,13 +141,51 @@ func _throwing() -> void:
 
 	# Con el arma ya en el inventario, otra igual se lleva en brazos.
 	tap(KEY_0)
-	var spare := WeaponPickup.create(&"pistol")
+	var spare := ItemPickup.create(&"pistol")
 	stage.add_child(spare)
 	spare.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
 	await frames(40)
 	tap(KEY_E)
 	await frames(5)
 	check(player.held_object == spare and inv.count(&"pistol") == 1, "Una pistola repetida se lleva en brazos")
+
+
+func _gear() -> void:
+	fixture()
+	await frames(10)
+	var gear = player._gear
+	var inv = player.inventory
+	var shown := func() -> Array:
+		var ids := []
+		for id in gear.pieces:
+			if gear.pieces[id].visible:
+				ids.append(String(id))
+		ids.sort()
+		return ids
+	check(shown.call() == ["backpack", "baton", "pistol", "rifle", "staff"], "Sin arma en la mano, todo se ve sobre el cuerpo")
+	var hips: Vector3 = player.to_local(player.get_node("visuals/mixamo_base/Armature/Skeleton3D").global_transform
+		* player.get_node("visuals/mixamo_base/Armature/Skeleton3D").get_bone_global_pose(
+		player.get_node("visuals/mixamo_base/Armature/Skeleton3D").find_bone("mixamorig_Hips")).origin)
+	var pack: Vector3 = gear.pieces[&"backpack"].position
+	check(pack.z > 0.1 and pack.y > hips.y, "La mochila va en la espalda, por encima de la cadera")
+	check(gear.pieces[&"pistol"].position.x > 0.1 and gear.pieces[&"baton"].position.x < -0.1, "Pistola a la derecha y vara corta a la izquierda")
+	tap(KEY_2)
+	await frames(10)
+	check(not gear.pieces[&"rifle"].visible and player._weapons.pose.model.visible, "El rifle en la mano deja la espalda")
+	tap(KEY_0)
+	await frames(4)
+	check(gear.pieces[&"rifle"].visible, "Guardar el rifle lo devuelve a la espalda")
+	inv.remove(&"backpack")
+	await frames(2)
+	check(not gear.pieces[&"backpack"].visible, "Sin mochila no se dibuja")
+	# El equipo sigue al cuerpo al correr.
+	var before: Vector3 = gear.pieces[&"pistol"].position
+	key(KEY_W, true)
+	key(KEY_SHIFT, true)
+	await frames(30)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	check(gear.pieces[&"pistol"].position.distance_to(before) > 0.005, "La funda acompaña la animación de la cadera")
 
 
 func _click() -> void:
@@ -157,10 +201,145 @@ func _panel() -> void:
 	player = stage.get_node("Player")
 	await frames(5)
 	var panel = stage.get_node("Instructions/InventoryPanel")
-	check(not panel.expanded, "El panel empieza recogido")
+	var menu = stage.get_node("Instructions/InventoryMenu")
+	var gear = player._gear
+	var inv = player.inventory
+	check(panel.visible and not menu.visible, "Empieza con la barra de carga y el menú cerrado")
+	check(get_nodes_in_group_count(ItemPickup.ITEMS) >= 4, "El mapa deja suministros sueltos cerca de la salida")
+
+	# Abrir: se agacha, guarda el arma y la mochila baja al suelo.
+	tap(KEY_2)
+	await frames(10)
+	var start: Vector3 = player.global_position
 	tap(KEY_TAB)
 	await frames(2)
-	check(panel.expanded, "Tab despliega el inventario")
+	check(menu.is_open and menu.visible and player.inventory_open, "Tab abre el menú de inventario")
+	check(not panel.visible, "La barra de carga se oculta con el menú abierto")
+	check(player.is_crouching, "Al revisar el inventario se agacha")
+	check(player._weapons.equipped == &"unarmed" and player.chosen_weapon() == &"rifle", "Enfunda el arma y recuerda cuál era")
+	await frames(40)
+	var pack: Node3D = gear.pieces[&"backpack"]
+	check(near(gear.pack_out, 1.0) and pack.visible, "La mochila sale de la espalda")
+	check(pack.position.distance_to(gear.PACK_GROUND.origin) < 0.01 and pack.position.z < -0.2 and pack.position.y < 0.3, "La mochila queda en el suelo, por delante")
+	check(near(pack.get_node("Flap").rotation.x, preload("res://scripts/inventory/item_models.gd").FLAP_OPEN), "La tapa queda abierta")
+	key(KEY_W, true)
+	await frames(20)
+	key(KEY_W, false)
+	var moved := Vector2(player.global_position.x - start.x, player.global_position.z - start.z).length()
+	check(moved < 0.05, "Con el menú abierto no camina (%.3f m)" % moved)
+
+	# Recoger del suelo: la pila parcial queda en el suelo.
+	var loose: RigidBody3D = ItemPickup.create(&"bandage", 25)
+	stage.add_child(loose)
+	loose.global_position = player.global_position + player.global_basis * Vector3(0.4, 0.3, -0.9)
+	await frames(20)
+	check(loose in player.nearby_items(), "El objeto al alcance aparece en CERCA")
+	check(_rows(menu, menu.Zone.NEARBY).any(func(row) -> bool: return row.item == loose), "La columna CERCA lista el objeto")
+	check(menu.take(loose) == 20 and inv.count(&"bandage") == 20 and loose.count == 5, "Recoge hasta llenar la pila y deja el resto")
+	await frames(2)
+	check(_rows(menu, menu.Zone.PACK).any(func(row) -> bool: return row.id == &"bandage"), "La venda pasa a MOCHILA")
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	var row = _rows(menu, menu.Zone.PACK).filter(func(r) -> bool: return r.id == &"bandage")[0]
+	row._gui_input(right)
+	await frames(2)
+	var dropped := get_tree_items().filter(func(item) -> bool: return item.item_id == &"bandage" and item.count == 20)
+	check(not inv.has(&"bandage") and dropped.size() == 1, "Clic derecho suelta la pila entera")
+	menu.move_to(menu.Zone.PACK, {"zone": menu.Zone.NEARBY, "id": &"bandage", "item": dropped[0]})
+	await frames(2)
+	check(inv.count(&"bandage") == 20, "Arrastrar de CERCA a MOCHILA la recoge")
+
+	# Equipo: elegir arma y soltar otra.
+	menu.equip(&"pistol")
+	await frames(2)
+	check(player.chosen_weapon() == &"pistol" and player._weapons.equipped == &"unarmed", "Equipar con el menú abierto espera al cierre")
+	menu.drop(&"staff")
+	await frames(2)
+	check(not inv.has(&"staff") and get_tree_items().any(func(item) -> bool: return item.item_id == &"staff"), "Soltar la vara larga la deja en el suelo")
+	check(_rows(menu, menu.Zone.GEAR).size() == 4, "La ranura vacía sigue en EQUIPO")
+
+	# Cerrar: vuelve el arma elegida, se levanta y la mochila vuelve a la espalda.
+	tap(KEY_TAB)
+	await frames(45)
+	check(not menu.visible and not player.inventory_open and panel.visible, "Tab cierra el menú")
+	check(player._weapons.equipped == &"pistol", "Al cerrar saca el arma elegida")
+	check(not player.is_crouching, "Al cerrar se levanta")
+	check(near(gear.pack_out, 0.0) and gear.pieces[&"backpack"].position.z > 0.1, "La mochila vuelve a la espalda")
+
+	# Esc cierra el menú antes de pausar.
 	tap(KEY_TAB)
 	await frames(2)
-	check(not panel.expanded, "Tab lo vuelve a recoger")
+	tap(KEY_ESCAPE)
+	await frames(2)
+	check(not player.inventory_open and not paused, "Esc cierra el menú sin pausar")
+
+	# En el aire no se abre.
+	player.velocity.y = 6.0
+	await frames(3)
+	check(not player.set_inventory_open(true), "En el aire no se puede abrir")
+
+
+## Pisar objetos sueltos no lanza al personaje: no son suelo ni escalón.
+func _step_on_items() -> void:
+	if stage:
+		stage.free()
+	stage = preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(stage)
+	player = stage.get_node("Player")
+	await frames(10)
+	var forward: Vector3 = -player.global_basis.z.normalized()
+	var placed := []
+	for i in 4:
+		var id: StringName = [&"medkit", &"rifle_ammo", &"bandage", &"pistol_ammo"][i]
+		var item: RigidBody3D = ItemPickup.create(id, 5 if id != &"medkit" else 1)
+		stage.add_child(item)
+		item.global_position = player.global_position + forward * (1.2 + i * 0.5) + Vector3.UP * 0.1
+		placed.append(item)
+	await frames(30)
+	check(placed.all(func(item) -> bool: return item.collision_layer == ItemPickup.LAYER), "Los objetos sueltos usan su propia capa")
+	var floor_y: float = player.global_position.y
+	var run_start: Vector3 = player.global_position
+	var highest := floor_y
+	var fastest := 0.0
+	key(KEY_W, true)
+	key(KEY_SHIFT, true)
+	for n in 70:
+		await physics_frame
+		highest = maxf(highest, player.global_position.y)
+		fastest = maxf(fastest, player.velocity.y)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	check(highest - floor_y < 0.05 and fastest < 0.5, "Correr sobre objetos sueltos no lo levanta (sube %.2f m, %.2f m/s)" % [highest - floor_y, fastest])
+	var ran := Vector2(player.global_position.x - run_start.x, player.global_position.z - run_start.z).length()
+	check(ran > 3.0, "Los objetos no frenan al personaje como una caja (%.2f m)" % ran)
+	await frames(30)
+	check(player.is_on_floor(), "Sigue en el suelo tras pisar los objetos")
+	# E sigue guardando un objeto delante aunque no sea sólido para el personaje.
+	for item in placed:
+		if is_instance_valid(item):
+			item.queue_free()
+	# Lejos de los escalones del mapa, que tapan la vista al final de la carrera.
+	player.global_position = Vector3(1.2, 0.0, 9.0)
+	player.velocity = Vector3.ZERO
+	await frames(20)
+	var medkits: int = player.inventory.count(&"medkit")
+	var kit: RigidBody3D = ItemPickup.create(&"medkit")
+	stage.add_child(kit)
+	kit.global_position = player.global_position + (-player.global_basis.z.normalized()) * 0.9 + Vector3.UP * 0.1
+	await frames(30)
+	tap(KEY_E)
+	await frames(10)
+	check(player.inventory.count(&"medkit") == medkits + 1, "E guarda un objeto suelto")
+
+
+func get_nodes_in_group_count(group: StringName) -> int:
+	return get_nodes_in_group(group).size()
+
+
+func get_tree_items() -> Array:
+	return get_nodes_in_group(ItemPickup.ITEMS).filter(func(item) -> bool: return not item.is_queued_for_deletion())
+
+
+func _rows(menu, zone) -> Array:
+	return menu._zones[zone].get_children().filter(func(row) -> bool: return row is PanelContainer)
