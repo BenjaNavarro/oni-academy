@@ -59,14 +59,14 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 		piece.visible = false
 		body.add_child(piece)
 		var rest := to_body * rig.get_bone_global_rest(bone)
-		var basis := Basis.looking_at(Vector3(mount[2]).normalized(), mount[3])
+		var facing := Basis.looking_at(Vector3(mount[2]).normalized(), mount[3])
 		# El centro de la pieza, no su empuñadura, queda en el punto de montaje.
 		var center := Items.bounds(piece).get_center()
-		var origin: Vector3 = rest.origin + mount[1] - basis * center
+		var origin: Vector3 = rest.origin + mount[1] - facing * center
 		pieces[id] = piece
 		_bones[id] = bone
 		_rest[id] = rest
-		_placements[id] = Transform3D(basis, origin)
+		_placements[id] = Transform3D(facing, origin)
 	rig.add_child(self)
 
 

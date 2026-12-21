@@ -99,7 +99,7 @@ func update_ground(grounded: bool) -> void:
 		if normal.y > 0.2:
 			_target_normal[i] = normal.normalized()
 
-
+ 
 func _probe(space: PhysicsDirectSpaceState3D, at: Vector3, base_y: float, s: float) -> Dictionary:
 	var from := Vector3(at.x, base_y + MAX_STEP_UP * s, at.z)
 	var to := Vector3(at.x, base_y - MAX_DROP * s, at.z)

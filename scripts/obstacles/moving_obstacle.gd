@@ -5,7 +5,9 @@ extends AnimatableBody3D
 ## (`knock_down`), y el ragdoll activo hace el resto.
 ##
 ## Las piezas visibles y las colisiones son hijos de este nodo; el detector de
-## golpes (un Area3D con las mismas formas, algo más grandes) se crea solo.
+## golpes (un Area3D con las mismas formas, algo más grandes) se crea solo. El
+## detector solo preselecciona: el golpe cuenta si el cuerpo visible (los huesos del
+## esqueleto) llega a tocar el obstáculo, no la cápsula, que es más ancha.
 
 enum Motion { SPIN, SWING, PUSH }
 
@@ -22,8 +24,12 @@ enum Motion { SPIN, SWING, PUSH }
 @export var knockdown_speed := 3.0
 ## Multiplica la velocidad del golpe que hereda el ragdoll.
 @export var knockdown_boost := 1.4
-## Margen del detector de golpes alrededor de las colisiones (m).
-const HIT_MARGIN := 0.12
+## Margen del detector alrededor de las colisiones (m). Solo preselecciona, así
+## que es generoso: incluye brazos fuera de la cápsula.
+const HIT_MARGIN := 0.3
+## Distancia del obstáculo a la línea de un hueso que cuenta como contacto (m):
+## más o menos el grosor de un miembro.
+const LIMB_RADIUS := 0.1
 ## Tiempo sin volver a golpear al mismo cuerpo (s).
 const HIT_COOLDOWN := 0.6
 
@@ -66,7 +72,10 @@ func _physics_process(delta: float) -> void:
 	for body in _detector.get_overlapping_bodies():
 		if body == self or _cooldowns.has(body) or not body.has_method(&"knock_down"):
 			continue
-		var hit := point_velocity(body.global_position + Vector3.UP * 0.9, delta)
+		var contact: Variant = _contact_point(body)
+		if contact == null:
+			continue
+		var hit := point_velocity(contact, delta)
 		if hit.length() < knockdown_speed:
 			continue
 		if body.knock_down(hit * knockdown_boost + Vector3.UP * 1.5):
@@ -92,3 +101,33 @@ func _offset(t: float) -> Transform3D:
 func point_velocity(point: Vector3, delta: float) -> Vector3:
 	var before: Vector3 = _previous * (global_transform.affine_inverse() * point)
 	return (point - before) / maxf(delta, 0.0001)
+
+
+## Punto del cuerpo visible que toca el obstáculo, o null. Con esqueleto se prueban
+## los huesos (cada uno como segmento hasta su padre); sin esqueleto basta con que
+## el cuerpo esté dentro del detector y se usa su centro.
+func _contact_point(body: Node3D) -> Variant:
+	var skeletons := body.find_children("*", "Skeleton3D", true, false)
+	if skeletons.is_empty():
+		return body.global_position + Vector3.UP * 0.9
+	var skeleton: Skeleton3D = skeletons[0]
+	var to_world := skeleton.global_transform
+	var points: Array[Vector3] = []
+	points.resize(skeleton.get_bone_count())
+	for i in points.size():
+		points[i] = to_world * skeleton.get_bone_global_pose(i).origin
+	for child in get_children():
+		if not (child is CollisionShape3D and child.shape is BoxShape3D):
+			continue
+		var into_shape: Transform3D = child.global_transform.affine_inverse()
+		var half: Vector3 = child.shape.size * 0.5
+		for i in points.size():
+			var parent := skeleton.get_bone_parent(i)
+			var a := into_shape * points[i]
+			var b := into_shape * points[parent] if parent >= 0 else a
+			# Tres muestras por hueso bastan: los miembros miden 0,3-0,45 m.
+			for t in [0.0, 0.5, 1.0]:
+				var p: Vector3 = a.lerp(b, t)
+				if p.distance_to(p.clamp(-half, half)) <= LIMB_RADIUS:
+					return child.global_transform * p
+	return null

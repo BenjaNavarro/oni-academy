@@ -54,14 +54,14 @@ func _rebuild() -> void:
 	_static_box(root, Vector3(width + 0.8, 0.7, 0.4), Vector3(0, 0.35, -half), PURPLE)
 	_strip(root, Vector3(width, 0.02, 0.5), Vector3(0, 0.01, half - 2.0), WHITE)
 	_strip(root, Vector3(width, 0.02, 0.5), Vector3(0, 0.01, -half + 1.5), YELLOW)
-	var sign := Label3D.new()
-	sign.text = "PISTA DE DERRIBOS"
-	sign.font_size = 96
-	sign.pixel_size = 0.01
-	sign.outline_size = 18
-	sign.position = Vector3(0, 3.2, half - 2.0)
-	sign.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	root.add_child(sign)
+	var title := Label3D.new()
+	title.text = "PISTA DE DERRIBOS"
+	title.font_size = 96
+	title.pixel_size = 0.01
+	title.outline_size = 18
+	title.position = Vector3(0, 3.2, half - 2.0)
+	title.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	root.add_child(title)
 
 	_sweeper(root, Vector3(0, 0, half - 8.0), 1.5, [[0.45, 0.0]], PINK, "BarridaBaja")
 	for i in 3:

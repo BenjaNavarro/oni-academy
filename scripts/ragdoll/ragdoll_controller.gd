@@ -61,8 +61,6 @@ const MUSCLE_MAX_SPIN := 30.0
 ## Velocidades máximas de cada pieza (m/s y rad/s); ver _limit_speeds.
 const MAX_LINEAR_SPEED := 20.0
 const MAX_ANGULAR_SPEED := 30.0
-## Suavidad de los límites de las articulaciones (ver _make_joint).
-const JOINT_SOFTNESS := 0.3
 
 var _container: Node3D
 ## Por hueso simulado: { "idx": int, "body": RigidBody3D, "parent": RigidBody3D,
@@ -316,9 +314,6 @@ func _make_joint(data: Dictionary) -> void:
 	joint.global_transform = Transform3D(Basis(Quaternion(Vector3.RIGHT, data["axis"])), data["origin"])
 	joint.swing_span = deg_to_rad(data["swing"])
 	joint.twist_span = deg_to_rad(data["twist"])
-	# Con la suavidad por defecto (0.8) los cuerpos ligeros (manos, pies) entran en
-	# resonancia al tocar el suelo y el ragdoll explota; 0.3 lo mantiene estable.
-	joint.softness = JOINT_SOFTNESS
 	joint.node_a = joint.get_path_to(data["parent"])
 	joint.node_b = joint.get_path_to(data["child"])
 
@@ -395,6 +390,6 @@ class PoseBlend extends SkeletonModifier3D:
 			if _roots.has(i):
 				saved = to_skeleton * saved
 			var animated := target.get_bone_pose(i)
-			var rotation := animated.basis.get_rotation_quaternion().slerp(saved.basis.orthonormalized().get_rotation_quaternion(), t)
-			target.set_bone_pose(i, Transform3D(Basis(rotation).scaled(animated.basis.get_scale()), animated.origin.lerp(saved.origin, t)))
+			var blended := animated.basis.get_rotation_quaternion().slerp(saved.basis.orthonormalized().get_rotation_quaternion(), t)
+			target.set_bone_pose(i, Transform3D(Basis(blended).scaled(animated.basis.get_scale()), animated.origin.lerp(saved.origin, t)))
 		weight = maxf(0.0, weight - delta / maxf(_duration, 0.001))

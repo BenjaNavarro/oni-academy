@@ -17,9 +17,9 @@ var capacity := 25.0:
 var _counts := {}  # StringName -> int
 
 
-func _init(items: Dictionary = {}) -> void:
-	for id in items:
-		add(id, int(items[id]))
+func _init(initial: Dictionary = {}) -> void:
+	for id in initial:
+		add(id, int(initial[id]))
 
 
 ## Agrega hasta `amount` unidades respetando el límite por pila. Devuelve las agregadas.

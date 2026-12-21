@@ -1,4 +1,4 @@
-[gd_resource type="AnimationLibrary" format=3]
+[gd_resource type="AnimationLibrary" format=3 uid="uid://0d3djfm6d7e6"]
 
 [sub_resource type="Animation" id="Animation_a6307"]
 resource_name = "vault_box_fence"

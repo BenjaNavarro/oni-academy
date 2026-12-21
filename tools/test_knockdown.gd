@@ -12,6 +12,7 @@ func _run() -> void:
 	await _many_hits()
 	await _pusher(4.0, true)
 	await _pusher(100.0, false)
+	await _near_miss()
 	await _course_builds()
 	stage.free()
 	await process_frame
@@ -112,6 +113,34 @@ func _pusher(threshold: float, should_knock: bool) -> void:
 		check(player.global_position.z > 0.5, "Y lo lanza en su dirección (z=%.2f)" % player.global_position.z)
 	else:
 		check(not knocked, "Por debajo del umbral, el obstáculo no derriba")
+
+
+## Un golpe rápido que roza la cápsula (más ancha que el cuerpo) sin tocar ningún
+## hueso no derriba: cuenta lo que se ve, no la colisión.
+func _near_miss() -> void:
+	_stage()
+	await frames(5)
+	var body := Obstacle.new()
+	body.motion = Obstacle.Motion.PUSH
+	body.axis = Vector3.BACK
+	# El frente del bloque se detiene a 0,42 m del centro del jugador.
+	body.amount = 1.18
+	body.period = 2.0
+	body.position = Vector3(0, 0, -2.0)
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	shape.shape.size = Vector3(1.6, 1.6, 0.8)
+	shape.position = Vector3(0, 0.9, 0)
+	body.add_child(shape)
+	stage.add_child(body)
+	var knocked := false
+	var touched := false
+	for f in 90:
+		await physics_frame
+		knocked = knocked or player.is_knocked_down
+		touched = touched or body.get_node("HitDetector").overlaps_body(player)
+	check(touched, "El bloque llega a entrar en el detector")
+	check(not knocked, "Rozar la cápsula sin tocar el cuerpo no derriba")
 
 
 func _course_builds() -> void:
