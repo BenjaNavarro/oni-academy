@@ -21,10 +21,16 @@ const STEEL := Color("4a5266")
 	set(value):
 		width = value
 		_rebuild()
-## Largo de la pista (m).
+## Largo del tramo con obstáculos (m).
 @export var length := 36.0:
 	set(value):
 		length = value
+		_rebuild()
+## Tramo libre entre la última barrida y la meta (m): las barras giratorias
+## alcanzan casi 6 m desde su poste, así que la meta queda fuera de su alcance.
+@export var finish_length := 10.0:
+	set(value):
+		finish_length = value
 		_rebuild()
 
 var _materials := {}
@@ -48,12 +54,13 @@ func _rebuild() -> void:
 	var side := width * 0.5
 
 	# Barandas a los lados, abiertas en la salida para entrar desde el mapa.
-	var rail_length := length - 4.0
+	var finish := -half - finish_length
+	var rail_length := length - 4.0 + finish_length
 	for x in [-side - 0.2, side + 0.2]:
-		_static_box(root, Vector3(0.4, 0.7, rail_length), Vector3(x, 0.35, -2.0), PURPLE)
-	_static_box(root, Vector3(width + 0.8, 0.7, 0.4), Vector3(0, 0.35, -half), PURPLE)
+		_static_box(root, Vector3(0.4, 0.7, rail_length), Vector3(x, 0.35, -2.0 - finish_length * 0.5), PURPLE)
+	_static_box(root, Vector3(width + 0.8, 0.7, 0.4), Vector3(0, 0.35, finish), PURPLE)
 	_strip(root, Vector3(width, 0.02, 0.5), Vector3(0, 0.01, half - 2.0), WHITE)
-	_strip(root, Vector3(width, 0.02, 0.5), Vector3(0, 0.01, -half + 1.5), YELLOW)
+	_strip(root, Vector3(width, 0.02, 0.5), Vector3(0, 0.01, finish + 1.5), YELLOW)
 	var title := Label3D.new()
 	title.text = "PISTA DE DERRIBOS"
 	title.font_size = 96

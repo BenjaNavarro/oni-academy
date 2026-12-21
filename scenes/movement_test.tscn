@@ -12,6 +12,7 @@
 [ext_resource type="Script" path="res://scripts/inventory_menu.gd" id="9_inventory_menu"]
 [ext_resource type="Script" path="res://scripts/inventory/item_spawner.gd" id="10_item_spawner"]
 [ext_resource type="Script" path="res://scripts/obstacles/knockdown_course.gd" id="11_knockdown_course"]
+[ext_resource type="Script" path="res://scripts/combat_practice.gd" id="12_practice"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
 sky_top_color = Color(0.18, 0.29, 0.43, 1)
@@ -91,8 +92,8 @@ material_override = SubResource("Mat_boundary")
 use_collision = true
 
 [node name="KnockdownGround" type="CSGBox3D" parent="Map"]
-position = Vector3(-31.5, -0.2, 0)
-size = Vector3(29, 0.4, 38)
+position = Vector3(-31.5, -0.2, -5)
+size = Vector3(29, 0.4, 48)
 material_override = SubResource("Mat_ground")
 use_collision = true
 
@@ -103,8 +104,14 @@ material_override = SubResource("Mat_boundary")
 use_collision = true
 
 [node name="KnockdownNorthBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-31.5, 0.4, -19)
+position = Vector3(-31.5, 0.4, -29)
 size = Vector3(29, 0.8, 0.4)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="KnockdownEastBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(-17, 0.4, -24)
+size = Vector3(0.4, 0.8, 10)
 material_override = SubResource("Mat_boundary")
 use_collision = true
 
@@ -113,8 +120,8 @@ position = Vector3(-31, 0, 1)
 script = ExtResource("11_knockdown_course")
 
 [node name="WestBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-46, 0.4, 0)
-size = Vector3(0.4, 0.8, 38)
+position = Vector3(-46, 0.4, -5)
+size = Vector3(0.4, 0.8, 48)
 material_override = SubResource("Mat_boundary")
 use_collision = true
 
@@ -535,3 +542,6 @@ script = ExtResource("9_inventory_menu")
 
 [node name="PauseController" type="CanvasLayer" parent="."]
 script = ExtResource("2_pause")
+
+[node name="CombatPractice" type="Node3D" parent="."]
+script = ExtResource("12_practice")

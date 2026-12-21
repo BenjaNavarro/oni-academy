@@ -26,6 +26,9 @@ var _body: CharacterBody3D
 var _beam: BeamBalance
 var _rig: Skeleton3D
 var _hips := -1
+var _combat_weight := 0.0
+var _lead := 1.0
+var _support_shift := 0.0
 ## [izquierda, derecha]; cada una [muslo, rodilla, tobillo].
 var _legs: Array = [[], []]
 
@@ -63,7 +66,17 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance) -> void:
 	rig.add_child(self)
 
 
+## Cambiar la base antes de sondear el suelo mantiene los pies sobre peldaños
+## de distinta altura. Al patear el peso pasa al pie que sigue en el suelo.
+func combat_stance(delta: float, weight: float, lead: float, support: float) -> void:
+	_combat_weight = move_toward(_combat_weight, weight, delta * 6.0)
+	_lead = lead
+	_support_shift = move_toward(_support_shift, support, delta * 8.0)
+
+
 func reset_pose() -> void:
+	_combat_weight = 0.0
+	_support_shift = 0.0
 	_enabled = false
 	_weight = 0.0
 	for i in 2:
@@ -119,7 +132,14 @@ func _process_modification_with_delta(delta: float) -> void:
 	var to_rig := rig_xf.affine_inverse()
 	for i in 2:
 		var ankle := rig_xf * _rig.get_bone_global_pose(_legs[i][2]).origin
-		_anim_ankle[i] = _beam.foot_target(_body, ankle, i) if _beam.active else ankle
+		if _beam.active:
+			ankle = _beam.foot_target(_body, ankle, i)
+		elif _combat_weight > 0.0:
+			var side := -1.0 if i == 0 else 1.0
+			var guard := _body.to_global(Vector3(side * 0.19, 0, -side * _lead * 0.23))
+			guard.y = ankle.y
+			ankle = ankle.lerp(guard, _combat_weight)
+		_anim_ankle[i] = ankle
 	_has_anim = true
 
 	_weight = move_toward(_weight, 1.0 if _enabled else 0.0, delta / BLEND_TIME)
@@ -145,11 +165,13 @@ func _process_modification_with_delta(delta: float) -> void:
 
 	var hips := rig_xf * _rig.get_bone_global_pose(_hips)
 	hips.origin += Vector3.UP * drop
+	if not _beam.active:
+		hips.origin += _body.global_basis * Vector3(_support_shift * 0.14, -0.075, 0) * _combat_weight * w
 	_rig.set_bone_global_pose(_hips, to_rig * hips)
 
 	for i in 2:
 		var leg: Array = _legs[i]
-		# El objetivo se swsguardó antes de bajar la cadera y coincide con el sondeo.
+		# El objetivo se guardó antes de bajar la cadera y coincide con el sondeo.
 		var target := _anim_ankle[i] + Vector3.UP * (_offset[i] * w)
 		_solve(leg, to_rig * target)
 		# Recuperar la orientación animada del pie y sumarle la del suelo.
@@ -180,6 +202,9 @@ func _solve(chain: Array, target: Vector3) -> void:
 	var along := (upper * upper - lower * lower + dist * dist) / (2.0 * dist)
 	var height := sqrt(maxf(upper * upper - along * along, 0.0))
 	var pole := mid_now - root
+	if _combat_weight > 0.0 and not _beam.active:
+		var knee_dir := -_body.global_basis.z + _body.global_basis.x * (-0.32 if chain[0] == _legs[0][0] else 0.32)
+		pole = pole.lerp(_rig.global_basis.inverse() * knee_dir, _combat_weight)
 	var bend := pole - dir * pole.dot(dir)
 	if bend.length_squared() < 0.000001:
 		# Pierna estirada: doblar la rodilla hacia delante del tobillo.

@@ -15,7 +15,7 @@ const SPINE_SHARE: Array[float] = [0.4, 0.3, 0.3]
 const HEAD_COUNTER := 0.5
 ## Giro extra del torso al golpear con el puño (hacia atrás al preparar).
 const WINDUP_TWIST := 0.12
-const STRIKE_TWIST := 0.25
+const STRIKE_TWIST := 0.74
 const LIMB_BLEND_IN := 0.06
 const LIMB_BLEND_OUT := 0.10
 
@@ -32,6 +32,14 @@ var _lead := 1.0
 var _block := 0.0
 var _parry := 0.0
 var _extra_twist := 0.0
+var _lean := 0.0
+var _roll := 0.0
+var _hit := Vector3.ZERO
+var _low_guard := 0.0
+var _preparing := false
+var _wind_from := Vector3.ZERO
+var _wind_weight := 0.0
+var _fingers := [[], []]
 var _arm_goal: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _arm_weight: Array[float] = [0.0, 0.0]
 var _leg_goal: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -53,16 +61,26 @@ func setup(visuals: Node3D, rig: Skeleton3D) -> void:
 		_legs[i] = [rig.find_bone("mixamorig_" + sides[i] + "UpLeg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Leg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Foot")]
+		for finger in ["Index", "Middle", "Ring", "Pinky"]:
+			for joint in range(1, 4):
+				var bone := rig.find_bone("mixamorig_" + sides[i] + "Hand" + finger + str(joint))
+				if bone >= 0:
+					_fingers[i].append(bone)
 	active = false
 	influence = 1.0
 	rig.add_child(self)
 
 
 func reset_pose() -> void:
+	_preparing = false
 	_stance = 0.0
 	_block = 0.0
 	_parry = 0.0
 	_extra_twist = 0.0
+	_lean = 0.0
+	_roll = 0.0
+	_low_guard = 0.0
+	_hit = Vector3.ZERO
 	for i in 2:
 		_arm_weight[i] = 0.0
 		_leg_weight[i] = 0.0
@@ -75,10 +93,20 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 	_stance = melee.readiness
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
+	_hit = melee.reaction
+	_low_guard = move_toward(_low_guard, 1.0 if melee.guard.low and melee.guard.active else 0.0, delta * 9.0)
 	_block = move_toward(_block, 1.0 if melee.guard.active else 0.0, delta / 0.08)
 	var busy: bool = strike.is_busy()
 	var punching: bool = busy and strike.kind == Catalog.Kind.PUNCH
 	var kicking: bool = busy and strike.kind == Catalog.Kind.KICK
+	# Si el mismo miembro cambia de trayectoria, partir de donde quedó en la
+	# recuperación. El nuevo golpe mantiene su propio arco y tiempo de salida.
+	var preparing: bool = strike.phase == Strike.Phase.WINDUP
+	if preparing and not _preparing:
+		var index := 1 if strike.side > 0 else 0
+		_wind_weight = _leg_weight[index] if kicking else _arm_weight[index]
+		_wind_from = _leg_goal[index] if kicking else _arm_goal[index]
+	_preparing = preparing
 	for i in 2:
 		var side := -1 if i == 0 else 1
 		var arm_on: bool = punching and strike.side == side
@@ -93,15 +121,38 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 			_leg_weight[i] = _leg_phase_weight(strike)
 		else:
 			_leg_weight[i] = move_toward(_leg_weight[i], 0.0, delta / LIMB_BLEND_OUT)
+	# El giro parte de los hombros. La mano trasera cruza la línea central,
+	# y al patear se carga el peso sobre la pierna de apoyo.
 	var twist_target := 0.0
-	if punching:
-		var sign_side := float(strike.side)
+	var lean := 0.0
+	var roll := 0.0
+	if busy and not strike.feint:
+		var side := float(strike.side)
+		var p: float = strike.progress()
+		var extension := 0.0
+		var wind := 0.0
 		match strike.phase:
-			Strike.Phase.WINDUP: twist_target = -sign_side * WINDUP_TWIST
-			Strike.Phase.ACTIVE: twist_target = sign_side * STRIKE_TWIST
-			Strike.Phase.RECOVER: twist_target = sign_side * STRIKE_TWIST * 0.4
-	_extra_twist = move_toward(_extra_twist, twist_target, delta * 4.0)
-	active = _stance > 0.001 or _block > 0.001 or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 \
+			Strike.Phase.WINDUP: wind = smoothstep(0.0, 1.0, p)
+			Strike.Phase.ACTIVE:
+				extension = smoothstep(0.0, 0.58, p)
+				wind = 1.0 - extension
+			Strike.Phase.RECOVER: extension = 1.0 - smoothstep(0.0, 0.82, p)
+		if punching:
+			twist_target = (side * STRIKE_TWIST - TWIST * _lead) * extension - side * WINDUP_TWIST * wind
+			lean = -0.24 * extension
+			roll = -side * extension * 0.12
+		elif kicking:
+			lean = 0.37 * extension
+			roll = side * (0.16 * wind + 0.36 * extension)
+			twist_target = -side * 0.40 * extension
+		else:
+			var travel := float(Catalog.travel_sign(strike.cut))
+			twist_target = travel * (wind * 0.34 - extension * 0.53)
+			lean = -0.19 * extension
+	_extra_twist = move_toward(_extra_twist, twist_target, delta * 16.0)
+	_lean = move_toward(_lean, lean, delta * 6.0)
+	_roll = move_toward(_roll, roll, delta * 6.0)
+	active = _hit.length_squared() > 0.0001 or _stance > 0.001 or _block > 0.001 or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 \
 		or _leg_weight[0] > 0.0 or _leg_weight[1] > 0.0
 
 
@@ -109,14 +160,18 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 # OBJETIVOS EN EL MARCO DEL PERSONAJE
 # =============================================================================
 
+func support_shift() -> float:
+	return _leg_weight[0] - _leg_weight[1]
+
+
 ## Posición de reposo de la mano respecto al pecho: guardia, o manos al rostro al bloquear.
 func _guard_goal(side: int) -> Vector3:
 	var s := float(side)
 	var lead_weight := 0.5 * (1.0 + s * _lead)
-	var rear := Vector3(s * 0.12, 0.10, 0.28)
-	var front := Vector3(s * 0.17, 0.08, 0.42)
+	var rear := Vector3(s * 0.12, 0.14, 0.23)
+	var front := Vector3(s * 0.15, 0.10, 0.36)
 	var guard := rear.lerp(front, lead_weight)
-	var blocking := Vector3(s * 0.10, 0.20, 0.36)
+	var blocking := Vector3(s * 0.115, 0.20 - _low_guard * 0.33, 0.23)
 	guard = guard.lerp(blocking, _block)
 	# Al desviar, los antebrazos barren hacia afuera.
 	guard.x += s * 0.28 * _parry
@@ -124,46 +179,37 @@ func _guard_goal(side: int) -> Vector3:
 
 
 func _arm_strike_goal(strike: RefCounted, side: int) -> Vector3:
-	var reach := float(strike.tech["reach"])
-	var hs := float(Catalog.travel_sign(strike.cut))
-	var vs := float(Catalog.vertical_sign(strike.cut))
-	var s := float(side)
-	var wind := Vector3(-hs * 0.45 if hs != 0.0 else s * 0.18, 0.02 - vs * 0.40, 0.12)
-	var end := Vector3(hs * 0.30 if hs != 0.0 else s * 0.08, 0.02 + vs * 0.35,
-		reach - 0.10 - 0.14 * absf(hs))
 	var rest := _guard_goal(side)
 	var p: float = strike.progress()
+	var base_y := 0.94 if strike.tech.crouched else 1.44
+	var offset := Vector3.UP * base_y
+	var wind := Catalog.limb_path(strike.tech, side, 0.0) - offset
 	match strike.phase:
 		Strike.Phase.WINDUP:
-			return rest.lerp(wind, smoothstep(0.0, 1.0, p))
+			return rest.lerp(_wind_from, _wind_weight).lerp(wind, smoothstep(0.0, 1.0, p))
 		Strike.Phase.ACTIVE:
-			return wind.lerp(end, 1.0 - (1.0 - p) * (1.0 - p))
+			return Catalog.limb_path(strike.tech, side, p) - offset
 		Strike.Phase.RECOVER:
 			if strike.feint:
-				# El amague estira un poco el brazo y vuelve sin llegar a golpear.
-				var start := rest.lerp(wind, smoothstep(0.0, 1.0, float(strike.feint_from)))
-				var fake := wind.lerp(end, 0.35)
-				if p < 0.45:
-					return start.lerp(fake, smoothstep(0.0, 1.0, p / 0.45))
-				return fake.lerp(rest, smoothstep(0.0, 1.0, (p - 0.45) / 0.55))
-			return end.lerp(rest, smoothstep(0.0, 1.0, p))
+				var start := rest.lerp(_wind_from, _wind_weight).lerp(wind, smoothstep(0.0, 1.0, float(strike.feint_from)))
+				return start.lerp(rest, p) + Vector3(0, 0, 0.14 * sin(p * PI))
+			var end := Catalog.limb_path(strike.tech, side, 1.0) - offset
+			return end.lerp(rest, smoothstep(0.0, 0.88, p))
 	return rest
 
 
-## Posición del pie respecto a la cadera de la pierna que patea.
 func _leg_strike_goal(strike: RefCounted, side: int) -> Vector3:
-	var reach := float(strike.tech["reach"])
-	var hs := float(Catalog.travel_sign(strike.cut))
-	var vs := float(Catalog.vertical_sign(strike.cut))
-	var s := float(side)
-	var wind := Vector3(-hs * 0.30 + s * 0.05, -0.28 + 0.20 * vs, 0.28)
-	var end := Vector3(hs * 0.50 if hs != 0.0 else s * 0.04, 0.15 + 0.60 * vs, reach - 0.15)
 	var p: float = strike.progress()
+	var base := Vector3(side * 0.09, 0.56 if strike.tech.crouched else 0.96, 0)
+	var wind := Catalog.limb_path(strike.tech, side, 0.0) - base
 	match strike.phase:
+		Strike.Phase.WINDUP:
+			return _wind_from.lerp(wind, smoothstep(0.0, 1.0, p)) if _wind_weight > 0.0 else wind
 		Strike.Phase.ACTIVE:
-			return wind.lerp(end, 1.0 - (1.0 - p) * (1.0 - p))
+			return Catalog.limb_path(strike.tech, side, p) - base
 		Strike.Phase.RECOVER:
-			return end.lerp(wind, smoothstep(0.0, 1.0, p))
+			var end := Catalog.limb_path(strike.tech, side, 1.0) - base
+			return end.lerp(wind, smoothstep(0.0, 0.74, p))
 	return wind
 
 
@@ -171,7 +217,7 @@ func _leg_strike_goal(strike: RefCounted, side: int) -> Vector3:
 func _leg_phase_weight(strike: RefCounted) -> float:
 	var p: float = strike.progress()
 	match strike.phase:
-		Strike.Phase.WINDUP: return smoothstep(0.0, 1.0, p)
+		Strike.Phase.WINDUP: return lerpf(_wind_weight, 1.0, smoothstep(0.0, 1.0, p))
 		Strike.Phase.RECOVER: return 1.0 - smoothstep(0.35, 1.0, p)
 	return 1.0
 
@@ -187,7 +233,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	if rig_scale < 0.00001:
 		return
 	var to_rig := _rig.global_basis.orthonormalized().transposed()
-	var unit := 1.0 / rig_scale
+	var unit := _visuals.global_basis.y.length() / rig_scale
 	var forward := -_visuals.global_basis.z
 	forward.y = 0.0
 	if forward.is_zero_approx():
@@ -199,7 +245,10 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var frame := func(v: Vector3) -> Vector3:
 		return to_rig * (right * v.x + Vector3.UP * v.y + forward * v.z) * unit
 
-	var twist := _stance * TWIST * _lead + _extra_twist
+	var twist := _stance * TWIST * _lead + _extra_twist + _hit.y * 0.32
+	for i in _spine.size():
+		_rotate_bone(_spine[i], to_rig * right, (_lean + _hit.z * 0.44) * SPINE_SHARE[i])
+		_rotate_bone(_spine[i], to_rig * -forward, (_roll - _hit.x * 0.38) * SPINE_SHARE[i])
 	if absf(twist) > 0.0001:
 		var axis := to_rig * Vector3.UP
 		for i in _spine.size():
@@ -216,7 +265,20 @@ func _process_modification_with_delta(_delta: float) -> void:
 			if weight > 0.001:
 				var chest := _chest()
 				var goal := _guard_goal(int(s)).lerp(_arm_goal[i], _arm_weight[i])
-				_solve(arm, chest + frame.call(goal), frame.call(Vector3(s * 0.55, -0.8, -0.25)), weight)
+				_solve(arm, chest + frame.call(goal), frame.call(Vector3(s * 0.39, -0.96, -0.10)), weight)
+				# La muñeca sigue al antebrazo en lugar de heredar la mano abierta del clip.
+				var forearm := _rig.get_bone_global_pose(arm[1])
+				var hand := _rig.get_bone_global_pose(arm[2])
+				var fingers := forearm.origin.direction_to(hand.origin)
+				var palm := (to_rig * (-right * s - Vector3.UP * _arm_weight[i])).slide(fingers).normalized()
+				if not palm.is_zero_approx():
+					var axes := Basis(fingers.cross(palm), fingers, palm)
+					hand.basis = hand.basis.orthonormalized().slerp(axes, weight).scaled(hand.basis.get_scale())
+					_rig.set_bone_global_pose(arm[2], hand)
+				for j in _fingers[i].size():
+					var bone: int = _fingers[i][j]
+					var closed := _rig.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, [1.18, 1.45, 0.94][j % 3])
+					_rig.set_bone_pose_rotation(bone, _rig.get_bone_pose_rotation(bone).slerp(closed, weight))
 		var leg: Array = _legs[i]
 		if not -1 in leg and _leg_weight[i] > 0.001:
 			var hip := _rig.get_bone_global_pose(leg[0]).origin

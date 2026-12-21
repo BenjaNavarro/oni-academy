@@ -63,13 +63,13 @@ func _record_hits(attacker) -> Array:
 func _catalog() -> void:
 	var cut := Catalog.Cut
 	check(Catalog.classify(Vector2.ZERO, false) == cut.STRAIGHT, "Sin dirección el golpe es recto")
-	check(Catalog.classify(Vector2(1, 0), false) == cut.LEFT, "Moverse a la derecha golpea hacia la izquierda")
-	check(Catalog.classify(Vector2(-1, 0), false) == cut.RIGHT, "Moverse a la izquierda golpea hacia la derecha")
+	check(Catalog.classify(Vector2(1, 0), false) == cut.RIGHT, "Moverse a la derecha golpea hacia la derecha")
+	check(Catalog.classify(Vector2(-1, 0), false) == cut.LEFT, "Moverse a la izquierda golpea hacia la izquierda")
 	check(Catalog.classify(Vector2(0, -1), false) == cut.DOWN, "Avanzar golpea hacia abajo")
 	check(Catalog.classify(Vector2(0, 1), false) == cut.UP, "Retroceder golpea hacia arriba")
 	check(Catalog.classify(Vector2(0, -1), true) == cut.THRUST, "Correr hacia adelante es una estocada")
-	check(Catalog.classify(Vector2(1, -1), false) == cut.DOWN_LEFT, "Diagonal adelante-derecha")
-	check(Catalog.classify(Vector2(-1, 1), false) == cut.UP_RIGHT, "Diagonal atrás-izquierda")
+	check(Catalog.classify(Vector2(1, -1), false) == cut.DOWN_RIGHT, "Diagonal adelante-derecha")
+	check(Catalog.classify(Vector2(-1, 1), false) == cut.UP_LEFT, "Diagonal atrás-izquierda")
 	check(Catalog.classify(Vector2(0.2, 0.1), false) == cut.STRAIGHT, "La zona muerta no cuenta")
 	var punch := Catalog.technique(Catalog.Kind.PUNCH, cut.STRAIGHT)
 	var kick := Catalog.technique(Catalog.Kind.KICK, cut.STRAIGHT)
@@ -86,7 +86,7 @@ func _strike_and_guard() -> void:
 	var tech := Catalog.technique(Catalog.Kind.PUNCH, Catalog.Cut.STRAIGHT)
 	strike.begin(Catalog.Kind.PUNCH, Catalog.Cut.STRAIGHT, 1, tech)
 	check(strike.phase == Strike.Phase.WINDUP, "El golpe empieza preparando")
-	check(strike.release() and strike.feint and strike.phase == Strike.Phase.RECOVER, "Soltar al preparar es un amague")
+	check(strike.feint_punch() and strike.feint and strike.phase == Strike.Phase.RECOVER, "Cancelar al preparar es un amague")
 	var events := []
 	for i in 30:
 		events.append(strike.tick(1.0 / 60.0))
@@ -97,7 +97,7 @@ func _strike_and_guard() -> void:
 		events.append(strike.tick(1.0 / 60.0))
 	check(events.count(Strike.Event.STARTED_ACTIVE) == 1 and events.count(Strike.Event.FINISHED) == 1 and not strike.is_busy(), "Preparar, golpear y recuperar")
 	strike.begin(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT, 1, Catalog.technique(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT))
-	check(not strike.release(), "La patada no se amaga")
+	check(not strike.feint_punch(), "La patada no se amaga")
 	strike.interrupt()
 	check(not strike.is_busy(), "Interrumpir deja el golpe libre")
 
@@ -144,7 +144,10 @@ func _feint_and_punch() -> void:
 	var results := _record_hits(player)
 	mouse(true)
 	mouse(false)
-	check(player._melee.strike.is_busy() and player._melee.strike.feint, "Un toque del ataque es un amague")
+	check(not player._melee.strike.feint, "Un toque completa el puñetazo")
+	_button(MOUSE_BUTTON_RIGHT, true)
+	_button(MOUSE_BUTTON_RIGHT, false)
+	check(player._melee.strike.is_busy() and player._melee.strike.feint, "La guardia durante la preparación amaga")
 	check(log.size() == 1 and log[0][1] == Catalog.Cut.STRAIGHT, "Sin dirección el amague es recto")
 	await frames(40)
 	check(target.vitality.trauma == 0.0 and results.is_empty(), "El amague no golpea")
@@ -169,12 +172,12 @@ func _feint_and_punch() -> void:
 func _directions() -> void:
 	var cases := [
 		["sin dirección", [], Catalog.Cut.STRAIGHT],
-		["D", [KEY_D], Catalog.Cut.LEFT],
-		["A", [KEY_A], Catalog.Cut.RIGHT],
+		["D", [KEY_D], Catalog.Cut.RIGHT],
+		["A", [KEY_A], Catalog.Cut.LEFT],
 		["W", [KEY_W], Catalog.Cut.DOWN],
 		["S", [KEY_S], Catalog.Cut.UP],
-		["W+D", [KEY_W, KEY_D], Catalog.Cut.DOWN_LEFT],
-		["S+A", [KEY_S, KEY_A], Catalog.Cut.UP_RIGHT],
+		["W+D", [KEY_W, KEY_D], Catalog.Cut.DOWN_RIGHT],
+		["S+A", [KEY_S, KEY_A], Catalog.Cut.UP_LEFT],
 	]
 	for entry in cases:
 		fixture()
@@ -299,7 +302,7 @@ func _kick() -> void:
 	check(results == [Guard.Result.HIT] and target.vitality.trauma > 0.0, "La patada golpea")
 	check(target.posture.current <= target.posture.max_posture - 20.0, "La patada rompe más postura que un puñetazo")
 
-	# Dirección: moverse a la izquierda patea hacia la derecha con la pierna izquierda.
+	# Con A, la pierna derecha cruza hacia la izquierda.
 	fixture()
 	await frames(6)
 	log = _record_strikes()
@@ -307,8 +310,8 @@ func _kick() -> void:
 	await frames(3)
 	tap(KEY_V)
 	key(KEY_A, false)
-	check(log.size() == 1 and log[0][1] == Catalog.Cut.RIGHT, "La patada también es direccional")
-	check(player._melee.strike.side == -1, "El roundhouse cruza con la pierna contraria")
+	check(log.size() == 1 and log[0][1] == Catalog.Cut.LEFT, "La patada también es direccional")
+	check(player._melee.strike.side == 1, "El roundhouse cruza con la pierna contraria")
 
 	# Una patada baja alcanza un balón en el suelo.
 	fixture()
@@ -411,10 +414,11 @@ func _pose() -> void:
 	check(stats["arm_max"] - stats["arm_min"] < stats["arm_max"] * 0.02, "El brazo conserva su largo")
 	check(stats["leg_max"] - stats["leg_min"] < stats["leg_max"] * 0.02, "La pierna conserva su largo")
 
-	# Hombro adelantado: con el derecho adelante el hombro derecho queda más al frente.
+	# Medir en guardia. Durante el directo trasero se adelanta el otro hombro.
 	mouse(true)
 	mouse(false)
-	await frames(15)
+	await frames(36)
+	check(not player._melee.strike.is_busy(), "Se recuperó la guardia antes de medir el hombro")
 	var right_lead: float = stats["span"]
 	tap(KEY_Q)
 	await frames(30)

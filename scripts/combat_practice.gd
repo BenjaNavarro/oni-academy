@@ -1,0 +1,190 @@
+extends Node3D
+## Rival opcional del mapa de prueba. Usa la misma entrada y reglas del jugador.
+
+const Character = preload("res://scenes/player.tscn")
+const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
+const TRAJECTORIES := {
+	Catalog.Cut.STRAIGHT: "Recto", Catalog.Cut.THRUST: "Estocada",
+	Catalog.Cut.UP: "Ascendente", Catalog.Cut.DOWN: "Descendente",
+	Catalog.Cut.LEFT: "Hacia la izquierda", Catalog.Cut.RIGHT: "Hacia la derecha",
+	Catalog.Cut.UP_LEFT: "Arriba a la izquierda", Catalog.Cut.UP_RIGHT: "Arriba a la derecha",
+	Catalog.Cut.DOWN_LEFT: "Abajo a la izquierda", Catalog.Cut.DOWN_RIGHT: "Abajo a la derecha",
+}
+enum Mode { OFF, TARGET, GUARD, DUEL }
+const TITLES := ["", "Práctica libre", "Guardia alta", "Duelo"]
+
+class PartnerInput extends MovementInput:
+	var move := Vector2.ZERO
+	var guarding := false
+
+	func get_move_vector() -> Vector2:
+		return move
+
+	func defend(value: bool) -> void:
+		if value != guarding:
+			guarding = value
+			emit_action(&"block-aim", value)
+
+	func tap(action: StringName, direction: Vector2) -> void:
+		move = direction
+		emit_action(action, true)
+		emit_action(action, false)
+		move = Vector2.ZERO
+
+
+@onready var _player = $"../Player"
+var mode := Mode.OFF
+var partner
+var _input_source: PartnerInput
+var _advance := false
+var _timer := 0.0
+var _trajectory := ""
+var _feedback := Label.new()
+var _feedback_left := 0.0
+
+
+func _ready() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	layer.add_child(_feedback)
+	_feedback.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_feedback.offset_top = 30
+	_feedback.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_feedback.add_theme_font_size_override("font_size", 18)
+	_feedback.add_theme_constant_override("outline_size", 6)
+	_player._melee.strike_started.connect(_show_direction)
+	_player._melee.hit_landed.connect(_report)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and not _player.inventory_open:
+		if event.physical_keycode == KEY_T or event.keycode == KEY_T:
+			_advance = true
+
+
+func _physics_process(delta: float) -> void:
+	if _advance:
+		_advance = false
+		_next_mode()
+	if mode == Mode.OFF:
+		return
+	_feedback_left -= delta
+	if _feedback_left <= 0.0:
+		_feedback.text = TITLES[mode] + "    ·    T  " + ["", "Guardia", "Duelo", "Salir"][mode]
+	_input_source.move = Vector2.ZERO
+	if not partner.vitality.is_conscious():
+		_feedback.text = "Fin del asalto    ·    T  Retirar rival"
+		return
+	if partner.is_knocked_down or partner.is_getting_up or partner.is_off_balance:
+		_input_source.defend(false)
+		return
+	var toward: Vector3 = _player.global_position - partner.global_position
+	toward.y = 0.0
+	var distance := toward.length()
+	if distance > 0.01 and not partner._melee.is_busy:
+		partner.rotation.y = rotate_toward(partner.rotation.y, atan2(-toward.x, -toward.z), delta * 4.2)
+	if mode != Mode.DUEL:
+		_input_source.defend(mode == Mode.GUARD)
+		return
+	if distance > 6.0 or _player.inventory_open or not _player.vitality.is_conscious() \
+			or _player.is_knocked_down or _player.is_getting_up:
+		_input_source.defend(false)
+		_timer = 0.9
+		return
+	_timer -= delta
+	_input_source.defend(_timer > 0.85 and not partner._melee.is_busy)
+	if partner._melee.is_busy:
+		return
+	if distance > 1.49 or (distance > 1.27 and _timer > 0.0):
+		_input_source.move = Vector2.UP
+	elif _timer <= 0.0:
+		var lateral: float = toward.dot(partner.global_basis.x.normalized())
+		var high_guard: bool = _player._melee.guard.active and not _player._melee.guard.low
+		var kick := distance > 1.27 or high_guard
+		var direction := Vector2.ZERO
+		if absf(lateral) > 0.25:
+			direction.x = signf(lateral)
+		if high_guard:
+			direction.y = -1.0
+		_input_source.tap(&"kick" if kick else &"attack", direction)
+		_timer = 1.85 if kick else 1.45
+
+
+func _next_mode() -> void:
+	if mode == Mode.DUEL or (partner and not partner.vitality.is_conscious()):
+		partner.queue_free()
+		partner = null
+		mode = Mode.OFF
+		_feedback.text = ""
+		return
+	if mode == Mode.OFF and not _spawn():
+		_feedback.text = "Busca suelo libre frente a ti y pulsa T"
+		get_tree().create_timer(2.0).timeout.connect(_clear_hint)
+		return
+	mode += 1
+	_timer = 1.2
+	_trajectory = ""
+	_feedback_left = 0.0
+
+
+func _clear_hint() -> void:
+	if mode == Mode.OFF:
+		_feedback.text = ""
+
+
+func _spawn() -> bool:
+	if not _player.is_on_floor() or _player.is_knocked_down or _player.is_getting_up:
+		return false
+	var space := get_world_3d().direct_space_state
+	var chest: Vector3 = _player.global_position + Vector3.UP
+	var ahead: Vector3 = chest - _player.global_basis.z.normalized() * 1.22
+	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, ahead, 1, [_player.get_rid()])).is_empty():
+		return false
+	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(ahead, ahead + Vector3.DOWN * 1.3, 1))
+	if floor_hit.is_empty() or floor_hit.normal.y < 0.92:
+		return false
+	var space_check := PhysicsShapeQueryParameters3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = 0.51
+	shape.height = 2.0
+	space_check.shape = shape
+	space_check.transform.origin = floor_hit.position + Vector3.UP * 1.03
+	space_check.collision_mask = 1
+	if not space.intersect_shape(space_check, 1).is_empty():
+		return false
+	partner = Character.instantiate()
+	partner.name = "Rival"
+	partner.scale = Vector3.ONE
+	partner.position = to_local(floor_hit.position) + Vector3.UP * 0.01
+	partner.rotation.y = _player.rotation.y + PI
+	partner.starting_items = {}
+	partner.get_node("camera_mount/CameraArm/Camera3D").current = false
+	_input_source = PartnerInput.new()
+	partner.add_child(_input_source)
+	partner.movement_input = _input_source
+	add_child(partner)
+	partner.set_process_input(false)
+	partner.get_node("BhopDebugger").set_process_input(false)
+	_player.player_camera.make_current()
+	return true
+
+
+func _show_direction(kind: int, cut: int) -> void:
+	if mode == Mode.OFF:
+		return
+	_trajectory = TRAJECTORIES[cut]
+	if kind == Catalog.Kind.KICK and cut == Catalog.Cut.DOWN:
+		_trajectory = "Barrido" if _player._melee.strike.tech.crouched else "Patada baja"
+	_feedback.text = "%s    ·    %s" % [TITLES[mode], _trajectory]
+	_feedback_left = 0.8
+
+
+func _report(target: Node3D, result: int) -> void:
+	if target != partner:
+		return
+	var outcome := ["Impacto", "Bloqueo", "Desvío"][result] as String
+	if partner.is_knocked_down:
+		outcome = "Derribo"
+	_feedback.text = "%s    ·    %s    ·    %s" % [TITLES[mode], _trajectory, outcome]
+	_feedback_left = 0.8

@@ -2,10 +2,8 @@ extends RefCounted
 ## Datos del combate cuerpo a cuerpo con las manos y los pies, y la lectura de la
 ## dirección del golpe. Solo números: no conoce al personaje ni la escena.
 ##
-## La dirección sigue la lógica de Jedi Academy / Oni: el golpe viaja en sentido
-## contrario al movimiento. Moverse a la derecha golpea hacia la izquierda; avanzar
-## golpea hacia abajo; retroceder golpea hacia arriba (uppercut). Sin dirección el
-## golpe es recto, y corriendo hacia adelante es una estocada.
+## El golpe cruza el cuerpo hacia el lado del movimiento. Avanzar dirige el golpe
+## hacia abajo y retroceder, hacia arriba. En carrera frontal sale una estocada.
 
 enum Kind { PUNCH, KICK, BATON, STAFF }
 ## Sentido en que viaja el golpe, visto desde el personaje (izquierda = su izquierda).
@@ -31,17 +29,17 @@ const _BASE := {
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.PUNCH: {
-		"windup": 0.16, "active": 0.10, "recover": 0.26,
+		"windup": 0.115, "active": 0.125, "recover": 0.225,
 		"stamina": 5.0, "trauma": 7.0, "posture": 14.0,
-		"knockback": 1.6, "hitstun": 0.22,
-		"reach": 0.95, "radius": 0.34, "height": 1.30,
+		"knockback": 0.95, "hitstun": 0.22,
+		"reach": 0.95, "radius": 0.18, "height": 1.44,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.KICK: {
-		"windup": 0.22, "active": 0.12, "recover": 0.40,
+		"windup": 0.18, "active": 0.16, "recover": 0.31,
 		"stamina": 9.0, "trauma": 6.0, "posture": 26.0,
 		"knockback": 4.0, "hitstun": 0.38,
-		"reach": 1.20, "radius": 0.38, "height": 0.95,
+		"reach": 1.20, "radius": 0.21, "height": 1.04,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 }
@@ -51,38 +49,36 @@ const _PUNCH_CUTS := {
 	Cut.STRAIGHT: {},
 	Cut.UP: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.1, "reach": 0.9, "stamina": 1.1}, "height": 1.55},
 	Cut.DOWN: {"mul": {"windup": 1.2, "recover": 1.15, "trauma": 1.35, "posture": 1.3, "reach": 0.95, "stamina": 1.2}, "height": 1.05},
-	Cut.LEFT: {"mul": {"windup": 0.95, "trauma": 1.1, "posture": 1.2, "reach": 0.95, "radius": 1.35, "stamina": 1.05}},
-	Cut.RIGHT: {"mul": {"windup": 0.95, "trauma": 1.1, "posture": 1.2, "reach": 0.95, "radius": 1.35, "stamina": 1.05}},
-	Cut.UP_LEFT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.2, "posture": 1.15, "reach": 0.92, "radius": 1.2, "stamina": 1.1}, "height": 1.5},
-	Cut.UP_RIGHT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.2, "posture": 1.15, "reach": 0.92, "radius": 1.2, "stamina": 1.1}, "height": 1.5},
-	Cut.DOWN_LEFT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "radius": 1.2, "stamina": 1.15}, "height": 1.1},
-	Cut.DOWN_RIGHT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "radius": 1.2, "stamina": 1.15}, "height": 1.1},
-	Cut.THRUST: {"mul": {"windup": 1.25, "recover": 1.7, "trauma": 1.5, "posture": 1.25, "reach": 1.45, "stamina": 1.7}, "lunge_speed": 6.5, "lunge_time": 0.2},
+	Cut.LEFT: {"mul": {"windup": 0.95, "trauma": 1.1, "posture": 1.2, "reach": 0.95, "stamina": 1.05}},
+	Cut.RIGHT: {"mul": {"windup": 0.95, "trauma": 1.1, "posture": 1.2, "reach": 0.95, "stamina": 1.05}},
+	Cut.UP_LEFT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.2, "posture": 1.15, "reach": 0.92, "stamina": 1.1}, "height": 1.5},
+	Cut.UP_RIGHT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.2, "posture": 1.15, "reach": 0.92, "stamina": 1.1}, "height": 1.5},
+	Cut.DOWN_LEFT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "stamina": 1.15}, "height": 1.1},
+	Cut.DOWN_RIGHT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "stamina": 1.15}, "height": 1.1},
+	Cut.THRUST: {"mul": {"windup": 1.25, "recover": 1.7, "trauma": 1.5, "posture": 1.25, "reach": 1.12, "stamina": 1.7}, "lunge_speed": 6.5, "lunge_time": 0.2},
 }
 
 const _KICK_CUTS := {
 	Cut.STRAIGHT: {"mul": {"knockback": 1.3}},
 	Cut.UP: {"mul": {"windup": 1.25, "recover": 1.15, "trauma": 1.6, "reach": 0.95, "stamina": 1.2}, "height": 1.55},
 	Cut.DOWN: {"mul": {"windup": 0.9, "recover": 0.95, "trauma": 0.8, "posture": 1.5, "stamina": 0.9}, "height": 0.45},
-	Cut.LEFT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "radius": 1.4, "stamina": 1.2}, "height": 1.0},
-	Cut.RIGHT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "radius": 1.4, "stamina": 1.2}, "height": 1.0},
-	Cut.UP_LEFT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "radius": 1.2, "stamina": 1.2}, "height": 1.4},
-	Cut.UP_RIGHT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "radius": 1.2, "stamina": 1.2}, "height": 1.4},
-	Cut.DOWN_LEFT: {"mul": {"posture": 1.4, "radius": 1.2, "trauma": 0.9}, "height": 0.6},
-	Cut.DOWN_RIGHT: {"mul": {"posture": 1.4, "radius": 1.2, "trauma": 0.9}, "height": 0.6},
-	Cut.THRUST: {"mul": {"windup": 1.2, "recover": 1.6, "trauma": 1.6, "posture": 1.5, "reach": 1.25, "knockback": 1.4, "stamina": 1.7}, "height": 1.0, "lunge_speed": 7.5, "lunge_time": 0.24},
+	Cut.LEFT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "stamina": 1.2}, "height": 1.0},
+	Cut.RIGHT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "stamina": 1.2}, "height": 1.0},
+	Cut.UP_LEFT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "stamina": 1.2}, "height": 1.4},
+	Cut.UP_RIGHT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "stamina": 1.2}, "height": 1.4},
+	Cut.DOWN_LEFT: {"mul": {"posture": 1.4, "trauma": 0.9}, "height": 0.6},
+	Cut.DOWN_RIGHT: {"mul": {"posture": 1.4, "trauma": 0.9}, "height": 0.6},
+	Cut.THRUST: {"mul": {"windup": 1.2, "recover": 1.6, "trauma": 1.6, "posture": 1.5, "reach": 1.08, "knockback": 1.4, "stamina": 1.7}, "height": 1.0, "lunge_speed": 7.5, "lunge_time": 0.24},
 }
 
 
 ## Dirección del golpe según el movimiento (x: derecha +, y: atrás +) al pulsar.
 ## `running` es verdadero al correr hacia adelante: convierte el avance en estocada.
 static func classify(move: Vector2, running: bool) -> int:
-	if running and move.y < -MOVE_DEADZONE and absf(move.x) < absf(move.y):
+	if running and move.y < -MOVE_DEADZONE and absf(move.x) < MOVE_DEADZONE:
 		return Cut.THRUST
-	# El golpe viaja al lado contrario del movimiento lateral; avanzar es golpear
-	# hacia abajo y retroceder, hacia arriba.
-	var horizontal := 0 if absf(move.x) < MOVE_DEADZONE else -signi(int(signf(move.x)))
-	var vertical := 0 if absf(move.y) < MOVE_DEADZONE else signi(int(signf(move.y)))
+	var horizontal := 0 if absf(move.x) < MOVE_DEADZONE else int(signf(move.x))
+	var vertical := 0 if absf(move.y) < MOVE_DEADZONE else int(signf(move.y))
 	match [horizontal, vertical]:
 		[0, 1]: return Cut.UP
 		[0, -1]: return Cut.DOWN
@@ -95,8 +91,21 @@ static func classify(move: Vector2, running: bool) -> int:
 	return Cut.STRAIGHT
 
 
-## Técnica completa (diccionario con claves de texto) para un tipo y una dirección.
-static func technique(kind: int, cut: int) -> Dictionary:
+## Resuelve la intención al pulsar, antes de guardar una posible entrada anticipada.
+## Solo en neutro intervienen el hombro de la vara o la postura agachada.
+static func directed_cut(kind: int, move: Vector2, running: bool, lead: int, crouched: bool) -> int:
+	var cut := classify(move, running)
+	if cut != Cut.STRAIGHT:
+		return cut
+	if kind in [Kind.BATON, Kind.STAFF]:
+		return Cut.LEFT if lead > 0 else Cut.RIGHT
+	if kind == Kind.KICK and crouched:
+		return Cut.DOWN
+	return Cut.STRAIGHT
+
+
+## La misma entrada en la misma postura tiene siempre las mismas propiedades.
+static func technique(kind: int, cut: int, crouched := false, aerial := false) -> Dictionary:
 	var result: Dictionary = _BASE[kind].duplicate()
 	var cuts: Dictionary = {}
 	if kind == Kind.PUNCH:
@@ -112,6 +121,24 @@ static func technique(kind: int, cut: int) -> Dictionary:
 			result[key] = tweak[key]
 	result["kind"] = kind
 	result["cut"] = cut
+	result["aerial"] = aerial
+	result["crouched"] = crouched
+	var rod := kind in [Kind.BATON, Kind.STAFF]
+	var vertical := vertical_sign(cut)
+	if aerial:
+		result.merge({"windup": 0.085, "active": 0.21, "recover": 0.30,
+			"stamina": 13.0, "posture": 35.0, "knockback": 5.0, "height": 0.68 + vertical * 0.32}, true)
+	elif rod and cut == Cut.THRUST:
+		result.merge({"lunge_speed": 5.0, "lunge_time": 0.17}, true)
+		result["recover"] *= 1.3
+	elif rod and cut in [Cut.UP, Cut.DOWN]:
+		result["posture"] *= 1.2
+		result["windup"] *= 1.1
+	var sweep := kind == Kind.KICK and crouched and vertical <= 0
+	if sweep:
+		result["height"] = 0.45
+	result["low_attack"] = not aerial and kind == Kind.KICK and (vertical < 0 or sweep)
+	result["overhead"] = aerial or (rod and vertical < 0)
 	return result
 
 
@@ -146,3 +173,31 @@ static func limb_side(kind: int, cut: int, lead_side: int, alternate: int) -> in
 
 static func cut_name(cut: int) -> String:
 	return Cut.keys()[cut]
+
+
+## Centro del puño o del pie en metros locales (+Z hacia delante). El arco
+## sirve tanto al IK como a las consultas de contacto de física.
+static func limb_path(tech: Dictionary, side: int, progress: float) -> Vector3:
+	var kick: bool = tech.kind == Kind.KICK
+	var across := float(travel_sign(tech.cut))
+	var vertical := float(vertical_sign(tech.cut))
+	var lateral := across != 0.0
+	if tech.low_attack and tech.crouched and not lateral:
+		across = -float(side)
+		lateral = true
+	var peak := float(tech.reach) - float(tech.radius)
+	var height := float(tech.height)
+	if tech.crouched and not tech.low_attack:
+		height -= 0.5
+	var start := Vector3(side * 0.20, height - vertical * 0.32, 0.24)
+	if kick:
+		start.y = minf(height, 0.74)
+	if lateral:
+		var width := 0.86 if kick else 0.54
+		start.x = -across * width * 0.73
+		var angle := lerpf(-1.1, 1.04, progress)
+		var swing := Vector3(across * sin(angle) * width,
+			height + vertical * (progress - 0.58) * 0.52, peak * cos(angle))
+		return start.lerp(swing, smoothstep(0.0, 0.34, progress))
+	var end := Vector3(side * 0.06, height, peak)
+	return start.lerp(end, 1.0 - pow(1.0 - progress, 2.6))

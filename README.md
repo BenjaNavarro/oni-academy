@@ -25,13 +25,13 @@ Pulsa **F5**, gira unos 90° a la derecha y busca los dos blancos rojos. El disc
 | 2 | Rifle semiautomático | Dos | Disparar, 5 cartuchos | Apuntar |
 | 3 | Vara corta | Una | Barrido rápido, 7 de estamina base | Guardia |
 | 4 | Vara larga | Dos | Barrido de mayor alcance, 12 de estamina base | Guardia |
-| 0 | Sin arma | Libres | Puño o amague | Guardia |
+| 0 | Sin arma | Libres | Puño | Guardia o amague |
 
 **Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **E** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. Al rodar, girar en el aire, hacer slide, trepar o equilibrarse sobre vigas, el arma sigue en la mano principal y acompaña la animación, pero no se puede usar. Al terminar, vuelve al agarre normal.
 
-Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas y empujan objetos físicos.
+Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas, restan postura y hacen reaccionar al torso según el lado del impacto. También empujan objetos físicos. Puedes anticipar el siguiente clic hasta 85 ms antes de que termine la espera entre disparos.
 
-Con una vara, basta un clic para completar un golpe. **A** y **D** invierten el barrido respecto al movimiento lateral. Se conservan los bloqueos y desvíos del combate a puño limpio. El golpe causa trauma y pérdida de postura, y solo puede alcanzar una vez a cada objetivo durante el barrido.
+Con una vara, cada clic completa un golpe. Sin dirección, la vara barre desde el hombro adelantado. Cambia de hombro con **Q** o invierte el recorrido con **A** o **D**. **W** corta desde arriba, **S** desde abajo y las diagonales combinan ambos ejes. En carrera hacia delante sale una estocada. La vara corta se prepara antes y la larga tiene más alcance y quita más postura.
 
 Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), las varas en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y los agarres en [weapon_pose.gd](scripts/player/animation/weapon_pose.gd). Después de importar el proyecto, ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_weapons.gd`.
 
@@ -112,20 +112,46 @@ Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero
 
 ## Combate cuerpo a cuerpo
 
-Con **0** vuelves al combate con las manos y los pies. La lógica está en [`scripts/player/melee/`](scripts/player/melee/) y la pose en [`melee_pose.gd`](scripts/player/animation/melee_pose.gd). Con un objeto en las manos, el clic izquierdo sigue siendo el pase.
+En el mapa de **F5**, pulsa **T** al aparecer para colocar un rival al alcance de tus puños. Las siguientes pulsaciones pasan por **guardia alta**, **duelo** y **salir**. La práctica muestra la trayectoria y el resultado de cada contacto. En duelo, el rival elige la dirección según tu posición y usa patadas para alcanzar desde más lejos o superar una guardia alta. Ambos personajes sufren daño real. Si el rival queda inconsciente o muere, pulsa **T** para retirarlo y otra vez para crear uno nuevo.
 
 | Control | Acción |
 | --- | --- |
-| Q (`bow`) | Cambia el hombro adelantado. El torso gira hacia ese lado y la cámara pasa al mismo hombro. No se puede cambiar a mitad de un golpe. |
-| Clic izquierdo (`attack`) | Puñetazo direccional. Un toque rápido (menos que la preparación, 0,16 s) es un amague: no golpea y devuelve el 70 % de la estamina. |
-| V (`kick`) | Patada con las mismas direcciones. No se amaga. |
-| Clic derecho (`block-aim`) | Guardia. Al pulsarla, un golpe que llegue en 0,20 s se desvía (parry); mantenida, bloquea. |
+| 0 | Guarda el arma. Con el balón el clic izquierdo sigue siendo el pase. |
+| Clic izquierdo | Un puñetazo por pulsación. Puedes soltar el botón de inmediato. |
+| V | Patada. En un salto normal puedes lanzar una patada aérea por salto. |
+| C + V | Barrido bajo desde la posición agachada. |
+| Clic derecho | Guardia frontal. Si lo pulsas mientras preparas un puñetazo, amagas y recuperas el 70 % de su costo. |
+| C + clic derecho | Guardia baja para cubrir las piernas. Los ataques desde arriba y las patadas aéreas la superan. |
+| Q | Cambia el hombro y el pie adelantados y mueve la cámara a ese lado. |
 
-La dirección se lee del movimiento al pulsar y el golpe viaja en sentido contrario, como en Jedi Academy y Oni: moverte a la derecha golpea hacia la izquierda, avanzar golpea hacia abajo y retroceder golpea hacia arriba (uppercut). Las diagonales combinan ambos. Corriendo hacia adelante el puñetazo es una estocada y la patada un salto con patada, ambos con impulso hacia adelante y más castigo si fallan.
+### Ataques direccionales
 
-Un **desvío** deja al atacante aturdido (0,55 s) con pérdida de postura, y abre una réplica de 0,7 s con preparación más rápida y un 25 % más de daño. Un **bloqueo** deja pasar el 20 % del trauma, cuesta postura y estamina, y no cubre la espalda. Sin estamina la guardia cede. Un golpe recibido corta el golpe en curso y aturde. Los cuerpos rígidos y los balones reciben un impulso.
+Elige la trayectoria con **WASD** al pulsar el botón de ataque. Cada pulsación conserva su dirección aunque después sueltes las teclas. Puedes repetir el mismo golpe o cambiar de dirección mientras tengas estamina. El orden de los ataques no modifica el daño, la recuperación ni el costo.
 
-Los números de cada técnica están en [`melee_catalog.gd`](scripts/player/melee/melee_catalog.gd); los costos reducen con Cuerpo a cuerpo (`melee_punch`, `melee_kick`, `melee_block`). Otro personaje puede recibir golpes si implementa `receive_melee_hit(hit)`. Las pruebas están en [`tools/test_melee.gd`](tools/test_melee.gd).
+| Movimiento al atacar | Puño o vara | Patada |
+| --- | --- | --- |
+| Sin dirección | Puño recto o barrido de vara desde el hombro adelantado | Frontal |
+| W | Descendente | Baja |
+| S | Ascendente | Alta |
+| A | Cruza de derecha a izquierda | Circular hacia la izquierda |
+| D | Cruza de izquierda a derecha | Circular hacia la derecha |
+| W + A / W + D | Diagonal descendente hacia la izquierda / derecha | Circular baja |
+| S + A / S + D | Diagonal ascendente hacia la izquierda / derecha | Circular alta |
+| En carrera hacia delante | Estocada | Patada con impulso |
+
+Para probarlo con **T**, da varios puños rectos y pulsa **S + clic** cuando quieras lanzar el ascendente. Con una vara, alterna **A + clic** y **D + clic** para ir y volver. Las patadas aéreas también admiten dirección y los barridos agachados conservan el sentido lateral.
+
+Se recuerda **una** pulsación anticipada durante 0,38 s. Conectar permite iniciar antes el siguiente ataque. Fallar exige más recuperación y un bloqueo obliga a completarla. Los puños y pies siguen el mismo arco que se usa para comprobar los impactos. Los barridos empujan en el sentido del golpe y cada blanco recibe un solo impacto por ataque.
+
+Al pulsar la guardia tienes **0,20 s** para desviar un golpe. El desvío aturde al atacante durante 0,55 s y abre una réplica durante 0,70 s. Solo el siguiente ataque recibe un 25 % más de daño y una preparación más corta. Un bloqueo mantenido deja pasar el 20 % del trauma, cuesta postura y estamina y no cubre la espalda. Un impacto directo que agota la postura derriba al personaje con el ragdoll. Al recobrar la conciencia y estabilizarse puede levantarse.
+
+Ajusta tiempos, daño y trayectorias en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd). La lectura de los ataques y los contactos se resuelven en [melee_controller.gd](scripts/player/melee/melee_controller.gd), las poses en [melee_pose.gd](scripts/player/animation/melee_pose.gd) y el rival en [combat_practice.gd](scripts/combat_practice.gd).
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_melee.gd
+godot --headless --fixed-fps 60 --script tools/test_combat_flow.gd
+godot --headless --fixed-fps 60 --script tools/test_weapons.gd
+```
 
 Cuando un impacto agota la postura, el portador suelta la pelota aunque esté cargando un pase o girando. Para simular ese efecto desde otra mecánica se puede usar `posture.lose(cantidad, demora)` en el personaje.
 
@@ -205,7 +231,7 @@ Para agregar otra escalera, instancia [stairs.tscn](scenes/stairs.tscn) y ajusta
 
 ## Pista de derribos
 
-A la izquierda del mapa, la plataforma se extiende 29 m hacia −X con una pista estilo carrera de obstáculos de 12 × 36 m. Para recorrerla, entra por la franja de salida, en el extremo +Z. Los obstáculos se mueven solos:
+A la izquierda del mapa, la plataforma se extiende 29 m hacia −X con una pista estilo carrera de obstáculos de 12 m de ancho: 36 m con obstáculos y 10 m libres antes de la meta, fuera del alcance de la última barrida (`finish_length` en el inspector). Para recorrerla, entra por la franja de salida, en el extremo +Z. Los obstáculos se mueven solos:
 
 - **Barrida baja**: una barra a 0,45 m del suelo que gira sobre un poste. Hay que saltarla.
 - **Tres péndulos**: mazos que oscilan a lo ancho de la pista, desfasados entre sí.

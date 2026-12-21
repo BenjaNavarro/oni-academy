@@ -13,6 +13,7 @@ const ARC_COS := -0.17
 
 ## El botón de guardia está pulsado.
 var held := false
+var low := false
 ## La guardia protege de verdad ahora (pulsada y el personaje puede actuar).
 var active := false
 var parry_left := 0.0
@@ -29,6 +30,7 @@ func press(can_parry: bool) -> void:
 
 
 func release() -> void:
+	active = false
 	held = false
 	parry_left = 0.0
 
@@ -52,10 +54,13 @@ func covers(facing: Vector3, toward_attacker: Vector3) -> bool:
 	return facing.dot(toward_attacker) >= ARC_COS
 
 
-func resolve(facing: Vector3, toward_attacker: Vector3) -> int:
+func resolve(facing: Vector3, toward_attacker: Vector3, low_attack := false, overhead := false) -> int:
 	if not active or not covers(facing, toward_attacker):
 		return Result.HIT
+	if (low_attack and not low) or (overhead and low):
+		return Result.HIT
 	if parry_left > 0.0:
+		parry_left = 0.0
 		parry_flash = 1.0
 		return Result.PARRIED
 	return Result.BLOCKED

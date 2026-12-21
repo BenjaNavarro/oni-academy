@@ -26,6 +26,8 @@ var _shoulders: Array[int] = []
 var _hands: Array[int] = []
 var _fingers := [[], []]
 var _strike: Strike
+var _swing_from := Transform3D.IDENTITY
+var _use_swing_from := false
 
 
 func setup(body: CharacterBody3D, rig: Skeleton3D, strike: Strike) -> void:
@@ -107,7 +109,15 @@ func _rod_position(offset: Vector3, yaw: float, pitch: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch), offset)
 
 
-func rod_grip(strike: Strike) -> Transform3D:
+## Si la vara ya estaba visible, el siguiente gesto parte de su posición actual.
+func begin_swing(kind: int, _cut: int) -> void:
+	_use_swing_from = gripping() and kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	if _use_swing_from:
+		_swing_from = model.transform
+		_swing_from.origin -= chest()
+
+
+func rod_grip(strike: Strike, sample := -1.0) -> Transform3D:
 	var long := weapon == &"staff"
 	var rest := _rod_position(Vector3(side * 0.18, -0.28, -0.28),
 		side * (0.64 if long else -0.18), 0.70 if long else 0.94)
@@ -119,16 +129,30 @@ func rod_grip(strike: Strike) -> Transform3D:
 		var sweep := 0.0
 		var weight := 1.0
 		match strike.phase:
-			Strike.Phase.WINDUP: weight = smoothstep(0.0, 1.0, p)
+			Strike.Phase.WINDUP:
+				if _use_swing_from:
+					grip = _swing_from
+				weight = smoothstep(0.0, 1.0, p)
 			Strike.Phase.ACTIVE: sweep = p
 			Strike.Phase.RECOVER:
 				sweep = 1.0
 				weight = 1.0 - smoothstep(0.0, 1.0, p)
-		var lateral := travel * (sweep * 2.0 - 1.0)
-		var forward := 0.265 + sin(PI * sweep) * (0.052 if long else 0.19)
+		if sample >= 0.0:
+			sweep = sample
+			weight = 1.0
+		var vertical := float(Catalog.vertical_sign(strike.cut))
+		var t := 2.0 * sweep - 1.0
+		var lateral := travel * t
+		var extension := sin(PI * sweep)
+		var forward := 0.265 + extension * (0.052 if long else 0.19)
 		var hand := Vector3(side * 0.046 + lateral * (0.08 if long else 0.205),
-			-0.057 - 0.135 * sweep, -forward)
-		var swing := _rod_position(hand, -lateral * 1.19, lerpf(0.48, -0.42, sweep))
+			-0.12 + vertical * t * 0.22, -forward)
+		var pitch := vertical * t * (1.12 if travel == 0.0 else 0.82)
+		if vertical == 0.0:
+			pitch = -0.16 * t
+		if strike.cut == Catalog.Cut.THRUST:
+			hand = Vector3(0.12 * side, -0.18, -lerpf(0.05, 0.53, smoothstep(0.0, 0.76, sweep)))
+		var swing := _rod_position(hand, -lateral * 1.19, pitch)
 		grip = grip.interpolate_with(swing, weight)
 	grip.origin += chest()
 	return _body.global_transform * _fit(grip)

@@ -31,6 +31,8 @@ var _throw_released := false
 var _body: CharacterBody3D
 var _camera: Camera3D
 var _melee: Melee
+## Aceptar un clic ligeramente anticipado, sin repetir por mantener pulsado.
+const FIRE_BUFFER := 0.085
 var _fire_requested := false
 var _aim_held := false
 var _arm: SpringArm3D
@@ -49,6 +51,7 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: Spring
 	_melee = melee
 	pose = Pose.new()
 	pose.setup(body, rig, melee.strike)
+	melee.strike_started.connect(pose.begin_swing)
 	for gun in GUNS:
 		ammo[gun] = GUNS[gun].capacity
 
@@ -88,7 +91,7 @@ func cancel() -> void:
 	_arm.spring_length = _arm_length
 
 
-func press(action: StringName, allowed: bool, move: Vector2) -> bool:
+func press(action: StringName, allowed: bool, move: Vector2, running := false) -> bool:
 	if action in SLOTS:
 		if not _melee.is_busy and (action == &"unarmed" or (allowed and owns(action))):
 			select(action)
@@ -113,14 +116,14 @@ func press(action: StringName, allowed: bool, move: Vector2) -> bool:
 			return false
 		if allowed:
 			var kind := Catalog.Kind.BATON if equipped == &"baton" else Catalog.Kind.STAFF
-			_melee.press(action, move, false, kind)
+			_melee.press(action, move, running, kind)
 		return true
 	var ready := allowed and not _melee.is_busy and reload_left <= 0.0
 	match action:
 		&"block-aim":
 			_aim_held = allowed
 		&"attack":
-			if ready and cooldown <= 0.0 and ammo[equipped] > 0:
+			if ready and cooldown <= FIRE_BUFFER and ammo[equipped] > 0:
 				_fire_requested = true
 		&"reload-grab":
 			if ready and not _fire_requested and ammo[equipped] < GUNS[equipped].capacity:
@@ -185,9 +188,11 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 		if pose.aim_point.z >= 0.0:
 			pose.aim_point = Vector3.FORWARD * RANGE
 			ready = false
-	if _fire_requested and ready:
+	if not ready:
+		_fire_requested = false
+	elif _fire_requested and cooldown <= 0.0:
 		_fire(gun)
-	_fire_requested = false
+		_fire_requested = false
 
 
 func _ray(from: Vector3, to: Vector3) -> Dictionary:
@@ -218,7 +223,9 @@ func _fire(gun: Dictionary) -> void:
 	if not hit.is_empty():
 		point = hit.position
 		var target: Node3D = hit.collider
-		if target.has_method(&"take_damage"):
+		if target.has_method(&"receive_shot"):
+			target.receive_shot(muzzle.direction_to(point), point, gun.damage, gun.impulse)
+		elif target.has_method(&"take_damage"):
 			target.take_damage(0.0, gun.damage)
 		if target is RigidBody3D:
 			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)

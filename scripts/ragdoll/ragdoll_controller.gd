@@ -49,6 +49,8 @@ const BONES := {
 var skeleton: Skeleton3D
 var animation_player: AnimationPlayer
 var is_active := false
+## Medir las separaciones solo al depurar articulaciones.
+var debug_spread := false
 
 ## Fuerza de los músculos, 0..1. Se puede cambiar durante el ragdoll.
 var muscle_strength := 0.0
@@ -147,7 +149,8 @@ func start(inherited_velocity := Vector3.ZERO, impulse := Vector3.ZERO, impulse_
 	set_process(true)
 	set_physics_process(true)
 	started.emit()
-	_log_spread()
+	if debug_spread:
+		_log_spread()
 
 
 ## Devuelve el control a la animación. Con `blend_time` > 0, la pose del ragdoll se

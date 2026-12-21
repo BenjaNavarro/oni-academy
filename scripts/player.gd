@@ -611,7 +611,8 @@ func _setup_melee() -> void:
 	context.posture = posture
 	context.posture_delay = posture_recovery_delay
 	context.spend_stamina = _spend_stamina
-	context.refund_stamina = func(amount: float) -> void: stamina = minf(stamina + amount, max_stamina)
+	context.refund_stamina = func(amount: float) -> void:
+		stamina = minf(stamina + action_cost(amount, &"melee_punch"), max_stamina)
 	context.take_damage = func(trauma: float) -> void: take_damage(trauma)
 	context.set_camera_side = _camera_controller.set_shoulder_side
 	context.rod_grip = _weapons.pose.rod_grip
@@ -742,10 +743,15 @@ func _can_melee() -> bool:
 	return is_on_floor() and _hands_free()
 
 func _hands_free() -> bool:
-	if held_object or not vitality.is_conscious() or is_off_balance:
+	if is_knocked_down or is_getting_up or held_object or not vitality.is_conscious() or is_off_balance:
 		return false
 	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_dashing
 		or is_dodging or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running)
+
+func _sync_combat_stance() -> void:
+	var ready := not inventory_open and _hands_free() and not _beam.active
+	_melee.set_stance(ready and is_on_floor(), ready and not is_on_floor(), is_crouching)
+
 
 ## Corriendo hacia adelante: convierte el golpe en estocada.
 func _melee_running() -> bool:
@@ -753,7 +759,21 @@ func _melee_running() -> bool:
 
 ## Un atacante te golpea. Devuelve el resultado de la guardia (MeleeGuard.Result).
 func receive_melee_hit(hit) -> int:
-	return _melee.receive(hit)
+	var result := _melee.receive(hit)
+	if result == MeleeController.Guard.Result.HIT and (is_off_balance or not vitality.is_conscious()):
+		# El empuje horizontal ya está en velocity. Se entrega una sola vez al ragdoll.
+		knock_down(Vector3.UP * minf(1.8, hit.knockback * 0.35))
+	return result
+
+
+func receive_shot(direction: Vector3, point: Vector3, wound: float, impulse: float) -> void:
+	take_damage(0.0, wound)
+	if vitality.is_dead() or is_knocked_down:
+		return
+	var side := 1 if to_local(point).x > 0.0 else -1
+	_melee.react(direction, impulse * 0.19, side)
+	if posture.lose(impulse * 3.0, posture_recovery_delay):
+		knock_down(direction * impulse)
 
 ## Daño recibido: trauma (golpes), heridas persistentes y sangrado por segundo.
 func take_damage(trauma_amount: float, wound_amount := 0.0, bleed_rate := 0.0) -> void:
@@ -920,6 +940,8 @@ func _update_knockdown(delta: float) -> void:
 		_knockdown_still += delta
 	else:
 		_knockdown_still = 0.0
+	if not vitality.is_conscious():
+		return
 	if (_knockdown_time >= knockdown_min_time and _knockdown_still >= 0.35) or _knockdown_time >= knockdown_max_time:
 		_get_up()
 
@@ -978,7 +1000,7 @@ func _input(event):
 		_turn_in_place.add_yaw(yaw)
 
 func _on_action_pressed(action: StringName) -> void:
-	if is_hard_landing or inventory_open:
+	if is_hard_landing or inventory_open or is_knocked_down or is_getting_up or not vitality.is_conscious():
 		return
 	if action == &"use":
 		_carry.use_requested = not (is_ledge_hanging or is_ledge_climbing)
@@ -995,7 +1017,9 @@ func _on_action_pressed(action: StringName) -> void:
 		if vitality.is_conscious() and not is_off_balance:
 			_dive.start_tackle()
 		return
-	if _weapons.press(action, _hands_free() and not _beam.active, movement_input.get_move_vector()):
+	if action in [&"attack", &"block-aim", &"kick"]:
+		_sync_combat_stance()
+	if _weapons.press(action, _hands_free() and not _beam.active, movement_input.get_move_vector(), _melee_running()):
 		return
 	# Combate cuerpo a cuerpo. Con un objeto en las manos, attack sigue siendo el pase.
 	if action in [&"bow", &"block-aim", &"kick"] or (action == &"attack" and not held_object):
@@ -1244,7 +1268,8 @@ func _physics_process(delta):
 	if is_getting_up:
 		_update_get_up(delta)
 		return
-	_melee.tick(delta, movement_input.get_move_vector(), _melee_running(), _can_melee())
+	_sync_combat_stance()
+	_melee.tick(delta)
 	var collision_speed := _collision.advance(delta)
 	if collision_speed > 0.0:
 		_apply_collision_impact(collision_speed)
@@ -1303,7 +1328,13 @@ func _physics_process(delta):
 
 	# Estados y movimiento
 	handle_jump_charge(delta)
-	if _melee.is_lunging and is_on_floor():
+	if _melee.stagger_left > 0.0 and is_on_floor() and not (is_rolling or is_dashing or is_sliding):
+		# El frenado normal depende de la velocidad de marcha. En un impacto
+		# el empuje se disipa igual con y sin una tecla de movimiento pulsada.
+		var recoil := Vector2(velocity.x, velocity.z).move_toward(Vector2.ZERO, 13.0 * delta)
+		velocity.x = recoil.x
+		velocity.z = recoil.y
+	elif _melee.is_lunging and is_on_floor():
 		# La estocada y la patada con carrera empujan hacia adelante.
 		velocity.x = _melee.lunge_velocity.x
 		velocity.z = _melee.lunge_velocity.z
@@ -2058,6 +2089,8 @@ func update_animation_parameters(delta: float):
 		_weapons.select(&"unarmed")
 	_weapons.tick(delta, _hands_free() and not _beam.active, orbit_camera_active)
 	_melee_pose.update_pose(delta, _melee)
+	var idle_guard := active_model_animation == "runtime/idle" and not _turn_in_place.active and not _beam.active
+	_foot_ik.combat_stance(delta, _melee.readiness if idle_guard else 0.0, _melee.lead_blend, _melee_pose.support_shift())
 	_foot_ik.update_ground(_feet_can_plant())
 	# Preparando un salto en la orilla, el borde no empuja: el salto sale desde ahí.
 	_edge_slip.update(delta, not _beam.active and not is_charging and _foot_ik.probed and not _foot_ik.supported.has(true))
