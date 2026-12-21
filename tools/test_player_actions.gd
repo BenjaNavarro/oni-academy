@@ -142,6 +142,57 @@ func _run() -> void:
 			sample("flip_" + str(direction), frame, p)
 		check(saw_flip and not p.is_air_flipping, "Giro aéreo inicia y termina " + str(direction))
 		await dispose(world)
+	# C justo antes de tocar el suelo no empieza un giro acelerado: solo agacha.
+	for late in [0.08, 0.18, 0.28]:
+		world = fixture()
+		p = world.get_node("Player")
+		for frame in 6:
+			await physics_frame
+		p.movement_input.move = Vector2.UP
+		p.movement_input.held.assign([&"sprint"])
+		p.execute_bunny_hop("perfect")
+		var pressed := false
+		var late_flip := false
+		var fastest := 0.0
+		for frame in 80:
+			await physics_frame
+			if not pressed and p.velocity.y < 0.0 and p._time_until_landing(0.6, true) < late:
+				pressed = true
+				p.movement_input.held.append(&"crouch")
+				p.movement_input.action_pressed.emit(&"crouch")
+			await process_frame
+			late_flip = late_flip or p.is_air_flipping
+			if p.active_model_animation.ends_with("_flip"):
+				fastest = maxf(fastest, p.anim_speed_scale)
+		check(pressed and not late_flip, "C a %.2f s del suelo no inicia un giro" % late)
+		check(fastest == 0.0, "Sin giro, no hay animación acelerada (%.2f)" % fastest)
+		await dispose(world)
+	# Con vuelo suficiente el giro sigue, sin pasar del límite de velocidad.
+	world = fixture()
+	p = world.get_node("Player")
+	for frame in 6:
+		await physics_frame
+	p.movement_input.move = Vector2.UP
+	p.movement_input.held.assign([&"sprint"])
+	p.execute_bunny_hop("perfect")
+	var early_flip := false
+	var flip_speed := 0.0
+	var flip_pressed := false
+	var flip_air := 0.0
+	for frame in 80:
+		await physics_frame
+		if not flip_pressed and frame == 1:
+			flip_air = p._time_until_landing(0.8, true)
+			flip_pressed = true
+			p.movement_input.held.append(&"crouch")
+			p.movement_input.action_pressed.emit(&"crouch")
+		await process_frame
+		early_flip = early_flip or p.is_air_flipping
+		if p.active_model_animation.ends_with("_flip"):
+			flip_speed = maxf(flip_speed, p.anim_speed_scale)
+	var flip_limit: float = p.animation_player.get_animation("runtime/front_flip").length / p.air_flip_min_time
+	check(early_flip and flip_speed <= flip_limit + 0.01, "Con vuelo suficiente gira sin pasar de %.2fx (%.2fx, %.2f s de vuelo)" % [flip_limit, flip_speed, flip_air])
+	await dispose(world)
 	world = fixture()
 	p = world.get_node("Player")
 	for frame in 6:

@@ -29,6 +29,7 @@ var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new
 ## Objetos que lleva el personaje y su peso. Las armas solo se equipan si están aquí.
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 var inventory := Inventory.new()
+const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 ## Mochila y armas guardadas, visibles sobre el cuerpo.
 var _gear := preload("res://scripts/player/animation/body_gear.gd").new()
@@ -127,6 +128,9 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_range(0.2, 0.8, 0.05, "suffix:s") var sprint_roll_duration := 0.60
 @export_group("Air Flip")
 @export_range(0.25, 1.0, 0.05, "suffix:s") var air_flip_duration: float = 0.50
+## Vuelo mínimo que debe quedar para empezar el giro. Con menos, C solo agacha para
+## aterrizar: un giro tan corto se vería acelerado.
+@export_range(0.15, 0.6, 0.01, "suffix:s") var air_flip_min_time: float = 0.30
 @export_group("Sprint Jump")
 ## Duración máxima de un toque de Espacio. Con A, D o S permite esquivar y con Shift hacia adelante permite hacer bunny hop.
 ## Mantener Espacio más tiempo carga el salto.
@@ -500,6 +504,30 @@ var posture := PosturePool.new(100.0)
 const CollisionImpact = preload("res://scripts/player/collision_impact.gd")
 const RagdollController = preload("res://scripts/ragdoll/ragdoll_controller.gd")
 @onready var _ragdoll := RagdollController.new()
+
+## Derribo (pista de obstáculos): el cuerpo pasa a ragdoll activo y se levanta solo.
+signal knocked_down
+signal got_up
+@export_group("Derribo")
+## Fuerza de los músculos al caer (0 = muñeco de trapo, 1 = rígido).
+@export_range(0.0, 1.0) var knockdown_muscles := 0.8
+## Los músculos se relajan a esta fracción al poco de caer.
+@export_range(0.0, 1.0) var knockdown_relaxed := 0.45
+## Tiempo mínimo en el suelo y máximo antes de levantarse a la fuerza (s).
+@export var knockdown_min_time := 1.2
+@export var knockdown_max_time := 5.0
+## Duración de la mezcla del cuerpo tirado a la animación de pie (s).
+@export var knockdown_get_up_time := 0.6
+@export_group("")
+var is_knocked_down := false
+## Levantándose: sin control hasta que termina la mezcla.
+var is_getting_up: bool:
+	get:
+		return _get_up_left > 0.0
+var _knockdown_time := 0.0
+var _knockdown_still := 0.0
+var _get_up_left := 0.0
+var _knockdown_weapon := &"unarmed"
 var _collision := CollisionImpact.new()
 ## Velocidad contra la pared del último choque confirmado (m/s).
 var last_collision_speed := 0.0
@@ -535,7 +563,40 @@ var wants_uncrouch: bool:
 
 ## Costo efectivo: el costo base (nivel 0) reducido por el dominio de la acción.
 func action_cost(base_cost: float, action: StringName = &"") -> float:
-	return base_cost * stats.cost_factor(action)
+	return base_cost * stats.cost_factor(action) * load_effect(ItemCatalog.Effect.STAMINA_COST)
+
+
+## Factor de la carga sobre velocidad, salto o estamina (1 = sin efecto).
+func load_effect(effect: int) -> float:
+	return ItemCatalog.load_effect(load_ratio(), effect) if inventory else 1.0
+
+
+## Peso en brazos: la caja, el balón o el objeto suelto que sostiene (kg).
+func held_weight() -> float:
+	return held_object.mass if is_instance_valid(held_object) else 0.0
+
+
+## Peso que lleva encima: el inventario más lo que tiene en brazos (kg).
+func carried_weight() -> float:
+	return (inventory.total_weight() if inventory else 0.0) + held_weight()
+
+
+## Fracción de la capacidad ocupada por todo lo que lleva; supera 1 con sobrecarga.
+func load_ratio() -> float:
+	if inventory == null:
+		return 0.0
+	return carried_weight() / maxf(inventory.total_capacity(), 0.001)
+
+
+## Bunny hop: con Shift, de pie, sin sobrecarga y con estamina para el apoyo.
+func _can_bunny_hop() -> bool:
+	return (bhop_enabled and not is_overloaded() and movement_input.is_held(&"sprint")
+		and not is_crouching and not is_prone and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"))
+
+
+## Con sobrecarga no se puede esprintar.
+func is_overloaded() -> bool:
+	return inventory != null and ItemCatalog.load_level(load_ratio()) == ItemCatalog.Load.OVERLOADED
 
 func _spend_stamina(cost: float, action: StringName = &"") -> bool:
 	# Un personaje inconsciente o muerto no ejecuta acciones.
@@ -804,6 +865,90 @@ func _on_vitality_state_changed(new_state: int) -> void:
 	set_process_input(false)
 	_ragdoll.start(velocity)
 
+
+
+## Derriba al personaje: suelta lo que lleva, pasa a ragdoll con músculos y recibe
+## `hit_velocity` además de su propia velocidad. Devuelve false si no se puede.
+func knock_down(hit_velocity: Vector3) -> bool:
+	if is_knocked_down or is_getting_up or vitality.is_dead() or is_ledge_hanging or is_ledge_climbing:
+		return false
+	set_inventory_open(false)
+	_dive.cancel_tackle()
+	_tackle_pose.reset_pose()
+	_melee.cancel()
+	_melee_pose.reset_pose()
+	_foot_ik.reset_pose()
+	_carry.drop()
+	_wall_run.stop()
+	_stop_slide()
+	_stop_roll()
+	_stop_air_flip()
+	_dive.is_diving = false
+	_dive._dive_lie_active = false
+	_dive._prone_locked = false
+	is_dashing = false
+	is_charging = false
+	jump_charge = 0.0
+	bhop_chain_count = 0
+	bhop_speed_bonus = 0.0
+	_knockdown_weapon = _weapons.equipped
+	_weapons.select(&"unarmed")
+	is_knocked_down = true
+	_knockdown_time = 0.0
+	_knockdown_still = 0.0
+	collision_shape.set_deferred("disabled", true)
+	_ragdoll.start(velocity + hit_velocity, Vector3.ZERO, "mixamorig_Hips", knockdown_muscles)
+	velocity = Vector3.ZERO
+	knocked_down.emit()
+	return true
+
+
+## En el suelo: el personaje (y la cámara) siguen a la cadera; se levanta cuando el
+## cuerpo se queda quieto o pasa el tiempo máximo.
+func _update_knockdown(delta: float) -> void:
+	_knockdown_time += delta
+	_ragdoll.muscle_strength = knockdown_muscles * lerpf(1.0, knockdown_relaxed, clampf(_knockdown_time / 0.6, 0.0, 1.0))
+	var hips := _ragdoll.body_for("mixamorig_Hips")
+	if hips == null:
+		_get_up()
+		return
+	var center := hips.global_position
+	var query := PhysicsRayQueryParameters3D.create(center + Vector3.UP * 0.3, center + Vector3.DOWN * 3.0, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	global_position = Vector3(center.x, hit.position.y if hit else center.y - 0.15, center.z)
+	if _ragdoll.average_speed() < 0.35:
+		_knockdown_still += delta
+	else:
+		_knockdown_still = 0.0
+	if (_knockdown_time >= knockdown_min_time and _knockdown_still >= 0.35) or _knockdown_time >= knockdown_max_time:
+		_get_up()
+
+
+func _get_up() -> void:
+	is_knocked_down = false
+	_ragdoll.stop(knockdown_get_up_time)
+	is_prone = false
+	is_crouching = false
+	wants_uncrouch = false
+	apply_crouch(false)
+	collision_shape.set_deferred("disabled", false)
+	velocity = Vector3.ZERO
+	_get_up_left = knockdown_get_up_time
+
+
+func _update_get_up(delta: float) -> void:
+	_get_up_left = maxf(0.0, _get_up_left - delta)
+	velocity.x = 0.0
+	velocity.z = 0.0
+	if not is_on_floor():
+		velocity += get_gravity() * delta
+	move_and_slide()
+	update_animation_parameters(delta)
+	if _get_up_left <= 0.0:
+		if _weapons.owns(_knockdown_weapon):
+			_weapons.select(_knockdown_weapon)
+		_knockdown_weapon = &"unarmed"
+		got_up.emit()
 
 func _exit_tree() -> void:
 	_carry.drop()
@@ -1085,7 +1230,7 @@ func _physics_process(delta):
 	_jump.tick(delta)
 	_update_recent_sprint(delta)
 
-	var rate := stamina_recover_rate * stats.stamina_recovery_multiplier()
+	var rate := stamina_recover_rate * stats.stamina_recovery_multiplier() * load_effect(ItemCatalog.Effect.STAMINA_RECOVERY)
 	if stamina_recover_timer <= 0.0 and _is_running_for_stamina_recovery():
 		rate *= running_stamina_recover_multiplier
 	_stamina_pool.tick(delta, rate, max_stamina)
@@ -1093,6 +1238,12 @@ func _physics_process(delta):
 		set_inventory_open(false)
 	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())
 	posture.tick(delta, posture_recovery_rate * stats.posture_recovery_multiplier())
+	if is_knocked_down:
+		_update_knockdown(delta)
+		return
+	if is_getting_up:
+		_update_get_up(delta)
+		return
 	_melee.tick(delta, movement_input.get_move_vector(), _melee_running(), _can_melee())
 	var collision_speed := _collision.advance(delta)
 	if collision_speed > 0.0:
@@ -1200,7 +1351,7 @@ func _physics_process(delta):
 	_landing.advance_roll_window(delta, is_on_floor())
 	if _bhop_landing_queued and is_on_floor():
 		_bhop_landing_queued = false
-		if bhop_enabled and bhop_window_active and movement_input.is_held(&"sprint") and not is_crouching and not is_prone and not is_dashing and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"):
+		if bhop_window_active and not is_dashing and _can_bunny_hop():
 			if movement_input.is_held(&"jump"):
 				# Espacio sigue pulsado al aterrizar: puede ser una carga; se decide al soltar.
 				_begin_sprint_jump_pending(_bhop._bhop_queued_timing)
@@ -1396,6 +1547,7 @@ func execute_bunny_hop(timing: String):
 		return
 	var launch := _bhop.launch(timing, movement_input.get_move_vector(), movement_input.is_held(&"sprint"), transform.basis, get_gravity(), _bhop_settings(), velocity)
 	velocity = launch.velocity
+	velocity.y *= load_effect(ItemCatalog.Effect.JUMP)
 	_air.flip_takeoff = launch.flip_takeoff
 	if launch.running_step:
 		_start_running_step_jump()
@@ -1457,7 +1609,7 @@ func handle_jump_charge(delta):
 		if _jump.sprint_pending:
 			# Toque corto: ejecutar el salto de sprint / bunny hop.
 			_jump.sprint_pending = false
-			if movement_input.is_held(&"sprint") and bhop_enabled and not is_crouching and not is_prone and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"):
+			if _can_bunny_hop():
 				is_charging = false
 				jump_charge = 0.0
 				execute_bunny_hop(_jump.sprint_timing)
@@ -1476,6 +1628,7 @@ func release_jump_charge():
 	if not released.accepted:
 		return
 	velocity = released.velocity
+	velocity.y *= load_effect(ItemCatalog.Effect.JUMP)
 	var charge_ratio := released.charge_ratio
 	var used_long_jump := released.used_long_jump
 
@@ -1515,7 +1668,7 @@ func handle_movement_logic(delta):
 		current_speed = speed_run * crouch_run_speed_factor
 	elif is_crouching:
 		current_speed = crouch_speed
-	elif movement_input.is_held(&"sprint") and is_on_floor():
+	elif movement_input.is_held(&"sprint") and is_on_floor() and not is_overloaded():
 		current_speed = speed_run
 
 	if is_on_floor():
@@ -1524,6 +1677,7 @@ func handle_movement_logic(delta):
 		if bhop_speed_bonus > 0.0 and current_speed >= speed_run and forward_amount > bhop_forward_threshold_partial:
 			current_speed = minf(current_speed + bhop_speed_bonus, bhop_max_speed)
 		current_speed *= _slope_speed_multiplier()
+	current_speed *= load_effect(ItemCatalog.Effect.SPEED)
 	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * _weapons.pose.aim)
 	if _beam.active and is_on_floor() and velocity.y <= 0.0 and not (is_crouching or is_prone):
 		velocity = _beam.guide(self, direction, minf(beam_speed, current_speed), delta)
@@ -1632,6 +1786,8 @@ func _start_air_flip(direction: Vector2) -> void:
 		return
 	# Reservar C para la rodada si estamos por aterrizar en un nivel inferior.
 	if _anticipates_landing_roll(_landing.roll_time_left):
+		return
+	if _time_until_landing(air_flip_min_time, true) < air_flip_min_time:
 		return
 	_air.start_flip(direction, air_flip_duration)
 	is_jedi_sprinting = false
@@ -1951,6 +2107,7 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame.slide_duration = slide_duration
 	frame.roll_duration = _ground.roll_duration
 	frame.air_flip_duration = air_flip_duration
+	frame.air_flip_min_time = air_flip_min_time
 	frame.hard_landing_duration = hard_landing_duration
 	frame.dash_duration = dash_duration
 	frame.dodge_duration = dodge_duration

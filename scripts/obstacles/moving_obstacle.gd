@@ -1,0 +1,94 @@
+extends AnimatableBody3D
+## Obstáculo móvil de la pista de derribos: gira, oscila como un péndulo o empuja.
+## Se mueve de forma cinemática, así que arrastra al personaje como una pared que
+## avanza. Si la parte que toca al personaje va lo bastante rápido, lo derriba
+## (`knock_down`), y el ragdoll activo hace el resto.
+##
+## Las piezas visibles y las colisiones son hijos de este nodo; el detector de
+## golpes (un Area3D con las mismas formas, algo más grandes) se crea solo.
+
+enum Motion { SPIN, SWING, PUSH }
+
+@export var motion := Motion.SPIN
+## Eje local del giro o del péndulo, o dirección del empuje.
+@export var axis := Vector3.UP
+## SPIN: velocidad (rad/s). SWING: amplitud (rad). PUSH: recorrido (m).
+@export var amount := 1.4
+## Duración de un ciclo completo de SWING y PUSH (s).
+@export var period := 2.4
+## Desfase del ciclo, de 0 a 1.
+@export_range(0.0, 1.0, 0.01) var phase := 0.0
+## Velocidad mínima del punto de contacto que derriba (m/s).
+@export var knockdown_speed := 3.0
+## Multiplica la velocidad del golpe que hereda el ragdoll.
+@export var knockdown_boost := 1.4
+## Margen del detector de golpes alrededor de las colisiones (m).
+const HIT_MARGIN := 0.12
+## Tiempo sin volver a golpear al mismo cuerpo (s).
+const HIT_COOLDOWN := 0.6
+
+var _rest: Transform3D
+var _time := 0.0
+var _previous: Transform3D
+var _detector: Area3D
+var _cooldowns := {}
+
+
+func _ready() -> void:
+	sync_to_physics = false
+	_rest = transform
+	_previous = global_transform
+	_time = phase * period
+	_detector = Area3D.new()
+	_detector.name = "HitDetector"
+	_detector.collision_layer = 0
+	_detector.collision_mask = 1
+	_detector.monitorable = false
+	add_child(_detector)
+	for child in get_children():
+		if child is CollisionShape3D and child.shape is BoxShape3D:
+			var shape := BoxShape3D.new()
+			shape.size = child.shape.size + Vector3.ONE * HIT_MARGIN * 2.0
+			var copy := CollisionShape3D.new()
+			copy.shape = shape
+			copy.transform = child.transform
+			_detector.add_child(copy)
+
+
+func _physics_process(delta: float) -> void:
+	_previous = global_transform
+	_time += delta
+	transform = _rest * _offset(_time)
+	for body in _cooldowns.keys():
+		_cooldowns[body] -= delta
+		if _cooldowns[body] <= 0.0 or not is_instance_valid(body):
+			_cooldowns.erase(body)
+	for body in _detector.get_overlapping_bodies():
+		if body == self or _cooldowns.has(body) or not body.has_method(&"knock_down"):
+			continue
+		var hit := point_velocity(body.global_position + Vector3.UP * 0.9, delta)
+		if hit.length() < knockdown_speed:
+			continue
+		if body.knock_down(hit * knockdown_boost + Vector3.UP * 1.5):
+			_cooldowns[body] = HIT_COOLDOWN
+
+
+## Transformación del ciclo en el instante `t`, relativa a la de reposo.
+func _offset(t: float) -> Transform3D:
+	var direction := axis.normalized()
+	match motion:
+		Motion.SPIN:
+			return Transform3D(Basis(direction, amount * t), Vector3.ZERO)
+		Motion.SWING:
+			return Transform3D(Basis(direction, amount * sin(TAU * t / period)), Vector3.ZERO)
+		_:
+			# Golpe rápido hacia fuera y vuelta lenta.
+			var cycle := fposmod(t / period, 1.0)
+			var out := smoothstep(0.0, 0.18, cycle) * (1.0 - smoothstep(0.45, 1.0, cycle))
+			return Transform3D(Basis.IDENTITY, direction * amount * out)
+
+
+## Velocidad (m/s) del punto `point` (global) como parte rígida del obstáculo.
+func point_velocity(point: Vector3, delta: float) -> Vector3:
+	var before: Vector3 = _previous * (global_transform.affine_inverse() * point)
+	return (point - before) / maxf(delta, 0.0001)

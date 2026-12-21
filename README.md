@@ -11,6 +11,8 @@ Las mecánicas actuales incluyen:
 - Wall run por pasos, saltos de pared, agarre y subida de cornisas.
 - Cámara con órbita y efectos de movimiento, y un panel de depuración que se muestra u oculta con **F3**.
 
+El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
+
 La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
 
 ## Prueba de armas
@@ -48,6 +50,7 @@ El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo 
 | Botiquín | 0,6 kg, pila de 3 |
 | Munición de pistola | 0,012 kg por bala, pila de 120 |
 | Munición de rifle | 0,025 kg por bala, pila de 90 |
+| Saco de arena | 8 kg, pila de 4 (lastre para probar la carga) |
 
 ### Menú de inventario
 
@@ -59,15 +62,32 @@ El menú tiene tres columnas:
 - **Mochila**: suministros y la carga actual. Clic derecho suelta la pila delante del personaje.
 - **Equipo**: mochila y una ranura para cada arma. Clic elige el arma que irá a la mano al cerrar, y clic derecho la suelta.
 
-También se puede arrastrar un objeto entre columnas: hacia Cerca lo suelta y desde Cerca lo recoge. Si el personaje cae, se desmaya o pierde el equilibrio, el menú se cierra. Junto a la salida del mapa hay vendas, un botiquín y munición en el suelo para probarlo.
+También se puede arrastrar un objeto entre columnas: hacia Cerca lo suelta y desde Cerca lo recoge. Si el personaje cae, se desmaya o pierde el equilibrio, el menú se cierra. Junto a la salida del mapa hay vendas, un botiquín, munición y sacos de arena en el suelo para probarlo.
 
 El menú está en [inventory_menu.gd](scripts/inventory_menu.gd). Las acciones de recoger y soltar están en `pick_up`, `drop_item` y `set_inventory_open` de [player.gd](scripts/player.gd). Los modelos de los objetos están en [item_models.gd](scripts/inventory/item_models.gd).
 
-Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 4, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
+Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 5, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
 
 Las armas que no están en la mano se ven sobre el cuerpo: la pistola en una funda en la cadera derecha, la vara corta colgada a la izquierda, y el rifle y la vara larga cruzados en la espalda junto a la mochila. Siguen la animación de la columna y la cadera. Las posiciones se ajustan en [body_gear.gd](scripts/player/animation/body_gear.gd).
 
-La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. La mochila suma 15 kg. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Por ahora la carga solo se muestra: todavía no afecta a la movilidad ni a la estamina. Los objetos que se recogen con **E** se llevan en las manos y no cuentan.
+La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. La mochila suma 15 kg. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Lo que llevas en brazos con **E** (una caja, el balón o un objeto suelto) también cuenta: su peso se suma al del inventario mientras lo sostienes. La barra de carga lo indica, por ejemplo "33.5 / 40.0 kg · 1.0 en brazos".
+
+### Efectos de la carga
+
+A partir de carga media, el peso total (inventario y lo que lleva en brazos) frena al personaje:
+
+| Carga ocupada | Velocidad | Salto | Costo de estamina | Recuperación de estamina |
+| --- | --- | --- | --- | --- |
+| Hasta 40 % (ligera) | 100 % | 100 % | 100 % | 100 % |
+| 70 % (media) | 92 % | 95 % | 115 % | 90 % |
+| 100 % (pesada) | 80 % | 85 % | 135 % | 75 % |
+| 150 % o más | 50 % | 60 % | 180 % | 50 % |
+
+- **Interpolación:** entre filas los valores se interpolan, así que no hay saltos bruscos al cambiar de nivel.
+- **Qué se frena:** la velocidad afecta a caminar, correr, agacharse y reptar. El salto reduce la velocidad vertical del salto normal y del bunny hop. El costo afecta a todas las acciones que gastan estamina.
+- **Sobrecarga** (más del 100 %): Shift ya no hace correr y no se puede hacer bunny hop.
+
+El menú de inventario muestra el efecto actual bajo la carga, por ejemplo "Velocidad −13 % · Salto −9 %". Junto a la salida del mapa hay tres sacos de arena para probarlo: con los tres, la carga es pesada; si además sueltas la mochila, entras en sobrecarga. La tabla está en `LOAD_EFFECTS` de [item_catalog.gd](scripts/inventory/item_catalog.gd).
 
 Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catalog.gd) y las reglas en [inventory.gd](scripts/inventory/inventory.gd). La capacidad y los objetos iniciales se ajustan en el grupo *Inventario* del Player o en un `CharacterProfile`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_inventory.gd`.
 
@@ -183,6 +203,19 @@ El cuerpo del jugador es un cilindro de base plana que no puede subir un escaló
 
 Para agregar otra escalera, instancia [stairs.tscn](scenes/stairs.tscn) y ajusta en el inspector la cantidad de escalones, la altura, la huella, el ancho, el descanso y si tiene bajada. La escalera avanza hacia −Z desde su origen. El código está en [stairs.gd](scripts/stairs.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_stairs.gd`.
 
+## Pista de derribos
+
+A la izquierda del mapa, la plataforma se extiende 29 m hacia −X con una pista estilo carrera de obstáculos de 12 × 36 m. Para recorrerla, entra por la franja de salida, en el extremo +Z. Los obstáculos se mueven solos:
+
+- **Barrida baja**: una barra a 0,45 m del suelo que gira sobre un poste. Hay que saltarla.
+- **Tres péndulos**: mazos que oscilan a lo ancho de la pista, desfasados entre sí.
+- **Cuatro empujadores**: bloques que salen de las barandas con un golpe rápido y vuelven despacio.
+- **Barrida doble**: dos barras, una baja y otra a la altura del pecho, girando en sentido contrario.
+
+Si la parte que te toca va a más de **3 m/s**, te derriba. El cuerpo pasa a un **ragdoll activo**: cada articulación tiene músculos que la llevan hacia la pose que tenía al recibir el golpe. El cuerpo vuela y rueda con forma en lugar de desplomarse. Al caer, los músculos se relajan al 45 %. Cuando el cuerpo se queda quieto (mínimo 1,2 s, máximo 5 s), el personaje se levanta: la pose del suelo se funde con la animación de pie en 0,6 s y recupera el arma que llevaba. Mientras está en el suelo no se controla, y la cámara sigue a la cadera. Lo que llevaba en brazos se cae.
+
+La pista se genera desde [knockdown_course.gd](scripts/obstacles/knockdown_course.gd), un nodo `@tool`, y cada obstáculo es un [moving_obstacle.gd](scripts/obstacles/moving_obstacle.gd) (giro, péndulo o empuje). El grupo **Derribo** del Player ajusta la fuerza de los músculos y los tiempos. Cualquier cuerpo con un método `knock_down(velocidad)` puede ser derribado. Los músculos están en [ragdoll_controller.gd](scripts/ragdoll/ragdoll_controller.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_knockdown.gd`.
+
 ## Wall run
 
 En el mapa de F5, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
@@ -197,6 +230,14 @@ La sección **Wall Run** del inspector ajusta el ritmo, la velocidad, la graveda
 Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_run.gd`. Para regenerar las dos animaciones usa `godot --headless --script tools/build_character_poses.gd -- --wall-run-only`.
 
 ## Registro de avances
+
+### 21 de diciembre de 2026 — Pista de derribos y ragdoll activo
+
+La plataforma principal se extiende hacia la izquierda con una pista de obstáculos móviles que derriban al personaje (ver *Pista de derribos*). El ragdoll ahora tiene músculos: con fuerza 0 sigue siendo pasivo, como al morir. El proyecto pasa a **Jolt Physics**, porque con Godot Physics el ragdoll explotaba en 8 de cada 12 golpes de prueba, y antes de este cambio también al morir sobre el suelo. Se ajustaron tres puntos para Jolt: el deslizamiento de orillas recuerda el último contacto de suelo, y dos pruebas (recoger con E y recuperar un balón) dejaron de depender de por dónde rueda un objeto. Las articulaciones del ragdoll usan suavidad 0,3.
+
+### 20 de diciembre de 2026 — Giro aéreo con C cerca del suelo
+
+El giro o voltereta en el aire solo empieza si quedan al menos **0,30 s** de vuelo. Si pulsas C más cerca del suelo, el personaje solo se agacha para aterrizar. Antes, el giro se comprimía en el tiempo que quedaba y la animación iba hasta 2,5 veces más rápida. Ahora va como mucho 1,7 veces más rápida. El mínimo se ajusta en `Air Flip > Air Flip Min Time` del Player. Prueba: [test_player_actions.gd](tools/test_player_actions.gd).
 
 ### 20 de diciembre de 2026 — Pierna alterna al encadenar saltos
 

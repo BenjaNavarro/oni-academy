@@ -10,7 +10,7 @@ const PICKUP := &"pickup"
 const ITEMS := &"inventory_items"
 ## Capa propia: el personaje no los pisa ni choca con ellos (no los usa como suelo
 ## ni como escalón), pero ellos sí chocan con el mundo, los personajes y los balones.
-const LAYER := 1 << 3
+const LAYER := 1 << 4
 ## Velocidad relativa mínima para que el impacto cuente (m/s).
 const IMPACT_SPEED := 4.0
 ## Trauma por kg·m/s de impulso.

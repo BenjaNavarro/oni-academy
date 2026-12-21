@@ -87,6 +87,10 @@ func _loose_ball() -> void:
 	await frames(68)
 	check(other.is_on_floor() and other.position.y < 0.02 and other.velocity.is_zero_approx(),
 		"Otro personaje aterriza sobre el balón suelto sin salir despedido")
+	# Al caer encima, el balón puede rodar a un lado: se gira hacia él, como un jugador.
+	var to_ball: Vector3 = item.global_position - other.global_position
+	other.rotation.y = atan2(-to_ball.x, -to_ball.z)
+	await frames(3)
 	other.movement_input.action_pressed.emit(&"use")
 	await frames(12)
 	check(other.held_object == item, "Otro personaje puede recuperar la posesión")

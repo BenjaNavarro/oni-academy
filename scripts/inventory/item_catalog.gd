@@ -4,9 +4,20 @@ extends RefCounted
 
 enum Kind { WEAPON, CONTAINER, SUPPLY }
 
-## Niveles de carga según la fracción de la capacidad ocupada. Por ahora solo se
-## informan: el efecto sobre la movilidad y la estamina queda para más adelante.
+## Niveles de carga según la fracción de la capacidad ocupada.
 enum Load { LIGHT, MEDIUM, HEAVY, OVERLOADED }
+
+## Efectos de la carga sobre el personaje; columnas de LOAD_EFFECTS.
+enum Effect { SPEED = 1, JUMP = 2, STAMINA_COST = 3, STAMINA_RECOVERY = 4 }
+## [fracción de la capacidad, velocidad, salto, costo de estamina, recuperación de
+## estamina]. Entre filas se interpola; más allá de la última, se mantiene. Hasta
+## carga ligera no hay efecto. Con sobrecarga, además, no se puede esprintar.
+const LOAD_EFFECTS := [
+	[0.40, 1.00, 1.00, 1.00, 1.00],
+	[0.70, 0.92, 0.95, 1.15, 0.90],
+	[1.00, 0.80, 0.85, 1.35, 0.75],
+	[1.50, 0.50, 0.60, 1.80, 0.50],
+]
 
 ## [nivel, fracción máxima de la capacidad, nombre], en orden ascendente.
 const LOAD_THRESHOLDS := [
@@ -28,6 +39,8 @@ const ITEMS := {
 	&"medkit": {"name": "Botiquín", "weight": 0.6, "kind": Kind.SUPPLY, "stack": 3},
 	&"pistol_ammo": {"name": "Munición de pistola", "weight": 0.012, "kind": Kind.SUPPLY, "stack": 120},
 	&"rifle_ammo": {"name": "Munición de rifle", "weight": 0.025, "kind": Kind.SUPPLY, "stack": 90},
+	# Lastre para probar la carga en el mapa.
+	&"sandbag": {"name": "Saco de arena", "weight": 8.0, "kind": Kind.SUPPLY, "stack": 4},
 }
 
 ## Huecos de equipo del menú, en orden: [id del objeto, etiqueta del hueco].
@@ -84,3 +97,16 @@ static func load_name(level: int) -> String:
 		if row[0] == level:
 			return row[2]
 	return OVERLOADED_NAME
+
+
+## Factor de un efecto de la carga para la fracción de capacidad ocupada.
+static func load_effect(ratio: float, effect: Effect) -> float:
+	var first: Array = LOAD_EFFECTS[0]
+	if ratio <= first[0]:
+		return first[effect]
+	for i in range(1, LOAD_EFFECTS.size()):
+		var row: Array = LOAD_EFFECTS[i]
+		if ratio <= row[0]:
+			var previous: Array = LOAD_EFFECTS[i - 1]
+			return lerpf(previous[effect], row[effect], inverse_lerp(previous[0], row[0], ratio))
+	return LOAD_EFFECTS[-1][effect]

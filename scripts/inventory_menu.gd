@@ -29,6 +29,7 @@ var is_open := false
 var _zones := {}  # Zone -> VBoxContainer con las filas
 var _load_label: Label
 var _load_bar: ProgressBar
+var _effects_label: Label
 var _refresh_left := 0.0
 var _nearby_ids := []
 
@@ -123,6 +124,19 @@ func move_to(zone: Zone, data: Dictionary) -> void:
 		equip(data.id)
 
 
+## Resumen de lo que la carga cambia, p. ej. "Velocidad −8 % · Salto −5 % · ...".
+static func effects_text(ratio: float) -> String:
+	var parts := []
+	for row in [[Catalog.Effect.SPEED, "Velocidad"], [Catalog.Effect.JUMP, "Salto"],
+			[Catalog.Effect.STAMINA_COST, "Costo de estamina"], [Catalog.Effect.STAMINA_RECOVERY, "Recuperación"]]:
+		var percent := roundi((Catalog.load_effect(ratio, row[0]) - 1.0) * 100.0)
+		if percent != 0:
+			parts.append("%s %s%d %%" % [row[1], "+" if percent > 0 else "−", absi(percent)])
+	if Catalog.load_level(ratio) == Catalog.Load.OVERLOADED:
+		parts.append("sin esprint")
+	return "Sin penalización por peso" if parts.is_empty() else " · ".join(parts)
+
+
 # --- CONSTRUCCIÓN ---
 
 func _build() -> void:
@@ -147,6 +161,9 @@ func _build() -> void:
 	_load_bar.max_value = 1.0
 	_load_bar.add_theme_stylebox_override("background", _flat(Color(1, 1, 1, 0.15)))
 	header.add_child(_load_bar)
+	_effects_label = _label("", 12, MUTED)
+	_effects_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	header.add_child(_effects_label)
 
 	var hint := Label.new()
 	hint.text = "Clic: recoger o equipar · Clic derecho: soltar · Arrastra entre columnas · Tab o Esc: cerrar"
@@ -210,11 +227,12 @@ func _rebuild() -> void:
 	var nearby: Array = player.nearby_items()
 	_nearby_ids = nearby.map(func(item: Node) -> int: return item.get_instance_id())
 
-	var level: int = inventory.load_level()
-	_load_label.text = "%.1f / %.1f kg · %s" % [inventory.total_weight(), inventory.total_capacity(), Catalog.load_name(level)]
+	var level: int = Catalog.load_level(player.load_ratio())
+	_load_label.text = "%.1f / %.1f kg · %s" % [player.carried_weight(), inventory.total_capacity(), Catalog.load_name(level)]
 	_load_label.add_theme_color_override("font_color", LOAD_COLORS[level])
-	_load_bar.value = minf(inventory.load_ratio(), 1.0)
+	_load_bar.value = minf(player.load_ratio(), 1.0)
 	_load_bar.add_theme_stylebox_override("fill", _flat(LOAD_COLORS[level]))
+	_effects_label.text = effects_text(player.load_ratio())
 
 	for zone in _zones:
 		for row in _zones[zone].get_children():

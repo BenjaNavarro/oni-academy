@@ -14,6 +14,7 @@ func _run() -> void:
 	await _gear()
 	await _panel()
 	await _step_on_items()
+	await _encumbrance()
 	if stage:
 		stage.free()
 	await process_frame
@@ -319,6 +320,10 @@ func _step_on_items() -> void:
 	for item in placed:
 		if is_instance_valid(item):
 			item.queue_free()
+	# Y los que el spawner dejó cerca: la carrera los empuja y podrían ganar a E.
+	for item in stage.find_children("*", "RigidBody3D", true, false):
+		if item is ItemPickup and item.global_position.distance_to(Vector3(1.2, 0.0, 9.0)) < 3.0:
+			item.queue_free()
 	# Lejos de los escalones del mapa, que tapan la vista al final de la carrera.
 	player.global_position = Vector3(1.2, 0.0, 9.0)
 	player.velocity = Vector3.ZERO
@@ -331,6 +336,82 @@ func _step_on_items() -> void:
 	tap(KEY_E)
 	await frames(10)
 	check(player.inventory.count(&"medkit") == medkits + 1, "E guarda un objeto suelto")
+
+
+## La carga frena, acorta los saltos y encarece la estamina; con sobrecarga no se esprinta.
+func _encumbrance() -> void:
+	check(near(ItemCatalog.load_effect(0.3, ItemCatalog.Effect.SPEED), 1.0), "Carga ligera: sin efecto")
+	check(near(ItemCatalog.load_effect(0.7, ItemCatalog.Effect.SPEED), 0.92), "Carga media: −8 % de velocidad")
+	var mid := ItemCatalog.load_effect(0.85, ItemCatalog.Effect.STAMINA_COST)
+	check(mid > 1.15 and mid < 1.35, "Entre niveles el efecto se interpola (%.3f)" % mid)
+	check(near(ItemCatalog.load_effect(3.0, ItemCatalog.Effect.JUMP), 0.6), "Más allá de la tabla se mantiene el último valor")
+	check(preload("res://scripts/inventory_menu.gd").effects_text(0.2) == "Sin penalización por peso", "El menú indica cuando no hay penalización")
+	check("sin esprint" in preload("res://scripts/inventory_menu.gd").effects_text(1.2), "El menú avisa que la sobrecarga impide esprintar")
+
+	var light := await _measure(0)
+	var heavy := await _measure(3)
+	var over := await _measure(3, true)
+	check(near(light.cost, 10.0) and heavy.cost > 11.5, "La carga encarece la estamina (%.2f → %.2f)" % [light.cost, heavy.cost])
+	check(heavy.ratio > 0.7 and heavy.ratio <= 1.0, "Tres sacos dejan la carga pesada (%.2f)" % heavy.ratio)
+	check(heavy.walk < light.walk * 0.95 and heavy.walk > light.walk * 0.75, "Caminar es más lento con carga (%.2f → %.2f)" % [light.walk, heavy.walk])
+	check(heavy.run < light.run * 0.95, "Correr es más lento con carga (%.2f → %.2f)" % [light.run, heavy.run])
+	check(heavy.jump < light.jump * 0.97, "El salto pierde fuerza con carga (%.2f → %.2f)" % [light.jump, heavy.jump])
+	check(over.ratio > 1.0 and over.run < over.walk * 1.1, "Con sobrecarga, Shift no hace correr (%.2f / %.2f)" % [over.run, over.walk])
+	check(light.hopped and not over.hopped, "Con sobrecarga no se permite el bunny hop (ligera: %s, sobrecarga: %s)" % [light.hopped, over.hopped])
+
+	# Lo que lleva en brazos también pesa.
+	fixture()
+	await frames(10)
+	var inv = player.inventory
+	inv.add(&"sandbag", 3)
+	var before: float = player.load_ratio()
+	var crate := preload("res://scenes/purple_physics_box.tscn").instantiate() as RigidBody3D
+	crate.position = Vector3(0, 0.3, -1.0)
+	crate.mass = 6.0
+	stage.add_child(crate)
+	await frames(20)
+	tap(KEY_E)
+	await frames(20)
+	check(player.held_object == crate, "Agarra la caja")
+	check(near(player.held_weight(), crate.mass) and near(player.carried_weight(), inv.total_weight() + crate.mass), "El peso en brazos se suma a la carga (%.2f kg)" % crate.mass)
+	check(player.load_ratio() > before + 0.1, "La caja sube la carga (%.2f → %.2f)" % [before, player.load_ratio()])
+	check(player.load_effect(ItemCatalog.Effect.SPEED) < ItemCatalog.load_effect(before, ItemCatalog.Effect.SPEED), "La caja en brazos frena más")
+	check(player.is_overloaded(), "Tres sacos y la caja dejan la carga en sobrecarga (%.2f)" % player.load_ratio())
+	tap(KEY_E)
+	await frames(30)
+	check(player.held_object == null and near(player.load_ratio(), before), "Al soltarla, la carga vuelve a la del inventario")
+
+
+## Mide velocidades, salto y costo con `sandbags` sacos; `drop_pack` quita la mochila.
+func _measure(sandbags: int, drop_pack := false) -> Dictionary:
+	fixture()
+	await frames(10)
+	var inv = player.inventory
+	if sandbags:
+		inv.add(&"sandbag", sandbags)
+	if drop_pack:
+		inv.remove(&"backpack")
+	var result := {"ratio": inv.load_ratio(), "cost": player.action_cost(10.0)}
+	key(KEY_W, true)
+	await frames(60)
+	result.walk = player.get_horizontal_speed()
+	key(KEY_SHIFT, true)
+	await frames(60)
+	result.run = player.get_horizontal_speed()
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	await frames(40)
+	player.execute_bunny_hop("perfect")
+	result.jump = player.velocity.y
+	await frames(60)
+	key(KEY_W, true)
+	key(KEY_SHIFT, true)
+	await frames(5)
+	player.stamina = player.max_stamina
+	result.hopped = player._can_bunny_hop()
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	return result
 
 
 func get_nodes_in_group_count(group: StringName) -> int:

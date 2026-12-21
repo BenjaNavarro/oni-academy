@@ -46,6 +46,8 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 	_inventory = inventory
 	_equipped = equipped
 	name = "BodyGear"
+	# Sigue moviendo las piezas cuando el ragdoll toma el control de los huesos.
+	set_meta(&"keep_with_ragdoll", true)
 	var to_body := body.global_transform.affine_inverse() * rig.global_transform
 	for id in MOUNTS:
 		var mount: Array = MOUNTS[id]

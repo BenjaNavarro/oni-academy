@@ -146,7 +146,12 @@ staff={
 
 3d_physics/layer_2="Balones"
 3d_physics/layer_3="Rampas de escalera"
-3d_physics/layer_4="Objetos sueltos"
+3d_physics/layer_4="Ragdoll"
+3d_physics/layer_5="Objetos sueltos"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
 
 [rendering]
 

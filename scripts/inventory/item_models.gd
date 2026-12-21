@@ -38,6 +38,12 @@ static func build(id: StringName) -> Node3D:
 			box(kit, Vector3(0.035, 0.012, 0.12), GAUZE, Vector3(0, 0.051, 0))
 			box(kit, Vector3(0.08, 0.02, 0.02), AMMO_DARK, Vector3(0, 0.06, -0.07))
 			return kit
+		&"sandbag":
+			var sack := Node3D.new()
+			box(sack, Vector3(0.42, 0.16, 0.28), Color("b79c6a"), Vector3.ZERO)
+			box(sack, Vector3(0.36, 0.06, 0.22), Color("a68b5b"), Vector3(0, 0.1, 0))
+			box(sack, Vector3(0.05, 0.05, 0.12), Color("6e5a3a"), Vector3(0.235, 0.04, 0))
+			return sack
 		&"pistol_ammo", &"rifle_ammo":
 			var big := id == &"rifle_ammo"
 			var crate := Node3D.new()

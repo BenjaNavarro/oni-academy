@@ -1,10 +1,14 @@
 extends Node3D
 ## Deja objetos sueltos en fila al empezar, para probar el menú de inventario.
-## Cada entrada de `items` es id -> cantidad de la pila.
+## Cada entrada de `items` es id -> cantidad. Los objetos ligeros salen en una sola
+## pila; los pesados, de uno en uno, para poder guardarlos con E.
 
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
+const Catalog = preload("res://scripts/inventory/item_catalog.gd")
+## Desde este peso por unidad (kg), cada unidad sale por separado.
+const SINGLE_WEIGHT := 2.0
 
-@export var items := {&"bandage": 6, &"medkit": 1, &"pistol_ammo": 45, &"rifle_ammo": 30}
+@export var items := {&"bandage": 6, &"medkit": 1, &"pistol_ammo": 45, &"rifle_ammo": 30, &"sandbag": 3}
 ## Separación entre objetos, a lo largo del eje X local.
 @export var spacing := 0.55
 
@@ -12,8 +16,14 @@ const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 func _ready() -> void:
 	var index := 0
 	for id in items:
-		var item: RigidBody3D = ItemPickup.create(id, items[id])
-		item.position = position + basis * Vector3(index * spacing, 0.25, 0.0)
-		item.rotation.y = rotation.y + 0.4 * index
-		get_parent().add_child.call_deferred(item)
-		index += 1
+		var amount: int = items[id]
+		var piles := [amount]
+		if Catalog.weight(id) >= SINGLE_WEIGHT:
+			piles.resize(amount)
+			piles.fill(1)
+		for pile in piles:
+			var item: RigidBody3D = ItemPickup.create(id, pile)
+			item.position = position + basis * Vector3(index * spacing, 0.25, 0.0)
+			item.rotation.y = rotation.y + 0.4 * index
+			get_parent().add_child.call_deferred(item)
+			index += 1

@@ -12,6 +12,9 @@ var _body: CharacterBody3D
 var _unsupported_time := 0.0
 ## Para depurar y para pruebas: está saliendo del borde.
 var slipping := false
+## Último contacto de suelo. Con Jolt, el ajuste al suelo puede dejar el cuerpo
+## "en el suelo" sin choques en ese paso; mientras resbala se reutiliza este.
+var _last_contact: Variant = null
 
 
 func setup(body: CharacterBody3D) -> void:
@@ -24,13 +27,17 @@ func update(delta: float, feet_unsupported: bool) -> void:
 	if not feet_unsupported or not _body.is_on_floor():
 		_unsupported_time = 0.0
 		slipping = false
+		_last_contact = null
 		return
 	_unsupported_time += delta
 	if _unsupported_time < GRACE_TIME:
 		return
 	var contact: Variant = _floor_contact()
 	if contact == null:
+		contact = _last_contact
+	if contact == null:
 		return
+	_last_contact = contact
 	var away: Vector3 = _body.global_position - contact
 	away.y = 0.0
 	var s := _body.global_basis.y.length()

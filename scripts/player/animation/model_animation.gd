@@ -25,6 +25,7 @@ class Frame extends RefCounted:
 	var slide_duration: float
 	var roll_duration: float
 	var air_flip_duration: float
+	var air_flip_min_time: float
 	var hard_landing_duration: float
 	var dash_duration: float
 	var dodge_duration: float
@@ -297,9 +298,9 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 	if clip_name.ends_with("_flip"):
 		if previous_clip != clip_name:
 			# En un salto corto, ajustar solo la reproducción al tiempo de vuelo restante.
-			# El límite evita un giro instantáneo si se pulsa C justo al aterrizar.
+			# El giro solo empieza con vuelo suficiente; el límite lo confirma.
 			var landing_time := f.landing_time
-			var playback_time := clampf(landing_time - delta, 0.20, f.air_flip_duration)
+			var playback_time := clampf(landing_time - delta, f.air_flip_min_time, f.air_flip_duration)
 			anim_speed_scale = animation_player.get_animation(animation_name).length / playback_time
 			animation_player.speed_scale = anim_speed_scale
 		_stride_cycles_per_second = 0.0
