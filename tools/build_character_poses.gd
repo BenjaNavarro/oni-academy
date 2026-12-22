@@ -863,7 +863,181 @@ func pose_kneel(cycle: float) -> void:
 	rotate_world("LeftHand", 32.0)
 	solve_limb("RightArm", "RightForeArm", "RightHand", Vector3(-0.255, 0.48, 0.23), Vector3(-0.4, -1, -0.5))
 
+# Levantarse desde boca abajo: empuja con las manos, apoya las rodillas, adelanta el pie izquierdo
+# y sube en cuclillas hasta de pie (o se queda agachado). Claves interpoladas con Catmull-Rom.
+const GET_UP_TIMES: Array[float] = [0.0, 0.26, 0.52, 0.78, 1.0]
+# Alturas mínimas sobre el piso: centro de la rodilla y punta del pie.
+const GET_UP_KNEE_FLOOR := 0.06
+const GET_UP_TOE_FLOOR := 0.015
+var _prone_start := {}
+
+func _key_spline(times: Array[float], keys: Array, p: float):
+	var i := 0
+	while i < times.size() - 2 and p > times[i + 1]:
+		i += 1
+	var u := clampf((p - times[i]) / (times[i + 1] - times[i]), 0.0, 1.0)
+	var p0 = keys[maxi(i - 1, 0)]
+	var p1 = keys[i]
+	var p2 = keys[i + 1]
+	var p3 = keys[mini(i + 2, keys.size() - 1)]
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * u + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)
+
+func _capture_prone_start() -> void:
+	if not _prone_start.is_empty():
+		return
+	pose("prone", 0.0, 1.0)
+	for name in ["LeftFoot", "RightFoot", "LeftHand", "RightHand"]:
+		_prone_start[name] = world_pos(name)
+
+func pose_prone_get_up(t: float, duration: float, to_crouch: bool) -> void:
+	_capture_prone_start()
+	_reset_to_base()
+	var stand_y := world_pos("Hips").y
+	var keys := {
+		"times": GET_UP_TIMES,
+		# Cadera: altura absoluta, avance e inclinación del tronco.
+		"hips_y": [PRONE_HIPS_HEIGHT, 0.50, 0.54, stand_y - 0.36 if to_crouch else stand_y - 0.30, stand_y - 0.34 if to_crouch else stand_y],
+		"hips_z": [-0.08, -0.14, -0.06, -0.04, -0.06 if to_crouch else 0.0],
+		"pitch": [78.0, 58.0, 34.0, 14.0, 0.0],
+		"spine": [-8.0, -4.0, 12.0, 20.0, 24.0 if to_crouch else 0.0],
+		"spine1": [0.0, 0.0, 6.0, 8.0, 10.0 if to_crouch else 0.0],
+		"neck": [-14.0, -28.0, -16.0, -12.0, -20.0 if to_crouch else 0.0],
+		"head": [-8.0, -12.0, -8.0, -8.0, -10.0 if to_crouch else 0.0],
+	}
+	for side in ["Left", "Right"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var lead: bool = side == "Left"
+		var foot_floor: float = base_positions[side + "Foot"].y
+		var end_foot: Vector3 = Vector3(s * 0.16, foot_floor, 0.04 + s * 0.10) if to_crouch else base_positions[side + "Foot"]
+		var stand_pole := Vector3(s * 0.35, -1.0, -0.3).normalized()
+		var push_pole := Vector3(s * 0.6, 0.0, -0.8).normalized()
+		# Rodillas al piso; luego el pie guía (izquierdo) se planta adelante y el otro lo sigue.
+		keys[side] = {
+			"foot": [_prone_start[side + "Foot"], Vector3(s * 0.15, 0.09, -0.46),
+				Vector3(s * 0.17, foot_floor, 0.18) if lead else Vector3(s * 0.16, 0.10, -0.40),
+				Vector3(s * 0.17, foot_floor, 0.12) if lead else Vector3(s * 0.16, foot_floor, -0.04), end_foot],
+			"knee_down": [1.0, 1.0, 0.0 if lead else 1.0, 0.0, 0.0],
+			# Empeine al piso, dedos recogidos al arrodillarse y planta apoyada al pararse.
+			"foot_pitch": [PRONE_FOOT_PLANTAR_DEGREES, 120.0, 0.0 if lead else 105.0, 0.0, 0.0],
+			# Manos: del alcance tumbado bajo los hombros, empujan y suben a las rodillas.
+			"hand": [_prone_start[side + "Hand"], Vector3(s * 0.25, 0.06, 0.42),
+				Vector3(s * 0.22, 0.56, 0.36) if lead else Vector3(s * 0.26, 0.06, 0.30),
+				Vector3(s * 0.25, 0.62, 0.30), Vector3(s * 0.27, 0.54, 0.31) if to_crouch else base_positions[side + "Hand"]],
+			"arm_pole": [Vector3(s, 0.3, 0.0).normalized(), push_pole, stand_pole if lead else push_pole, stand_pole, stand_pole],
+			"palm": [1.0, 1.0, 0.0 if lead else 1.0, 0.0, 0.0],
+		}
+	_pose_from_prone_keys(keys, clampf(t / duration, 0.0, 1.0))
+
+# Levantarse de un salto: empuja con los brazos, recoge las dos piernas bajo el cuerpo en el aire
+# y cae en cuclillas antes de erguirse. Ambos pies a la vez.
+const SPRING_UP_TIMES: Array[float] = [0.0, 0.20, 0.34, 0.50, 0.72, 1.0]
+
+func pose_prone_spring_up(t: float, duration: float) -> void:
+	_capture_prone_start()
+	_reset_to_base()
+	var stand_y := world_pos("Hips").y
+	# Plancha, la cadera salta con las manos aún apoyadas, piernas recogidas en el aire, cuclillas y de pie.
+	var keys := {
+		"times": SPRING_UP_TIMES,
+		"hips_y": [PRONE_HIPS_HEIGHT, 0.46, 0.78, 0.90, stand_y - 0.30, stand_y],
+		"hips_z": [-0.08, -0.12, -0.08, -0.03, -0.03, 0.0],
+		"pitch": [78.0, 64.0, 50.0, 36.0, 16.0, 0.0],
+		"spine": [-8.0, -10.0, 4.0, 14.0, 18.0, 0.0],
+		"spine1": [0.0, 0.0, 4.0, 8.0, 8.0, 0.0],
+		"neck": [-14.0, -30.0, -24.0, -18.0, -12.0, 0.0],
+		"head": [-8.0, -12.0, -10.0, -8.0, -8.0, 0.0],
+	}
+	for side in ["Left", "Right"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var foot_floor: float = base_positions[side + "Foot"].y
+		var stand_pole := Vector3(s * 0.35, -1.0, -0.3).normalized()
+		var push_pole := Vector3(s * 0.6, 0.0, -0.8).normalized()
+		keys[side] = {
+			# Puntas apoyadas atrás, despegan con la cadera, se recogen bajo el cuerpo y aterrizan separadas.
+			"foot": [_prone_start[side + "Foot"], Vector3(s * 0.15, 0.10, -0.84), Vector3(s * 0.16, 0.34, -0.42),
+				Vector3(s * 0.16, 0.40, 0.02), Vector3(s * 0.18, foot_floor, 0.06), base_positions[side + "Foot"]],
+			# Piernas rectas en la plancha; al recogerlas las rodillas van hacia el pecho.
+			"knee_down": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+			"foot_pitch": [PRONE_FOOT_PLANTAR_DEGREES, 100.0, 60.0, 20.0, 0.0, 0.0],
+			# Las manos empujan hasta que despega la cadera y se separan para equilibrar la caída.
+			"hand": [_prone_start[side + "Hand"], Vector3(s * 0.25, 0.06, 0.40), Vector3(s * 0.25, 0.06, 0.38),
+				Vector3(s * 0.30, 0.34, 0.42), Vector3(s * 0.30, 0.78, 0.30), base_positions[side + "Hand"]],
+			"arm_pole": [Vector3(s, 0.3, 0.0).normalized(), push_pole, push_pole, push_pole.lerp(stand_pole, 0.5), stand_pole, stand_pole],
+			"palm": [1.0, 1.0, 1.0, 0.3, 0.0, 0.0],
+		}
+	_pose_from_prone_keys(keys, clampf(t / duration, 0.0, 1.0))
+
+func _reset_to_base() -> void:
+	for i in range(skeleton.get_bone_count()):
+		skeleton.set_bone_pose_position(i, base_pose[i].origin)
+		skeleton.set_bone_pose_rotation(i, base_pose[i].basis.get_rotation_quaternion())
+
+## Aplica claves de cadera, tronco y extremidades (interpoladas con Catmull-Rom) sobre la pose base.
+func _pose_from_prone_keys(keys: Dictionary, p: float) -> void:
+	var times: Array[float] = keys["times"]
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var hips_y: float = _key_spline(times, keys["hips_y"], p)
+	var hips_z: float = _key_spline(times, keys["hips_z"], p)
+	var delta := Vector3(0.0, hips_y - world_pos("Hips").y, hips_z)
+	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * delta)
+	rotate_world("Hips", _key_spline(times, keys["pitch"], p))
+	rotate_world("Spine", _key_spline(times, keys["spine"], p))
+	rotate_world("Spine1", _key_spline(times, keys["spine1"], p))
+	rotate_world("Neck", _key_spline(times, keys["neck"], p))
+	rotate_world("Head", _key_spline(times, keys["head"], p))
+	var legs := {}
+	for side in ["Left", "Right"]:
+		var k: Dictionary = keys[side]
+		var foot: Vector3 = _key_spline(times, k["foot"], p)
+		foot.y = maxf(foot.y, 0.07)
+		var down_weight := clampf(_key_spline(times, k["knee_down"], p), 0.0, 1.0)
+		legs[side] = {"foot": foot, "pole": Vector3.BACK.lerp(Vector3.DOWN, down_weight).normalized(), "pitch": _key_spline(times, k["foot_pitch"], p)}
+	# La rodilla no atraviesa el piso: si baja de GET_UP_KNEE_FLOOR, sube la cadera y vuelve a resolver.
+	for _pass in 4:
+		_solve_get_up_legs(legs)
+		var knee_y := minf(world_pos("LeftLeg").y, world_pos("RightLeg").y)
+		if knee_y >= GET_UP_KNEE_FLOOR - 0.002:
+			break
+		var lift := skeleton.global_basis.inverse() * Vector3(0.0, GET_UP_KNEE_FLOOR - knee_y, 0.0)
+		skeleton.set_bone_pose_position(hips, skeleton.get_bone_pose_position(hips) + lift)
+	for side in ["Left", "Right"]:
+		var k: Dictionary = keys[side]
+		var s := 1.0 if side == "Left" else -1.0
+		var hand: Vector3 = _key_spline(times, k["hand"], p)
+		hand.y = maxf(hand.y, 0.05)
+		var arm_pole: Vector3 = _key_spline(times, k["arm_pole"], p)
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", hand, arm_pole.normalized())
+		var palm_weight := clampf(_key_spline(times, k["palm"], p), 0.0, 1.0)
+		var palm_down := Quaternion(Vector3.BACK, deg_to_rad(s * 90.0)) * Quaternion(Vector3.RIGHT, deg_to_rad(-90.0))
+		var base_hand: Quaternion = base_rotations[side + "Hand"]
+		set_world_rotation(side + "Hand", base_hand.slerp((palm_down * base_hand).normalized(), palm_weight))
+
+# Resuelve ambas piernas; si la punta del pie se mete en el piso al girar, levanta el tobillo.
+func _solve_get_up_legs(legs: Dictionary) -> void:
+	for side in ["Left", "Right"]:
+		var leg: Dictionary = legs[side]
+		var foot: Vector3 = leg["foot"]
+		for _pass in 3:
+			solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, leg["pole"])
+			set_world_rotation(side + "Foot", (Quaternion(Vector3.RIGHT, deg_to_rad(leg["pitch"])) * base_rotations[side + "Foot"]).normalized())
+			var toe_y := minf(world_pos(side + "ToeBase").y, world_pos(side + "Toe_End").y)
+			if toe_y >= GET_UP_TOE_FLOOR - 0.002:
+				break
+			foot.y += GET_UP_TOE_FLOOR - toe_y
+
 func pose(kind: String, t: float, duration: float):
+	if kind.begins_with("prone_get_up"):
+		pose_prone_get_up(t, duration, kind.ends_with("_crouch"))
+		return
+	if kind == "prone_spring_up":
+		pose_prone_spring_up(t, duration)
+		return
+	if kind.begins_with("prone_get_down"):
+		# Tumbarse es el mismo gesto al revés: retrasa un pie, apoya las rodillas y las manos y extiende las piernas.
+		pose_prone_get_up(duration - t, duration, kind.ends_with("_crouch"))
+		return
 	if kind in ["roll_forward", "roll_back"]:
 		pose_longitudinal_roll(t, duration, kind == "roll_back")
 		return
@@ -1213,6 +1387,7 @@ func build():
 	var wall_run_only := args.has("--wall-run-only")
 	var wall_jump_only := args.has("--wall-jump-only")
 	var hard_landing_only := args.has("--hard-landing-only")
+	var get_up_only := args.has("--get-up-only")
 	var kinds: Array[String]
 	if boxes_only:
 		kinds = ["vault_box_step", "vault_box_hurdle", "vault_box_mid", "vault_box_low", "vault_box_fence"]
@@ -1224,6 +1399,8 @@ func build():
 		kinds = ["dodge_left", "dodge_right", "dodge_back"]
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
+	elif get_up_only:
+		kinds = ["prone_get_up", "prone_get_up_crouch", "prone_get_down", "prone_get_down_crouch", "prone_spring_up"]
 	elif wall_run_only:
 		kinds = ["wall_run_left", "wall_run_right"]
 	elif wall_jump_only:
@@ -1274,6 +1451,8 @@ func build():
 			clip.length = {"vault_hurdle": 0.70, "vault_low": 0.78, "vault_fence": 0.88, "vault_hang": 1.18, "beam_idle": 2.65, "beam_walk": 1.0}[kind]
 		elif dodge_only:
 			clip.length = 0.30
+		elif get_up_only:
+			clip.length = 0.8 if kind.ends_with("_crouch") or kind == "prone_spring_up" else 1.0
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
 		elif kind == "crouch_kneel":
@@ -1298,13 +1477,13 @@ func build():
 			clip.length = player.get_animation("walking").length
 		else:
 			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1, "ledge_reach": 0.32}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind.begins_with("vault_") or dodge_only or wall_jump or air_flip or kind.begins_with("roll_") or kind in ["hard_landing", "jump", "crouch_jump", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
+		clip.loop_mode = Animation.LOOP_NONE if kind.begins_with("vault_") or get_up_only or dodge_only or wall_jump or air_flip or kind.begins_with("roll_") or kind in ["hard_landing", "jump", "crouch_jump", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if boxes_only or traversal_only or dodge_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
+		if boxes_only or traversal_only or dodge_only or get_up_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1320,7 +1499,7 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if boxes_only or traversal_only or diagonal_only or roll_only or dodge_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
+		if boxes_only or traversal_only or diagonal_only or roll_only or dodge_only or get_up_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)
@@ -1335,6 +1514,8 @@ func build():
 		output = "res://assets/animations/dodge_poses.tres"
 	elif hard_landing_only:
 		output = "res://assets/animations/hard_landing_poses.tres"
+	elif get_up_only:
+		output = "res://assets/animations/get_up_poses.tres"
 	elif wall_run_only:
 		output = "res://assets/animations/wall_run_poses.tres"
 	elif wall_jump_only:
@@ -1361,7 +1542,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--traversal-only", "--boxes-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--traversal-only", "--boxes-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only", "--get-up-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

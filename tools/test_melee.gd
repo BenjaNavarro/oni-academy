@@ -11,6 +11,7 @@ func _run() -> void:
 	_strike_and_guard()
 	await _shoulder()
 	await _feint_and_punch()
+	await _feint_controls()
 	await _directions()
 	await _thrust()
 	await _guard()
@@ -144,10 +145,7 @@ func _feint_and_punch() -> void:
 	var results := _record_hits(player)
 	mouse(true)
 	mouse(false)
-	check(not player._melee.strike.feint, "Un toque completa el puñetazo")
-	_button(MOUSE_BUTTON_RIGHT, true)
-	_button(MOUSE_BUTTON_RIGHT, false)
-	check(player._melee.strike.is_busy() and player._melee.strike.feint, "La guardia durante la preparación amaga")
+	check(player._melee.strike.is_busy() and player._melee.strike.feint, "Un toque del ataque amaga incluso entre dos pasos de física")
 	check(log.size() == 1 and log[0][1] == Catalog.Cut.STRAIGHT, "Sin dirección el amague es recto")
 	await frames(40)
 	check(target.vitality.trauma == 0.0 and results.is_empty(), "El amague no golpea")
@@ -167,6 +165,51 @@ func _feint_and_punch() -> void:
 	await frames(30)
 	check(results.size() == 1, "Un golpe alcanza una sola vez")
 	check(is_equal_approx(trauma, 7.0) or trauma > 6.0, "El puñetazo recto causa el trauma base")
+
+
+func _feint_controls() -> void:
+	for with_guard in [false, true]:
+		fixture()
+		var target := _dummy(Vector3(0, 0, -1.05))
+		await frames(10)
+		var feints := []
+		player._melee.feinted.connect(func(): feints.append(player._melee.strike.cut))
+		var before: float = player.stamina
+		key(KEY_A, true)
+		mouse(true)
+		key(KEY_A, false)
+		await frames(3)
+		var cost: float = before - player.stamina
+		var strike: Strike = player._melee.strike
+		var hand: Vector3 = player._melee_pose._arm_strike_goal(strike, strike.side)
+		if with_guard:
+			_button(MOUSE_BUTTON_RIGHT, true)
+			check(player._melee.strike.feint, "La guardia amaga con el ataque aún pulsado")
+			_button(MOUSE_BUTTON_RIGHT, false)
+		mouse(false)
+		check(hand.is_equal_approx(player._melee_pose._arm_strike_goal(strike, strike.side)),
+			"La mano conserva su posición al iniciar el amague")
+		check(feints == [Catalog.Cut.LEFT] and player._melee.strike.feint_from > 0.0,
+			"El amague conserva la dirección y parte de la preparación actual")
+		check(cost > 0.0 and is_equal_approx(player.stamina, before - cost * 0.30),
+			"Soltar y usar guardia devuelven el 70 % una sola vez")
+		await frames(30)
+		check(target.vitality.trauma == 0.0 and target.posture.current == target.posture.max_posture,
+			"El amague lateral no quita vida ni postura")
+
+	fixture()
+	await frames(10)
+	var log := _record_strikes()
+	mouse(true)
+	await frames(9)
+	mouse(false)
+	check(player._melee.strike.phase == Strike.Phase.ACTIVE, "Soltar durante el golpe activo no lo cancela")
+	await frames(7)
+	var stamina: float = player.stamina
+	mouse(true)
+	mouse(false)
+	await frames(25)
+	check(log.size() == 1 and is_equal_approx(player.stamina, stamina), "Un toque anticipado no deja un golpe ni cobra estamina")
 
 
 func _directions() -> void:
@@ -330,7 +373,7 @@ func _gating() -> void:
 	fixture()
 	var item := ball()
 	await frames(8)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(22)
 	check(player.held_object == item, "Prepara la prueba: el balón está en las manos")
 	mouse(true)

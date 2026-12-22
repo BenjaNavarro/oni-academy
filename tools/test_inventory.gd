@@ -132,9 +132,9 @@ func _throwing() -> void:
 	item.angular_velocity = Vector3.ZERO
 	await frames(40)
 	check(player._carry.candidate == item, "La vara del suelo se ofrece para recoger")
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(3)
-	check(inv.has(&"baton") and not is_instance_valid(player.held_object), "E guarda la vara en el inventario, no en brazos")
+	check(inv.has(&"baton") and not is_instance_valid(player.held_object), "F guarda la vara en el inventario, no en brazos")
 	check(not is_instance_valid(item) or item.is_queued_for_deletion(), "La vara deja el escenario")
 	tap(KEY_3)
 	await frames(10)
@@ -146,7 +146,7 @@ func _throwing() -> void:
 	stage.add_child(spare)
 	spare.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
 	await frames(40)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(5)
 	check(player.held_object == spare and inv.count(&"pistol") == 1, "Una pistola repetida se lleva en brazos")
 
@@ -316,7 +316,7 @@ func _step_on_items() -> void:
 	check(ran > 3.0, "Los objetos no frenan al personaje como una caja (%.2f m)" % ran)
 	await frames(30)
 	check(player.is_on_floor(), "Sigue en el suelo tras pisar los objetos")
-	# E sigue guardando un objeto delante aunque no sea sólido para el personaje.
+	# F sigue guardando un objeto delante aunque no sea sólido para el personaje.
 	for item in placed:
 		if is_instance_valid(item):
 			item.queue_free()
@@ -333,9 +333,9 @@ func _step_on_items() -> void:
 	stage.add_child(kit)
 	kit.global_position = player.global_position + (-player.global_basis.z.normalized()) * 0.9 + Vector3.UP * 0.1
 	await frames(30)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(10)
-	check(player.inventory.count(&"medkit") == medkits + 1, "E guarda un objeto suelto")
+	check(player.inventory.count(&"medkit") == medkits + 1, "F guarda un objeto suelto")
 
 
 ## La carga frena, acorta los saltos y encarece la estamina; con sobrecarga no se esprinta.
@@ -370,14 +370,14 @@ func _encumbrance() -> void:
 	crate.mass = 6.0
 	stage.add_child(crate)
 	await frames(20)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(20)
 	check(player.held_object == crate, "Agarra la caja")
 	check(near(player.held_weight(), crate.mass) and near(player.carried_weight(), inv.total_weight() + crate.mass), "El peso en brazos se suma a la carga (%.2f kg)" % crate.mass)
 	check(player.load_ratio() > before + 0.1, "La caja sube la carga (%.2f → %.2f)" % [before, player.load_ratio()])
 	check(player.load_effect(ItemCatalog.Effect.SPEED) < ItemCatalog.load_effect(before, ItemCatalog.Effect.SPEED), "La caja en brazos frena más")
 	check(player.is_overloaded(), "Tres sacos y la caja dejan la carga en sobrecarga (%.2f)" % player.load_ratio())
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(30)
 	check(player.held_object == null and near(player.load_ratio(), before), "Al soltarla, la carga vuelve a la del inventario")
 

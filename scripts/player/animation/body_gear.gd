@@ -79,12 +79,25 @@ func _process_modification_with_delta(delta: float) -> void:
 		piece.visible = _inventory.has(id) and id != held
 		if not piece.visible:
 			continue
-		# Movimiento del hueso desde su reposo, expresado en ejes del personaje.
-		var moved: Transform3D = (to_body * _rig.get_bone_global_pose(_bones[id])) * _rest[id].affine_inverse()
-		moved.basis = moved.basis.orthonormalized()
-		piece.transform = moved * _placements[id]
+		piece.transform = _mounted(id, to_body)
 		if id == &"backpack" and pack_out > 0.0:
 			piece.transform = _pack_transform(piece.transform)
+
+
+## Dónde va la pieza `id` sobre el cuerpo en este momento, en ejes del personaje.
+## Al sacar o guardar un arma, la mano la toma o la deja justo aquí.
+func mount_transform(id: StringName) -> Variant:
+	if not _bones.has(id):
+		return null
+	return _mounted(id, _body.global_transform.affine_inverse() * _rig.global_transform)
+
+
+## Movimiento del hueso desde su reposo, expresado en ejes del personaje, aplicado
+## a la colocación en reposo de la pieza.
+func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
+	var moved: Transform3D = (to_body * _rig.get_bone_global_pose(_bones[id])) * _rest[id].affine_inverse()
+	moved.basis = moved.basis.orthonormalized()
+	return moved * _placements[id]
 
 
 ## Mezcla la mochila entre la espalda y el suelo, con un arco hacia arriba, y

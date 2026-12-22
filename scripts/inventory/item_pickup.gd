@@ -1,6 +1,6 @@
 extends RigidBody3D
 ## Objeto suelto en el escenario: un arma lanzada, una mochila soltada o una pila
-## de suministros. Con E o desde el menú de inventario vuelve al inventario.
+## de suministros. Con F (mano libre) o desde el menú de inventario vuelve al inventario.
 ## Mientras vuela, el primer golpe fuerte daña a quien pueda recibir daño.
 
 const Catalog = preload("res://scripts/inventory/item_catalog.gd")

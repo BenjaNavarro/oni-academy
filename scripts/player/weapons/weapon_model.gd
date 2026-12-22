@@ -12,6 +12,7 @@ const BORE := 0.071
 const SUPPORT := 0.285
 
 var muzzle := Vector3.ZERO
+var rod_length := 0.0
 var _materials := {}
 
 
@@ -98,6 +99,7 @@ func _firearm(rifle: bool) -> void:
 func _rod(long: bool) -> void:
 	var kind := Catalog.Kind.STAFF if long else Catalog.Kind.BATON
 	var tip := float(Catalog.technique(kind, Catalog.Cut.LEFT).reach)
+	rod_length = tip
 	var heel := 0.214 if long else 0.122
 	_tube(0.025, heel + tip, WOOD, 0, (heel - tip) * 0.5)
 	for grip in ([0.0, -SUPPORT] if long else [0.0]):

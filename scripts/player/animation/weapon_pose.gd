@@ -14,12 +14,25 @@ var aim := 0.0
 var recoil := 0.0
 var reload_blend := 0.0
 var block := 0.0
+var rod_plane := Plane()
 var aim_point := Vector3.FORWARD * 100
 ## 0 = agarre con IK; 1 = el arma acompaña la mano animada (rodadas, giros, trepadas).
 var loose := 0.0
 var loose_target := false
+## La mano secundaria está libre: la pistola (versátil) se toma con las dos manos.
+var support_free := false
 ## Segundos para pasar de un modo al otro.
 const LOOSE_BLEND_TIME := 0.14
+## Sacar o guardar: 0 = el arma en su sitio del cuerpo, 1 = en la mano. Lo avanza
+## el controlador de armas.
+var draw := 1.0
+## Callable(id) -> Transform3D o null: el sitio del arma sobre el cuerpo, en ejes
+## del personaje (ver body_gear.gd). Sin él, el arma aparece directamente en la mano.
+var mount_of := Callable()
+## Primer tramo de `draw`: la mano va hasta el arma. En el resto, la lleva.
+const REACH_PART := 0.35
+## La segunda mano se suma al final del gesto.
+const SUPPORT_FROM := 0.85
 var _body: CharacterBody3D
 var _rig: Skeleton3D
 var _shoulders: Array[int] = []
@@ -105,8 +118,8 @@ func firearm_grip() -> Transform3D:
 	return _fit(Transform3D(orientation, center))
 
 
-func _rod_position(offset: Vector3, yaw: float, pitch: float) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch), offset)
+func _rod_position(offset: Vector3, yaw: float, pitch: float, roll := 0.0) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, roll), offset)
 
 
 ## Si la vara ya estaba visible, el siguiente gesto parte de su posición actual.
@@ -119,8 +132,9 @@ func begin_swing(kind: int, _cut: int) -> void:
 
 func rod_grip(strike: Strike, sample := -1.0) -> Transform3D:
 	var long := weapon == &"staff"
-	var rest := _rod_position(Vector3(side * 0.18, -0.28, -0.28),
-		side * (0.64 if long else -0.18), 0.70 if long else 0.94)
+	var idle_breath := sin(Time.get_ticks_msec() * 0.0032) * (1.0 - block)
+	var rest := _rod_position(Vector3(side * 0.18, -0.28 + idle_breath * 0.012, -0.28),
+		side * (0.64 if long else -0.18), (0.70 if long else 0.94) + idle_breath * 0.022)
 	var guard := _rod_position(Vector3(side * 0.24, -0.14, -0.39), side * 1.37, 0.53)
 	var grip := rest.interpolate_with(guard, block)
 	if strike.is_busy() and strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
@@ -128,37 +142,81 @@ func rod_grip(strike: Strike, sample := -1.0) -> Transform3D:
 		var p := strike.progress()
 		var sweep := 0.0
 		var weight := 1.0
+		var recover_dip := 0.0
 		match strike.phase:
 			Strike.Phase.WINDUP:
 				if _use_swing_from:
 					grip = _swing_from
 				weight = smoothstep(0.0, 1.0, p)
-			Strike.Phase.ACTIVE: sweep = p
+			Strike.Phase.ACTIVE:
+				sweep = smoothstep(0.0, 0.90, p) if travel != 0.0 else 1.0 - pow(1.0 - p, 1.45)
 			Strike.Phase.RECOVER:
-				sweep = 1.0
-				weight = 1.0 - smoothstep(0.0, 1.0, p)
+				if strike.rebound_from >= 0.0:
+					sweep = strike.rebound_sweep()
+					weight = 1.0 - smoothstep(0.24, 1.0, p)
+				else:
+					sweep = 1.0 + 0.07 * sin(minf(p * 1.6, 1.0) * PI)
+					weight = 1.0 - smoothstep(0.05, 0.96, p)
+					recover_dip = sin(p * PI)
 		if sample >= 0.0:
 			sweep = sample
 			weight = 1.0
+			recover_dip = 0.0
 		var vertical := float(Catalog.vertical_sign(strike.cut))
 		var t := 2.0 * sweep - 1.0
 		var lateral := travel * t
-		var extension := sin(PI * sweep)
+		var clamped_sweep := clampf(sweep, 0.0, 1.0)
+		var extension := sin(PI * clamped_sweep)
 		var forward := 0.265 + extension * (0.052 if long else 0.19)
 		var hand := Vector3(side * 0.046 + lateral * (0.08 if long else 0.205),
-			-0.12 + vertical * t * 0.22, -forward)
+			-0.12 + vertical * t * 0.22 - recover_dip * 0.06, -forward)
 		var pitch := vertical * t * (1.12 if travel == 0.0 else 0.82)
 		if vertical == 0.0:
 			pitch = -0.16 * t
 		if strike.cut == Catalog.Cut.THRUST:
-			hand = Vector3(0.12 * side, -0.18, -lerpf(0.05, 0.53, smoothstep(0.0, 0.76, sweep)))
-		var swing := _rod_position(hand, -lateral * 1.19, pitch)
+			hand = Vector3(0.12 * side, -0.18 - recover_dip * 0.05, -lerpf(0.05, 0.53, smoothstep(0.0, 0.76, clamped_sweep)))
+		if strike.rebound_from >= 0.0 and sample < 0.0:
+			var recoil_weight := strike.recoil_weight()
+			hand += strike.rebound_normal * 0.10 * recoil_weight
+			if strike.cut == Catalog.Cut.THRUST:
+				pitch += 0.26 * recoil_weight
+		var roll := (travel * 0.34 if travel != 0.0 else side * 0.16) * extension
+		var swing := _rod_position(hand, -lateral * 1.19, pitch, roll)
 		grip = grip.interpolate_with(swing, weight)
 	grip.origin += chest()
 	return _body.global_transform * _fit(grip)
 
 
+## Primero recoger las manos. Si todavía falta espacio, girar la vara hacia
+## la tangente de la superficie conservando su largo y los dos agarres.
+func _clear_rod(grip: Transform3D) -> Transform3D:
+	var normal := rod_plane.normal
+	if normal.is_zero_approx():
+		return grip
+	var axis := -grip.basis.z.normalized()
+	var depth := 0.04 - rod_plane.distance_to(grip.origin + axis * model.rod_length)
+	if depth <= 0.0:
+		return grip
+	grip.origin += normal * minf(depth, 0.08)
+	if depth > 0.08:
+		var tangent := axis.slide(normal)
+		if tangent.is_zero_approx():
+			tangent = (Vector3.UP if absf(normal.y) < 0.95 else Vector3.FORWARD).slide(normal)
+		var dot := clampf((0.04 - rod_plane.distance_to(grip.origin)) / model.rod_length, -1.0, 1.0)
+		var goal := normal * dot + tangent.normalized() * sqrt(1.0 - dot * dot)
+		grip.basis = Basis(Quaternion(axis, goal)) * grip.basis
+	return _fit(grip)
+
+
+## Una sola mano: la vara corta siempre; la pistola si la otra mano lleva algo.
+func _one_handed() -> bool:
+	return weapon == &"baton" or (weapon == &"pistol" and not support_free)
+
+
 func _wrist(main: bool) -> Vector3:
+	if weapon == &"pistol" and not main:
+		# Agarre a dos manos: la segunda mano envuelve la empuñadura por debajo.
+		return Vector3(-side * 0.040, -0.045, 0.070)
 	if weapon in [&"pistol", &"rifle"]:
 		return Vector3(side * 0.033, -0.008, 0.077) if main else Vector3(-side * 0.017, -0.028, -Model.SUPPORT + 0.068)
 	var grip_z := 0.0 if main else -Model.SUPPORT
@@ -170,7 +228,7 @@ func _wrist(main: bool) -> Vector3:
 func _fit(grip: Transform3D) -> Transform3D:
 	var main := 1 if side > 0 else 0
 	for i in [main, 1 - main]:
-		if i != main and weapon in [&"pistol", &"baton"]:
+		if i != main and _one_handed():
 			continue
 		var reach := grip * _wrist(i == main) - _shoulder(i)
 		grip.origin += reach.limit_length(0.556) - reach
@@ -184,12 +242,16 @@ func _process_modification_with_delta(delta: float) -> void:
 	if gun:
 		grip = firearm_grip()
 	else:
-		grip = _body.global_transform.affine_inverse() * rod_grip(_strike)
+		grip = _clear_rod(_body.global_transform.affine_inverse() * rod_grip(_strike))
 	if loose > 0.0:
 		var weight := smoothstep(0.0, 1.0, loose)
 		model.transform = grip.interpolate_with(_in_hand(), weight)
 	else:
 		model.transform = grip
+	var mount: Variant = mount_of.call(weapon) if draw < 1.0 and mount_of.is_valid() else null
+	if mount != null and loose < 1.0:
+		_draw_motion(mount, gun)
+		return
 	if loose >= 1.0:
 		# La animación manda sobre los brazos; solo cerrar la mano principal.
 		_curl(1 if side > 0 else 0, gun, true)
@@ -199,7 +261,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	for i in 2:
 		var s := -1 if i == 0 else 1
 		var main := s == side
-		if not main and (weapon in [&"pistol", &"baton"] or loose > 0.5):
+		if not main and (_one_handed() or loose > 0.5):
 			continue
 		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
 		var fingers := Vector3.FORWARD if gun else Vector3.DOWN
@@ -207,6 +269,51 @@ func _process_modification_with_delta(delta: float) -> void:
 		var pole := to_rig.basis * Vector3(0.58 * s, -0.95, 0.32)
 		ArmIK.solve(_rig, _hands[i], wrist, pole, frame, fingers, palm)
 		_curl(i, gun, main)
+
+
+## Sacar o guardar: la mano principal va al sitio del arma en el cuerpo y la lleva
+## hasta el agarre (o al revés). La segunda mano solo se suma al final.
+func _draw_motion(mount: Transform3D, gun: bool) -> void:
+	var reach := smoothstep(0.0, REACH_PART, draw)
+	var carry := smoothstep(REACH_PART, 1.0, draw)
+	var grip := model.transform
+	var moving := mount.interpolate_with(grip, carry)
+	# Un pequeño arco hacia fuera y arriba, para no atravesar el costado.
+	var arc := sin(PI * carry)
+	moving.origin += Vector3(0.12 * side, 0.08, -0.06) * arc
+	model.transform = moving
+	var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
+	var frame := to_rig.basis * model.basis
+	var fingers := Vector3.FORWARD if gun else Vector3.DOWN
+	for i in 2:
+		var s := -1 if i == 0 else 1
+		var main := s == side
+		var weight := reach if main else smoothstep(SUPPORT_FROM, 1.0, draw)
+		if weight <= 0.0 or (not main and _one_handed()):
+			continue
+		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
+		var wrist := to_rig * (model.transform * _wrist(main))
+		var pole := to_rig.basis * Vector3(0.58 * s, -0.95, 0.32)
+		_solve_weighted(i, wrist, pole, frame, fingers, palm, weight)
+		if weight > 0.5:
+			_curl(i, gun, main)
+
+
+## IK de un brazo mezclada con la animación: con `weight` < 1 el brazo queda entre
+## la pose animada y la resuelta, sin saltos al empezar ni al terminar.
+func _solve_weighted(i: int, wrist: Vector3, pole: Vector3, frame: Basis, fingers: Vector3, palm: Vector3, weight: float) -> void:
+	var hand := _hands[i]
+	var elbow := _rig.get_bone_parent(hand)
+	var bones := [_rig.get_bone_parent(elbow), elbow, hand]
+	var before := []
+	for bone in bones:
+		before.append(_rig.get_bone_pose_rotation(bone))
+	ArmIK.solve(_rig, hand, wrist, pole, frame, fingers, palm)
+	if weight >= 1.0:
+		return
+	for j in bones.size():
+		var after := _rig.get_bone_pose_rotation(bones[j])
+		_rig.set_bone_pose_rotation(bones[j], (before[j] as Quaternion).slerp(after, weight))
 
 
 func _curl(i: int, gun: bool, main: bool) -> void:

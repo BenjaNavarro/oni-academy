@@ -72,7 +72,8 @@ func _run() -> void:
 		check(absf(p.animation_player.current_animation_position - phase) > 0.05, "Avanza el ciclo de pies")
 		if side == 1:
 			var height: float = p.position.y
-			for expected in [9.0, 9.5]:
+			# Cada apoyo perfecto suma 1,5 m/s hasta el tope del bunny hop.
+			for expected in [9.0, minf(10.5, p.bhop_max_speed)]:
 				await wait_frames(period - 11)
 				tap(KEY_SPACE)
 				await wait_frames(11)

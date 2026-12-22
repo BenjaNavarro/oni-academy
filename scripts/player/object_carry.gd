@@ -121,6 +121,13 @@ func _find_candidate(origin: Vector3, strength: float) -> RigidBody3D:
 	return best
 
 
+## Lo que recogería ahora mismo la mano libre (sin recogerlo).
+func find(height: float, strength: float) -> RigidBody3D:
+	if is_instance_valid(held):
+		return null
+	return _find_candidate(_carrier.global_position + _carrier.global_basis.y * (height * 0.51), strength)
+
+
 func _grab(item: RigidBody3D) -> void:
 	held = item
 	held.set_meta(CLAIM, _carrier.get_instance_id())

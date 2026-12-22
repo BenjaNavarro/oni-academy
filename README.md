@@ -25,15 +25,31 @@ Pulsa **F5**, gira unos 90° a la derecha y busca los dos blancos rojos. El disc
 | 2 | Rifle semiautomático | Dos | Disparar, 5 cartuchos | Apuntar |
 | 3 | Vara corta | Una | Barrido rápido, 7 de estamina base | Guardia |
 | 4 | Vara larga | Dos | Barrido de mayor alcance, 12 de estamina base | Guardia |
-| 0 | Sin arma | Libres | Puño | Guardia o amague |
+| 0 | Sin arma | Libres | Puño o amague | Guardia o amague |
 
-**Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **E** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. Al rodar, girar en el aire, hacer slide, trepar o equilibrarse sobre vigas, el arma sigue en la mano principal y acompaña la animación, pero no se puede usar. Al terminar, vuelve al agarre normal.
+Al pulsar un número, la mano principal busca el arma en su sitio del cuerpo y la saca hasta el agarre en **0,55 s**: la pistola desde la funda de la cadera derecha, la vara corta desde la izquierda, y el rifle y la vara larga desde la espalda. La segunda mano se suma al final. Al cambiar de arma, primero guarda la que llevas (**0,45 s**); **0** solo la guarda. Mientras tanto no se dispara, apunta ni golpea. Si cambias de idea a medio guardar, pulsar la misma arma la vuelve a sacar. Si empieza una maniobra (rodada, slide, trepada...) el cambio se completa de golpe. Recoger un objeto, abrir el inventario, ser derribado o lanzar el arma la guardan al instante, como antes. Los tiempos están en `DRAW_TIME` y `HOLSTER_TIME` de [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), y el gesto en `_draw_motion` de [weapon_pose.gd](scripts/player/animation/weapon_pose.gd).
+
+**Q** cambia de mano principal y de hombro. Con el rifle o la vara larga, la otra mano sostiene el extremo delantero del agarre. **F** guarda el arma al recoger un objeto. Mientras lo llevas, conserva los controles de lanzamiento y deja las armas guardadas. Al rodar, girar en el aire, hacer slide, trepar o equilibrarse sobre vigas, el arma sigue en la mano principal y acompaña la animación, pero no se puede usar. Al terminar, vuelve al agarre normal.
 
 Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas, restan postura y hacen reaccionar al torso según el lado del impacto. También empujan objetos físicos. Puedes anticipar el siguiente clic hasta 85 ms antes de que termine la espera entre disparos.
 
-Con una vara, cada clic completa un golpe. Sin dirección, la vara barre desde el hombro adelantado. Cambia de hombro con **Q** o invierte el recorrido con **A** o **D**. **W** corta desde arriba, **S** desde abajo y las diagonales combinan ambos ejes. En carrera hacia delante sale una estocada. La vara corta se prepara antes y la larga tiene más alcance y quita más postura.
+Con una vara, cada clic inicia un golpe. Sin dirección, la vara barre desde el hombro adelantado. Cambia de hombro con **Q** o invierte el recorrido con **A** o **D**. **W** corta desde arriba, **S** desde abajo y las diagonales combinan ambos ejes. En carrera hacia delante sale una estocada. La vara corta se prepara antes y la larga tiene más alcance y quita más postura.
+
+Si la vara toca una pared, un poste, una caja o el suelo, rebota desde el punto de contacto y el golpe termina ahí. La estocada pierde el impulso al chocar. Las cajas reciben un empujón y los balones salen despedidos sin cortar el barrido. Para probarlo, equipa la vara larga con **4** y pulsa **W + clic izquierdo** sobre terreno plano. Después prueba **S + clic izquierdo** para golpear hacia arriba.
 
 Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), las varas en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y los agarres en [weapon_pose.gd](scripts/player/animation/weapon_pose.gd). Después de importar el proyecto, ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_weapons.gd`.
+
+## Dos manos y acceso rápido
+
+Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia el arma de la mano principal; **rueda hacia arriba** recorre la mano secundaria: *mano libre*, pistola, botiquín, venda y *empuje de fuerza*. El panel de abajo a la derecha muestra las dos manos, la munición o la cantidad, y la recarga de la habilidad.
+
+- El **rifle** y la **vara larga** ocupan las dos manos: elegir algo para la secundaria los guarda, y sacarlos vuelve a dejar la secundaria libre. La **vara corta** usa una mano.
+- La **pistola** es versátil: con la otra mano libre se empuña a dos manos; con algo en la otra mano, a una. Puede ir en la secundaria junto a la vara corta, pero no en las dos manos a la vez (solo hay una pistola en el inventario).
+- **F** hace todo: con la mano libre (o con el empuje de fuerza, que cuenta como mano libre) recoge, suelta e interactúa; si no hay nada que recoger, el empuje se lanza. Con la pistola en la secundaria, F apunta y dispara; con botiquín o venda, los usa (1,2 s y 0,8 s). El botiquín detiene el sangrado y cura 40; la venda solo detiene el sangrado.
+- **Empuje de fuerza**: cono de 4,5 m al frente. Empuja objetos según su masa y derriba a otros personajes. Cuesta 12 de estamina y se recarga en 1,2 s.
+- Recoger cualquier objeto en brazos sigue guardando el arma principal.
+
+La lógica está en [off_hand.gd](scripts/player/off_hand.gd), la pose en [off_hand_pose.gd](scripts/player/animation/off_hand_pose.gd) y la conexión en la sección `MANOS` de [player.gd](scripts/player.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_hands.gd`.
 
 ## Inventario
 
@@ -66,11 +82,11 @@ También se puede arrastrar un objeto entre columnas: hacia Cerca lo suelta y de
 
 El menú está en [inventory_menu.gd](scripts/inventory_menu.gd). Las acciones de recoger y soltar están en `pick_up`, `drop_item` y `set_inventory_open` de [player.gd](scripts/player.gd). Los modelos de los objetos están en [item_models.gd](scripts/inventory/item_models.gd).
 
-Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **E** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 5, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
+Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **F** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 5, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
 
 Las armas que no están en la mano se ven sobre el cuerpo: la pistola en una funda en la cadera derecha, la vara corta colgada a la izquierda, y el rifle y la vara larga cruzados en la espalda junto a la mochila. Siguen la animación de la columna y la cadera. Las posiciones se ajustan en [body_gear.gd](scripts/player/animation/body_gear.gd).
 
-La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. La mochila suma 15 kg. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Lo que llevas en brazos con **E** (una caja, el balón o un objeto suelto) también cuenta: su peso se suma al del inventario mientras lo sostienes. La barra de carga lo indica, por ejemplo "33.5 / 40.0 kg · 1.0 en brazos".
+La capacidad base es de 25 kg y crece hasta un 60 % con Fuerza. La mochila suma 15 kg. Según la fracción ocupada, la carga es **ligera** (hasta 40 %), **media** (hasta 70 %), **pesada** (hasta 100 %) o **sobrecarga**. Lo que llevas en brazos con **F** (una caja, el balón o un objeto suelto) también cuenta: su peso se suma al del inventario mientras lo sostienes. La barra de carga lo indica, por ejemplo "33.5 / 40.0 kg · 1.0 en brazos".
 
 ### Efectos de la carga
 
@@ -93,22 +109,28 @@ Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catal
 
 ## Agarre y lanzamiento
 
-En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **E** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás.
+En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **F** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás.
 
 | Control | Acción |
 | --- | --- |
-| E | Recoger el objeto seleccionado o dejar caer el que llevas sin lanzarlo. También cancela una carga. |
+| F | Recoger el objeto seleccionado o dejar caer el que llevas sin lanzarlo. También cancela una carga. |
 | G | Un toque hace un lanzamiento corto. Mantén y suelta para lanzarlo con más fuerza. |
 | Clic izquierdo | Con el balón en las manos, funciona igual que G. Las cajas solo se lanzan con G. |
 | Ratón | Apuntar con la cámara. Levanta la vista para dar altura al pase. |
 
-En el aire, el intento de agarrarse o trepar tiene prioridad. Si no hay una cornisa válida, **E** actúa sobre los objetos y permite recibir el balón en vuelo. Si te sujetas a un borde con algo en las manos, lo sueltas para trepar. Ya colgado, **E** sigue sirviendo para subir. Una pulsación se resuelve una sola vez.
+**E** solo sirve para agarrarse, trepar y subir; **F** recoge, suelta y recibe el balón en vuelo. Si te sujetas a un borde con algo en las manos, lo sueltas para trepar. Ya colgado, **E** sigue sirviendo para subir. Una pulsación se resuelve una sola vez.
 
 El objeto conserva sus colisiones con el escenario durante el transporte. La velocidad de lanzamiento incorpora la del personaje. La masa reduce el alcance y la Fuerza aumenta la velocidad y el límite de peso. La carga consume estamina al soltar, con una reducción por Fuerza y Atleticismo. Si no alcanza la estamina, sale el pase corto. Perder el equilibrio o la conciencia deja caer el objeto.
 
 En el inspector de Player, **Agarre y lanzamiento** permite configurar la distancia de selección (2,05 m), el límite de masa base (15 kg) y el tiempo de carga completa (0,70 s). Para añadir un objeto, usa un `RigidBody3D` activo con colisión, visible para la máscara del jugador, y agrégalo al grupo `pickup`. Para ajustar las manos automáticamente, usa un hijo `CollisionShape3D` con esfera o caja centrada. El grupo adicional `throwable_ball` habilita el clic izquierdo y la pose de balón. La escena reutilizable está en `scenes/arena_ball.tscn`.
 
 Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero su movimiento solo usa la capa 1. Al caer sobre un balón suelto, el personaje llega al suelo y la pelota recibe un desvío horizontal por contacto. El balón conserva los rebotes contra el escenario y el torso. Para añadir otro balón, instancia `scenes/arena_ball.tscn` con su script y sus capas.
+
+## Contenedores empujables
+
+Junto a los objetos sueltos del inicio, a la izquierda, hay dos contenedores con ruedas de 90 kg. No se recogen: camina contra una de sus caras y el personaje apoya las dos manos, se inclina y lo empuja a paso lento (unos **1,7 m/s** con 90 kg; más pesado, más lento; la Fuerza ayuda). Empujar cuesta **4 de estamina por segundo** por cada 100 kg; sin estamina, suelta. Si llevas un arma en la mano, primero la guarda. Empujado por el centro va recto; empujado junto a una esquina, gira. Al soltarlo frena solo en un segundo y no vuelca. Pulsa **E** de frente para subirte encima, como a una caja fija: la subida y los agarres aceptan el escenario fijo y los cuerpos del grupo `pushable`.
+
+Para añadir otro, instancia [push_container.tscn](scenes/push_container.tscn) y ajusta su masa y su tamaño (`size`) en el inspector. Cualquier `RigidBody3D` en el grupo `pushable` se empuja igual. El empuje está en [push_action.gd](scripts/player/push_action.gd), la pose en [push_pose.gd](scripts/player/animation/push_pose.gd) y el costo en `push_stamina_per_second` del Player. El contenedor no tiene rozamiento con el suelo (sus ruedas no se simulan) y frena por amortiguación: con rozamiento, el suelo de triángulos del mapa lo hacía girar solo. Prueba: `godot --headless --fixed-fps 60 --script tools/test_push.gd`.
 
 ## Combate cuerpo a cuerpo
 
@@ -117,12 +139,14 @@ En el mapa de **F5**, pulsa **T** al aparecer para colocar un rival al alcance d
 | Control | Acción |
 | --- | --- |
 | 0 | Guarda el arma. Con el balón el clic izquierdo sigue siendo el pase. |
-| Clic izquierdo | Un puñetazo por pulsación. Puedes soltar el botón de inmediato. |
+| Clic izquierdo | Sin arma, suelta durante la preparación para amagar o mantén hasta que salga el puñetazo. |
 | V | Patada. En un salto normal puedes lanzar una patada aérea por salto. |
 | C + V | Barrido bajo desde la posición agachada. |
-| Clic derecho | Guardia frontal. Si lo pulsas mientras preparas un puñetazo, amagas y recuperas el 70 % de su costo. |
+| Clic derecho | Guardia frontal. También permite amagar al pulsarlo durante la preparación del puñetazo. |
 | C + clic derecho | Guardia baja para cubrir las piernas. Los ataques desde arriba y las patadas aéreas la superan. |
 | Q | Cambia el hombro y el pie adelantados y mueve la cámara a ese lado. |
+
+El **amague** conserva la dirección elegida, devuelve el 70 % de la estamina y recoge el puño sin golpear. La preparación de un recto normal dura 0,115 s. Si sueltas antes de que empiece un puñetazo en cola, se retira sin costo. Las patadas y las varas completan el golpe con un toque.
 
 ### Ataques direccionales
 
@@ -168,6 +192,12 @@ Pulsa **Z** una vez para tumbarte y otra vez para levantarte. Al soltar la tecla
 
 Mueve el mouse para girar sobre un costado o quedar boca arriba. **WASD** desplaza al personaje en relación con la vista sin cambiar su postura. Con **S** puedes retroceder sobre la espalda. **Z en el aire** y **Espacio + Z** siguen lanzando la zambullida. Al aterrizar puedes levantarte con **Z** o **Espacio**.
 
+Al tumbarte con **Z** desde el suelo, el personaje retrasa un pie, apoya las rodillas y las manos y extiende las piernas: **0,75 s** de pie y **0,55 s** desde agachado. Durante ese gesto no se arrastra, pero **Z + Espacio** sigue lanzando la zambullida. Ajusta los tiempos en `Prone Get Down Duration` y `Prone Get Down Crouch Duration`.
+
+Tumbado, **Espacio** levanta de un salto: el personaje empuja con los brazos, recoge las dos piernas bajo el cuerpo y cae de pie en **0,5 s** (`Prone Spring Up Duration`). Cuesta lo mismo que un salto (4 de estamina) y el cuerpo no gana altura, porque el salto es solo el gesto. Sin estamina, o si no hay espacio para estar de pie, Espacio se levanta con el gesto normal. También funciona tras una zambullida. **Z + Espacio** sigue lanzando la zambullida.
+
+Al levantarte con **Z**, el personaje se apoya en las manos, pone las rodillas en el suelo, adelanta el pie izquierdo y se incorpora. Si mantienes **C**, o si no hay espacio para estar de pie, termina agachado. Mientras dura el gesto no puedes moverte ni hacer acciones: **0,9 s** de pie y **0,7 s** agachado. Ajusta los tiempos en `Prone Get Up Duration` y `Prone Get Up Crouch Duration` del Player. Para regenerar las animaciones usa `godot --headless --script tools/build_character_poses.gd -- --get-up-only`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_prone_get_up.gd` (cubre ambos sentidos).
+
 ## Rodada lateral en carrera
 
 Corre de lado con **Shift + A** o **Shift + D** y pulsa **C** al superar la velocidad de marcha. El personaje rueda de costado con el pecho al frente. El impulso comienza a **5,72 m/s** y el giro dura **0,60 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.
@@ -192,7 +222,7 @@ El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por 
 
 En el mapa de F5, la reja de práctica está unos pasos a la izquierda y hacia adelante desde el punto inicial. La primera franja turquesa marca su borde. El muro de carrera por pared mide 40 cm de ancho.
 
-- **E de pie** frente a una valla baja permite pasarla con apoyo de manos. La cámara conserva su distancia e inclinación al cruzar una valla, subir a una caja o pisar una viga. Si llevas algo o ves la indicación para recoger un objeto, **E** conserva esa función.
+- **E de pie** frente a una valla baja permite pasarla con apoyo de manos. La cámara conserva su distancia e inclinación al cruzar una valla, subir a una caja o pisar una viga. Recoger objetos ahora es **F**, así que **E** ya no compite con ellos.
 - **E en el aire** permite agarrarse. Una vez colgado, pulsa **E** para subir al centro de un muro estrecho o **Shift + E** para pasarlo de largo. Si el borde es demasiado fino para caminar, basta con **E** para cruzar.
 - Al aterrizar en una viga o baranda, el personaje mira hacia donde apunta la cámara y sale de la órbita libre. Mueve el ratón para girar sobre tu eje, incluso con los brazos extendidos.
 - Si miras a lo largo de la viga, avanza o retrocede con **W y S**. Si miras hacia un costado, usa **A y D** para dar pasos laterales. La guía te mantiene en el centro. Para salir, salta en la dirección que quieras o sigue hasta el extremo.
@@ -212,7 +242,7 @@ godot --headless --fixed-fps 60 --script tools/test_traversal_camera.gd
 
 Acércate de frente a un bloque amarillo o a una caja azul del mapa de F5 y pulsa **E** una vez. El personaje se apoya en el borde, recoge las piernas y planta los pies encima. Si mantienes **W**, continúa caminando al terminar. Si sueltas las teclas, se queda de pie sobre la caja.
 
-Desde el suelo, la subida se activa en superficies fijas de más de 46 cm de profundidad y entre 0,30 y 1,45 m de altura a escala 1. Debe haber espacio para el cuerpo y apoyo para los dos pies. Las vallas finas mantienen el salto al otro lado y recoger objetos sigue teniendo prioridad.
+Desde el suelo, la subida se activa en superficies fijas de más de 46 cm de profundidad y entre 0,30 y 1,45 m de altura a escala 1. Debe haber espacio para el cuerpo y apoyo para los dos pies. Las vallas finas mantienen el salto al otro lado.
 
 Las cinco variantes de altura vienen incluidas. Para regenerarlas y ejecutar las pruebas desde la raíz del proyecto, usa estos comandos.
 
@@ -247,7 +277,7 @@ La pista se genera desde [knockdown_course.gd](scripts/obstacles/knockdown_cours
 En el mapa de F5, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
 
 - Mantén **Shift + W** y toca **Espacio** una vez por apoyo, cada **0,40 s**. El primer apoyo es automático. Mantener la tecla pulsada no repite pasos.
-- Un toque bueno añade **1 m/s** y uno perfecto **1,5 m/s**. La velocidad inicial es de al menos **6 m/s** y el tope del bunny hop es **9,5 m/s**. Cada apoyo cuesta **8 puntos de estamina** de base, aparte del salto. Parkour y Agilidad reducen el costo de cada apoyo.
+- Un toque bueno añade **1 m/s** y uno perfecto **1,5 m/s**. La velocidad inicial es de al menos **6 m/s** y el tope del bunny hop es **12 m/s**. Cada apoyo cuesta **8 puntos de estamina** de base, aparte del salto. Parkour y Agilidad reducen el costo de cada apoyo.
 - Para despegar, pulsa **A + Espacio** con el muro a tu derecha o **D + Espacio** con el muro a tu izquierda. Soltar Shift o dejar de avanzar interrumpe la carrera. Si pierdes el ritmo, debes aterrizar o buscar otra pared antes de volver a encadenar.
 - **F3** muestra la ventana del siguiente toque, el paso y el resultado anterior. Por defecto se acepta un toque hasta 0,12 s antes del apoyo y 0,22 s después. El tramo perfecto va de 0,06 s antes a 0,12 s después.
 
@@ -256,6 +286,18 @@ La sección **Wall Run** del inspector ajusta el ritmo, la velocidad, la graveda
 Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_run.gd`. Para regenerar las dos animaciones usa `godot --headless --script tools/build_character_poses.gd -- --wall-run-only`.
 
 ## Registro de avances
+
+### 22 de diciembre de 2026 — Dos manos, F para recoger y empuje de fuerza
+
+Recoger, soltar y usar pasa de **E** a **F**; **E** queda solo para cornisas, vallas y subidas. La mano secundaria se elige con la rueda hacia arriba y la principal con la rueda hacia abajo (ver *Dos manos y acceso rápido*). La pistola puede ir en la mano secundaria, el botiquín y la venda se usan desde la mano, y hay una habilidad de prueba, el empuje de fuerza. Las pruebas que recogían con E ahora usan F. Prueba nueva: `tools/test_hands.gd`.
+
+### 21 de diciembre de 2026 — Rodillas al caminar de lado en la viga
+
+Al caminar de lado por una viga, las rodillas cambiaban de golpe el lado hacia el que se doblaban (hasta 42° en un cuadro). El IK de pies doblaba la rodilla hacia donde la ponía el clip de paso frontal, pero en la viga ese pie se desplaza de lado y la referencia quedaba casi alineada con la pierna. Ahora, en la viga, la rodilla apunta al frente y un poco hacia afuera (`BEAM_KNEE_OUTWARD` en [foot_ik.gd](scripts/player/animation/foot_ik.gd)). El cambio máximo baja a 2,6° por cuadro, y caminar de frente queda igual. Prueba: `godot --headless --fixed-fps 60 --script tools/test_beam_knees.gd`.
+
+### 21 de diciembre de 2026 — Tumbarse y levantarse con animación
+
+Antes, el personaje pasaba de golpe entre la pose de pie y la tumbada. Ahora se tumba y se levanta con animaciones propias, desde o hasta de pie o agachado (ver *Movimiento tumbado*). Tumbarse es el gesto de levantarse al revés. Además, **Espacio** levanta de un salto, más rápido que Z. Las rodillas, las puntas de los pies y las manos no atraviesan el piso en ningún cuadro. Un derribo durante el gesto lo interrumpe.
 
 ### 21 de diciembre de 2026 — Pista de derribos y ragdoll activo
 

@@ -31,6 +31,24 @@ const Inventory = preload("res://scripts/inventory/inventory.gd")
 var inventory := Inventory.new()
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
+## Empujar cuerpos pesados, como el contenedor con ruedas (grupo "pushable").
+var _push := preload("res://scripts/player/push_action.gd").new()
+var _push_pose := preload("res://scripts/player/animation/push_pose.gd").new()
+## Mano secundaria (rueda hacia arriba la cambia, F la usa) y su pose.
+const OffHand = preload("res://scripts/player/off_hand.gd")
+var _off_hand := OffHand.new()
+var _off_hand_pose := preload("res://scripts/player/animation/off_hand_pose.gd").new()
+## E en el suelo: subir a una caja o saltar una valla (ya no recoge).
+var _floor_climb_requested := false
+## F con la pistola secundaria o la habilidad: se resuelve en el paso de física.
+var _off_hand_shot := false
+var _cast_requested := false
+## Estamina por segundo empujando 100 kg.
+@export var push_stamina_per_second := 4.0
+## Empujando un cuerpo pesado: manos apoyadas y paso lento.
+var is_pushing: bool:
+	get:
+		return _push.active
 ## Mochila y armas guardadas, visibles sobre el cuerpo.
 var _gear := preload("res://scripts/player/animation/body_gear.gd").new()
 var _base_carry_capacity := 25.0
@@ -92,6 +110,14 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export var crouch_speed = 1.5
 @export_range(0.5, 0.95, 0.05) var crouch_run_speed_factor: float = 0.7
 @export var prone_speed = 0.8
+## Duración de la animación para ponerse de pie (o agachado) desde boca abajo (s).
+@export_range(0.3, 2.0, 0.05, "suffix:s") var prone_get_up_duration := 0.9
+@export_range(0.3, 2.0, 0.05, "suffix:s") var prone_get_up_crouch_duration := 0.7
+## Duración de la animación para tumbarse desde de pie (o agachado) (s).
+@export_range(0.3, 2.0, 0.05, "suffix:s") var prone_get_down_duration := 0.75
+@export_range(0.3, 2.0, 0.05, "suffix:s") var prone_get_down_crouch_duration := 0.55
+## Espacio tumbado: se levanta de un salto, más rápido que con Z. Cuesta lo mismo que un salto.
+@export_range(0.2, 1.5, 0.05, "suffix:s") var prone_spring_up_duration := 0.5
 @export var mouse_sensitivity: float = 0.002
 
 @export_group("Agarre y lanzamiento")
@@ -150,7 +176,7 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 @export_group("")
 
 @export_group("Wall Jump")
-## Distancia adicional desde el borde del cilindro hasta la pared.
+## Distancia adicional desde awwel borde del cilindro hasta la pared.
 @export_range(0.1, 0.5, 0.01, "suffix:m") var wall_jump_reach: float = 0.25
 @export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_push_speed: float = 6.2
 @export_range(1.0, 9.0, 0.1, "suffix:m/s") var wall_jump_up_speed: float = 5.2
@@ -228,7 +254,7 @@ var _jump_coyote_left := 0.0
 @export var bhop_window_good: float = 0.22      # Timing aceptable
 @export_range(0.04, 0.2, 0.01, "suffix:s") var bhop_prelanding_window: float = 0.12 # Pulsación anticipada al contacto
 @export var bhop_speed_increment: float = 1.0   # Cuánto suma cada hop exitoso (crecimiento progresivo)
-@export var bhop_max_speed: float = 9.5         # Velocidad tope controlada (evita salir disparado)
+@export var bhop_max_speed: float = 12         # Velocidad tope controlada (evita salir disparado)
 @export var bhop_stamina_cost: float = 8.0     # Stamina consumida por hop
 @export var bhop_momentum_decay: float = 4.0    # Pérdida de velocidad extra por segundo en suelo
 @export var bhop_min_chain_for_boost: int = 2   # Saltos seguidos necesarios para sentir el boost
@@ -448,6 +474,17 @@ var _air_jump_requested: bool = false
 var is_hard_landing: bool:
 	get:
 		return _landing.recovery_left > 0.0
+
+# Tumbarse y levantarse desde boca abajo: sin desplazamiento mientras dura el clip.
+var _prone_transition_left := 0.0
+var _prone_transition_clip := ""
+var _prone_transition_duration := 0.0
+var is_rising_from_prone: bool:
+	get:
+		return _prone_transition_left > 0.0 and not _prone_transition_clip.begins_with("prone_get_down")
+var is_lying_down: bool:
+	get:
+		return _prone_transition_left > 0.0 and _prone_transition_clip.begins_with("prone_get_down")
 
 # Bunny Hop
 var bhop_speed_bonus: float:
@@ -724,6 +761,186 @@ func set_inventory_open(open: bool) -> bool:
 	return true
 
 
+# --- MANOS ---
+## La mano principal lleva el arma (0–4 o rueda hacia abajo). La secundaria, lo que se
+## elige con la rueda hacia arriba: mano libre, pistola, botiquín, venda o una habilidad.
+## Rifle y vara larga ocupan las dos manos; la pistola usa las dos si la otra está libre.
+
+## F: con la mano libre recoge e interactúa; con algo en ella, lo usa.
+func _press_function() -> void:
+	if is_ledge_hanging or is_ledge_climbing:
+		return
+	# Lo que se lleva en brazos se suelta con la misma tecla.
+	if held_object:
+		_carry.use_requested = true
+		return
+	if _off_hand.busy:
+		return
+	match _off_hand.item:
+		&"pistol":
+			_off_hand_shot = true
+		&"medkit", &"bandage":
+			if _off_hand_usable():
+				_off_hand.start_use()
+		_:
+			_carry.use_requested = true
+			_cast_requested = _off_hand.item == OffHand.FORCE_PUSH
+
+
+## Lo que hay en la mano principal, o lo que sacará al terminar el cambio.
+func _main_hand() -> StringName:
+	return _weapons._pending if _weapons._pending != &"" else _weapons.equipped
+
+
+## Elegir un arma de dos manos vacía la secundaria; la única pistola no va en las dos.
+func _make_room_for(weapon: StringName) -> void:
+	if OffHand.occupies(_off_hand.item) and OffHand.two_handed(weapon):
+		_off_hand.choose(OffHand.FREE)
+	elif _off_hand.item == weapon and not _off_hand.available(weapon, weapon, inventory):
+		_off_hand.choose(OffHand.FREE)
+
+
+func _cycle_off_hand() -> void:
+	if inventory_open or held_object:
+		return
+	var main := _main_hand()
+	var next := _off_hand.next(main, inventory)
+	_off_hand.choose(next)
+	# Ocupar la segunda mano guarda un arma de dos manos.
+	if OffHand.occupies(next) and OffHand.two_handed(main):
+		_weapons.select(&"unarmed", true)
+
+
+func _cycle_main_hand() -> void:
+	if inventory_open or held_object or _melee.is_busy:
+		return
+	var slots: Array = _weapons.SLOTS
+	var start := slots.find(_main_hand())
+	for step in range(1, slots.size() + 1):
+		var slot: StringName = slots[(start + step) % slots.size()]
+		if not _weapons.owns(slot):
+			continue
+		# La única pistola ya está en la mano secundaria.
+		if slot == _off_hand.item and not _off_hand.available(slot, slot, inventory):
+			continue
+		if slot != &"unarmed" and not (_hands_free() and not _beam.active):
+			return
+		_make_room_for(slot)
+		_weapons.select(slot, true)
+		return
+
+
+func _off_hand_usable() -> bool:
+	return _hands_free() and not _beam.active and not inventory_open
+
+
+func _update_off_hand(delta: float) -> void:
+	var main := _main_hand()
+	_off_hand.validate(main, inventory)
+	if OffHand.occupies(_off_hand.item) and OffHand.two_handed(main):
+		_off_hand.choose(OffHand.FREE)
+	var usable := _off_hand_usable()
+	if not usable:
+		_off_hand.cancel_use()
+	var finished := _off_hand.tick(delta)
+	if finished != &"":
+		_consume(finished)
+	var aim: Vector3
+	if _weapons.equipped in _weapons.GUNS and _weapons.pose.gripping():
+		aim = _weapons.pose.aim_point
+	else:
+		aim = to_local(_weapons.sight_point())
+	_off_hand_pose.aim_point = aim
+	_off_hand_pose.side = -_melee.lead_side
+	_off_hand_pose.allowed = usable or _off_hand.cast_left > 0.0
+	_off_hand_pose.show_item = not inventory_open and not held_object
+	_weapons.pose.support_free = _off_hand.hand_free and not held_object
+	if _off_hand_shot:
+		_off_hand_shot = false
+		if usable and _off_hand.shoot():
+			var muzzle: Vector3 = _off_hand_pose.model.global_transform * _off_hand_pose.muzzle
+			var chest := to_global(_weapons.pose.chest())
+			_weapons.fire_line(muzzle, chest, to_global(aim), OffHand.GUN)
+
+
+## Aplica un consumible terminado y lo quita del inventario.
+func _consume(id: StringName) -> void:
+	if inventory and inventory.remove(id, 1) == 0:
+		return
+	vitality.bandage()
+	if id == &"medkit":
+		vitality.treat(OffHand.MEDKIT_HEAL)
+	_off_hand.validate(_main_hand(), inventory)
+
+
+## Empujón de fuerza: aparta objetos y derriba personajes en un cono delante.
+func _cast_force_push() -> bool:
+	if _off_hand.cooldown > 0.0 or not _off_hand_usable():
+		return false
+	if not _spend_stamina(OffHand.PUSH_STAMINA, &"force_push"):
+		return false
+	_off_hand.start_cast()
+	var forward := -global_basis.z
+	forward.y = 0.0
+	forward = forward.normalized()
+	var origin := global_position + Vector3.UP * 1.0
+	var sphere := SphereShape3D.new()
+	sphere.radius = OffHand.PUSH_RANGE
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.transform = Transform3D(Basis(), origin)
+	query.collision_mask = collision_mask | ItemPickup.LAYER | 2 | 8
+	query.exclude = [get_rid()]
+	var done := {}
+	for hit in get_world_3d().direct_space_state.intersect_shape(query, 64):
+		var body: Node = hit.collider
+		if body == null or done.has(body) or body == held_object:
+			continue
+		done[body] = true
+		var target: Node3D = body as Node3D
+		var offset := target.global_position - global_position
+		offset.y = 0.0
+		var distance := offset.length()
+		if distance > OffHand.PUSH_RANGE or distance < 0.05:
+			continue
+		var dir := offset / distance
+		if dir.angle_to(forward) > OffHand.PUSH_HALF_ANGLE:
+			continue
+		var falloff := 1.0 - 0.6 * distance / OffHand.PUSH_RANGE
+		if body is RigidBody3D and not body.freeze:
+			var rigid: RigidBody3D = body
+			# Los objetos pesados apenas se mueven.
+			var speed := OffHand.PUSH_IMPULSE * falloff / maxf(1.0, rigid.mass / 20.0)
+			rigid.apply_central_impulse((dir + Vector3.UP * 0.25) * rigid.mass * speed)
+		elif body is CharacterBody3D and body.has_method(&"knock_down"):
+			body.knock_down(dir * OffHand.PUSH_KNOCKDOWN_SPEED * falloff + Vector3.UP * 2.0)
+	_spawn_push_effect(origin + forward * 0.5, forward)
+	return true
+
+
+func _spawn_push_effect(at: Vector3, forward: Vector3) -> void:
+	var ring := MeshInstance3D.new()
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 0.28
+	mesh.outer_radius = 0.36
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(0.5, 0.95, 1.0, 0.7)
+	mat.emission_enabled = true
+	mat.emission = Color(0.4, 0.9, 1.0)
+	mesh.material = mat
+	ring.mesh = mesh
+	get_parent().add_child(ring)
+	# El anillo mira hacia delante y viaja por el cono, abriéndose y desvaneciéndose.
+	ring.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, forward)), at)
+	var tween := ring.create_tween().set_parallel()
+	tween.tween_property(ring, "global_position", at + forward * OffHand.PUSH_RANGE * 0.8, 0.35)
+	tween.tween_property(ring, "scale", Vector3.ONE * 3.5, 0.35)
+	tween.tween_property(mat, "albedo_color:a", 0.0, 0.35)
+	tween.chain().tween_callback(ring.queue_free)
+
+
 ## Elige el arma de la mano. Con el menú abierto, la saca al cerrarlo.
 func equip(slot: StringName) -> void:
 	if not _weapons.owns(slot):
@@ -745,7 +962,7 @@ func _can_melee() -> bool:
 func _hands_free() -> bool:
 	if is_knocked_down or is_getting_up or held_object or not vitality.is_conscious() or is_off_balance:
 		return false
-	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_dashing
+	return not (is_prone or is_rising_from_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_dashing
 		or is_dodging or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running)
 
 func _sync_combat_stance() -> void:
@@ -828,6 +1045,9 @@ func _ready():
 	_weapons.thrown.connect(_throw_weapon)
 	# Después de las armas: lo que no está en la mano se ve sobre el cuerpo.
 	_gear.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, inventory, func() -> StringName: return _weapons.equipped)
+	_weapons.pose.mount_of = _gear.mount_transform
+	_push_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
+	_off_hand_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _off_hand)
 	_carry.stow = _stow_item
 	_setup_melee()
 	posture.posture_broken.connect(_dive.cancel_tackle)
@@ -900,6 +1120,7 @@ func knock_down(hit_velocity: Vector3) -> bool:
 	_foot_ik.reset_pose()
 	_carry.drop()
 	_wall_run.stop()
+	_prone_transition_left = 0.0
 	_stop_slide()
 	_stop_roll()
 	_stop_air_flip()
@@ -1000,12 +1221,25 @@ func _input(event):
 		_turn_in_place.add_yaw(yaw)
 
 func _on_action_pressed(action: StringName) -> void:
-	if is_hard_landing or inventory_open or is_knocked_down or is_getting_up or not vitality.is_conscious():
+	if is_hard_landing or is_rising_from_prone or inventory_open or is_knocked_down or is_getting_up or not vitality.is_conscious():
 		return
 	if action == &"use":
-		_carry.use_requested = not (is_ledge_hanging or is_ledge_climbing)
+		_floor_climb_requested = not (is_ledge_hanging or is_ledge_climbing)
 		_ledge._ledge_use_requested = not is_ledge_climbing and (is_ledge_hanging or not is_on_floor())
 		return
+	if action == &"function":
+		_press_function()
+		return
+	if action == &"offhand_next":
+		_cycle_off_hand()
+		return
+	if action == &"mainhand_next":
+		_cycle_main_hand()
+		return
+	if action == &"reload-grab":
+		_off_hand.reload()
+	if action in _weapons.SLOTS and _weapons.owns(action):
+		_make_room_for(action)
 
 	if is_ledge_hanging or is_ledge_climbing:
 		if action == &"move_back" and not is_ledge_climbing:
@@ -1054,10 +1288,15 @@ func _on_action_pressed(action: StringName) -> void:
 		if not is_diving and is_on_floor():
 			_stand_up_from_prone()
 		return
-	# Tumbado tras una zambullida: Espacio solo levanta (sin saltar ni encadenar otra zambullida).
-	if jump_pressed and _dive._prone_locked and not is_diving:
+	# Tumbado, Espacio levanta de un salto (sin ganar altura). Tras una zambullida no encadena otra;
+	# en otro caso Z + Espacio sigue lanzándola.
+	if jump_pressed and is_prone and not is_diving:
+		if not _dive._prone_locked:
+			var combo := _dive.register_combo(true, false, Time.get_ticks_msec(), true, movement_input.is_held(&"prone"))
+			if combo and _start_dive():
+				return
 		if is_on_floor():
-			_stand_up_from_prone()
+			_spring_up_from_prone()
 		return
 	if jump_pressed or prone_pressed:
 		var combo_active := _dive.register_combo(jump_pressed, prone_pressed, Time.get_ticks_msec(), movement_input.is_held(&"jump"), movement_input.is_held(&"prone"))
@@ -1066,7 +1305,7 @@ func _on_action_pressed(action: StringName) -> void:
 		# Z durante un salto (p. ej. corriendo y saltando): lanzarse sin exigir Espacio a la vez.
 		if prone_pressed:
 			if is_on_floor():
-				_enter_prone()
+				_lie_down_from_floor()
 			else:
 				_start_dive()
 			return
@@ -1140,7 +1379,7 @@ func _finish_jump_tap() -> void:
 
 func _can_dodge() -> bool:
 	return not (is_crouching or is_prone or is_diving or is_rolling or is_sliding or is_charging
-		or is_air_flipping or is_ledge_hanging or is_ledge_climbing or is_hard_landing)
+		or is_air_flipping or is_ledge_hanging or is_ledge_climbing or is_hard_landing or is_rising_from_prone)
 
 func has_queued_dodge() -> bool:
 	return _dash.input.has_queued()
@@ -1278,6 +1517,9 @@ func _physics_process(delta):
 		_carry.drop()
 		update_animation_parameters(delta)
 		return
+	if _update_prone_transition(delta):
+		update_animation_parameters(delta)
+		return
 
 	_wall.tick(delta)
 	var air_jump_requested := _air_jump_requested
@@ -1341,6 +1583,11 @@ func _physics_process(delta):
 	elif not is_dashing and not is_diving and not is_wall_running and _wall._wall_jump_control_remaining <= 0.0:
 		handle_movement_logic(delta)
 
+	# Empujando, el paso lo marca el cuerpo empujado.
+	if _push.active:
+		var pushing_vel := Vector2(velocity.x, velocity.z).limit_length(_push.speed_limit)
+		velocity.x = pushing_vel.x
+		velocity.z = pushing_vel.y
 	# Limitar velocidad horizontal máxima para evitar salir disparado (excepto durante dash)
 	if not is_dashing and not is_diving:
 		var h_vel = Vector2(velocity.x, velocity.z)
@@ -1389,9 +1636,16 @@ func _physics_process(delta):
 			else:
 				execute_bunny_hop(_bhop._bhop_queued_timing)
 	handle_box_pushing()
+	_update_push(delta, pre_move_velocity)
 	if is_off_balance or not vitality.is_conscious() or is_hard_landing:
 		_carry.drop()
 	else:
+		if _cast_requested:
+			# Con la habilidad, F recoge si hay algo al alcance; si no, la lanza.
+			_cast_requested = false
+			if _carry.find(collision_shape.shape.height, stats.efficiency(&"fuerza")) == null:
+				_carry.use_requested = false
+				_cast_force_push()
 		_carry.tick(delta, collision_shape.shape.height, stats.efficiency(&"fuerza"),
 			_spend_stamina, movement_input.uses_device_input, is_air_flipping, is_rolling)
 		if held_object:
@@ -1482,8 +1736,10 @@ func _find_wall_surface(rays: Array[Vector3] = []) -> Dictionary:
 func _update_ledge_grab(delta: float) -> bool:
 	var lateral_speed := movement_input.get_move_vector().x * ledge_shimmy_speed if is_ledge_hanging else 0.0
 	var attempt := _can_attempt_traversal()
-	# En suelo, E conserva la prioridad del objeto ofrecido en pantalla.
-	if is_on_floor() and _carry.use_requested and not held_object and not is_instance_valid(_carry.candidate):
+	var climb_requested := _floor_climb_requested
+	_floor_climb_requested = false
+	# En suelo, E sube a cajas y salta vallas. Recoger es con F.
+	if is_on_floor() and climb_requested and not held_object:
 		attempt = _can_melee() and not _melee.is_busy and not is_crouching and not is_charging \
 			and not (_stance.tween and _stance.tween.is_running())
 		_ledge._ledge_use_requested = attempt
@@ -1876,6 +2132,48 @@ func _stand_up_from_prone() -> void:
 		apply_crouch(true)
 	if not is_prone:
 		_dive._prone_locked = false
+		# Empuja con las manos, apoya una rodilla y sube; termina agachado si queda en cuclillas.
+		_start_prone_transition("prone_get_up", is_crouching, prone_get_up_crouch_duration if is_crouching else prone_get_up_duration)
+
+# Empuja con los brazos y cae de pie recogiendo las piernas. Sin espacio o sin estamina, se levanta normal.
+func _spring_up_from_prone() -> void:
+	if not can_uncrouch() or not _spend_stamina(jump_stamina_cost, &"jump"):
+		_stand_up_from_prone()
+		return
+	is_prone = false
+	is_crouching = false
+	wants_uncrouch = false
+	apply_crouch(false)
+	_dive._prone_locked = false
+	_start_prone_transition("prone_spring_up", false, prone_spring_up_duration)
+
+# Tumbarse con Z desde el suelo: retrasa un pie, apoya rodillas y manos y extiende las piernas.
+func _lie_down_from_floor() -> void:
+	var from_crouch := is_crouching
+	_enter_prone()
+	_start_prone_transition("prone_get_down", from_crouch, prone_get_down_crouch_duration if from_crouch else prone_get_down_duration)
+
+func _start_prone_transition(clip: String, crouched: bool, duration: float) -> void:
+	_prone_transition_clip = clip + ("_crouch" if crouched else "")
+	_prone_transition_duration = duration
+	_prone_transition_left = duration
+	velocity.x = 0.0
+	velocity.z = 0.0
+
+func _update_prone_transition(delta: float) -> bool:
+	if _prone_transition_left <= 0.0:
+		return false
+	# Se pierde el apoyo, empieza una zambullida o cambia la postura: la animación se corta.
+	var lying := _prone_transition_clip.begins_with("prone_get_down")
+	if not is_on_floor() or is_diving or is_prone != lying:
+		_prone_transition_left = 0.0
+		return false
+	_prone_transition_left = maxf(0.0, _prone_transition_left - delta)
+	velocity.x = 0.0
+	velocity.z = 0.0
+	velocity += get_gravity() * delta
+	move_and_slide()
+	return true
 
 func can_uncrouch() -> bool:
 	return _can_fit_height(default_height)
@@ -1888,7 +2186,7 @@ func handle_box_pushing():
 		var collision = get_slide_collision(i)
 		var collider = collision.get_collider()
 
-		if collider is RigidBody3D:
+		if collider is RigidBody3D and not collider.is_in_group(_push.GROUP):
 			# 1. Solo empujar con velocidad horizontal (ignorar caídas verticales)
 			var horizontal_vel = Vector3(velocity.x, 0, velocity.z)
 			var speed = horizontal_vel.length()
@@ -1914,6 +2212,29 @@ func handle_box_pushing():
 			var push_point = collider.global_position + Vector3.UP * 0.3
 
 			collider.apply_impulse(impulse, push_point - collider.global_position)
+
+## Empuje de cuerpos pesados: busca la cara contra la que camina, guarda el arma
+## (con su gesto) antes de apoyar las manos y cobra estamina mientras lo mueve.
+func _update_push(delta: float, intended: Vector3) -> void:
+	var input := Vector2.ZERO if inventory_open else movement_input.get_move_vector()
+	var direction := global_basis * Vector3(input.x, 0.0, input.y)
+	var can_push := is_on_floor() and _hands_free() and not is_crouching and not is_charging \
+		and not _melee.is_busy and not inventory_open and not _beam.active and stamina > 1.0
+	var found := _push.find_contact(self, direction) if can_push else {}
+	if not found.is_empty() and (_weapons.equipped != &"unarmed" or _weapons.switching):
+		if not _weapons.switching:
+			_weapons.select(&"unarmed", true)
+		found = {}
+	if not can_push:
+		_push.release()
+	var moved := _push.tick(found, intended, stats.efficiency(&"fuerza"), delta)
+	if moved and not _spend_stamina(push_stamina_per_second * _push.effort() * delta):
+		_push.release()
+	if _push.active:
+		_push_pose.face_point = _push.contact
+		_push_pose.face_normal = _push.normal
+		_push_pose.face_top = _push.top_height()
+	_push_pose.target_weight = 1.0 if _push.active else 0.0
 
 # Esta predicción solo elige la pose. El contacto real decide si se amortigua.
 
@@ -2088,6 +2409,7 @@ func update_animation_parameters(delta: float):
 	if held_object:
 		_weapons.select(&"unarmed")
 	_weapons.tick(delta, _hands_free() and not _beam.active, orbit_camera_active)
+	_update_off_hand(delta)
 	_melee_pose.update_pose(delta, _melee)
 	var idle_guard := active_model_animation == "runtime/idle" and not _turn_in_place.active and not _beam.active
 	_foot_ik.combat_stance(delta, _melee.readiness if idle_guard else 0.0, _melee.lead_blend, _melee_pose.support_shift())
@@ -2126,7 +2448,7 @@ func _feet_can_plant() -> bool:
 		return false
 	if _model_animation.kneel_blend_left > 0.0:
 		return false
-	return not (is_prone or is_diving or is_sliding or is_rolling or is_air_flipping
+	return not (is_prone or is_rising_from_prone or is_diving or is_sliding or is_rolling or is_air_flipping
 		or is_ledge_hanging or is_ledge_climbing or is_wall_running)
 
 func _update_model_animation(h_speed: float, delta: float) -> void:
@@ -2187,6 +2509,8 @@ func _update_model_animation(h_speed: float, delta: float) -> void:
 	frame._wall_jump_animation_remaining = _wall._wall_jump_animation_remaining
 	frame._wall_jump_clip = _wall._wall_jump_clip
 	frame.is_hard_landing = is_hard_landing
+	frame.prone_transition_clip = _prone_transition_clip if _prone_transition_left > 0.0 else ""
+	frame.prone_transition_duration = _prone_transition_duration
 	frame._jedi_bound_started = _bhop._jedi_bound_started
 	frame._jedi_bound_start_phase = _bhop._jedi_bound_start_phase
 	frame._jedi_bound_elapsed = _bhop._jedi_bound_elapsed

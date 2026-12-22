@@ -16,6 +16,7 @@ const TITLES := ["", "Práctica libre", "Guardia alta", "Duelo"]
 class PartnerInput extends MovementInput:
 	var move := Vector2.ZERO
 	var guarding := false
+	var _held_attack: StringName
 
 	func get_move_vector() -> Vector2:
 		return move
@@ -25,11 +26,16 @@ class PartnerInput extends MovementInput:
 			guarding = value
 			emit_action(&"block-aim", value)
 
-	func tap(action: StringName, direction: Vector2) -> void:
+	func attack(action: StringName, direction: Vector2) -> void:
 		move = direction
+		_held_attack = action
 		emit_action(action, true)
-		emit_action(action, false)
 		move = Vector2.ZERO
+
+	func release_attack() -> void:
+		if _held_attack != &"":
+			emit_action(_held_attack, false)
+			_held_attack = &""
 
 
 @onready var _player = $"../Player"
@@ -54,6 +60,7 @@ func _ready() -> void:
 	_feedback.add_theme_font_size_override("font_size", 18)
 	_feedback.add_theme_constant_override("outline_size", 6)
 	_player._melee.strike_started.connect(_show_direction)
+	_player._melee.feinted.connect(_show_feint)
 	_player._melee.hit_landed.connect(_report)
 
 
@@ -73,6 +80,8 @@ func _physics_process(delta: float) -> void:
 	if _feedback_left <= 0.0:
 		_feedback.text = TITLES[mode] + "    ·    T  " + ["", "Guardia", "Duelo", "Salir"][mode]
 	_input_source.move = Vector2.ZERO
+	if not partner._melee.strike.is_busy():
+		_input_source.release_attack()
 	if not partner.vitality.is_conscious():
 		_feedback.text = "Fin del asalto    ·    T  Retirar rival"
 		return
@@ -107,7 +116,7 @@ func _physics_process(delta: float) -> void:
 			direction.x = signf(lateral)
 		if high_guard:
 			direction.y = -1.0
-		_input_source.tap(&"kick" if kick else &"attack", direction)
+		_input_source.attack(&"kick" if kick else &"attack", direction)
 		_timer = 1.85 if kick else 1.45
 
 
@@ -178,6 +187,12 @@ func _show_direction(kind: int, cut: int) -> void:
 		_trajectory = "Barrido" if _player._melee.strike.tech.crouched else "Patada baja"
 	_feedback.text = "%s    ·    %s" % [TITLES[mode], _trajectory]
 	_feedback_left = 0.8
+
+
+func _show_feint() -> void:
+	if mode != Mode.OFF:
+		_feedback.text = "%s    ·    %s    ·    Amague" % [TITLES[mode], _trajectory]
+		_feedback_left = 0.8
 
 
 func _report(target: Node3D, result: int) -> void:

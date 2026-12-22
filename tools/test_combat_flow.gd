@@ -32,18 +32,20 @@ func _free_attacks() -> void:
 		snapshots.append(player._melee.strike.tech.duplicate())
 		starts.append(Engine.get_physics_frames())
 	)
-	_click()
+	mouse(true)
 	for i in 4:
 		await frames(12)
-		_click()
+		mouse(false)
+		mouse(true)
 		for frame in 30:
 			if starts.size() == i + 2:
 				break
 			await physics_frame
 	await frames(22)
+	mouse(false)
 	check(hits.size() == 5, "Cinco directos seguidos alcanzan al objetivo (%s)" % [hits])
 	check(snapshots.size() == 5 and snapshots.count(snapshots[0]) == 5,
-		"Repetir clic conserva trayectoria, daño, preparación, costo y empuje")
+		"Repetir el directo conserva trayectoria, daño, preparación, costo y empuje")
 	if starts.size() == 5:
 		check(starts[4] - starts[3] <= starts[1] - starts[0] + 1 and starts[3] - starts[2] <= starts[1] - starts[0] + 1,
 			"El tercer golpe no obliga a una pausa extra (%s)" % [starts])
@@ -52,11 +54,12 @@ func _free_attacks() -> void:
 		fixture()
 		await frames(10)
 		var moves := _record_strikes()
-		_click()
+		mouse(true)
 		await frames(12)
+		mouse(false)
 		player.movement_input.emit_action(second, true)
-		player.movement_input.emit_action(second, false)
 		await frames(22)
+		player.movement_input.emit_action(second, false)
 		tap(KEY_V)
 		await frames(36)
 		check(moves.size() == 3 and moves.back() == [Catalog.Kind.KICK, Catalog.Cut.STRAIGHT],
@@ -79,6 +82,7 @@ func _directions_by_weapon() -> void:
 		await frames(8)
 		if kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
 			input.emit_action(&"baton" if kind == Catalog.Kind.BATON else &"staff", true)
+			fighter._weapons.finish_switch()
 		var action := &"kick" if kind == Catalog.Kind.KICK else &"attack"
 		var log := []
 		fighter._melee.strike_started.connect(func(k, cut): log.append([k, cut]))
@@ -104,12 +108,12 @@ func _directions_by_weapon() -> void:
 			lateral.clear()
 			input.move = direction.normalized()
 			input.emit_action(action, true)
-			input.emit_action(action, false)
 			input.move = Vector2.ZERO
 			index += 1
 			check(log.size() == index and log.back() == [kind, directions[direction]],
 				"Dirección %s, arma %d (%s)" % [direction, kind, log])
 			await frames(59)
+			input.emit_action(action, false)
 			if direction.x != 0:
 				check(lateral.size() >= 2 and lateral.front() * direction.x < 0.0 and lateral.back() * direction.x > 0.0,
 					"La animación cruza hacia %s, arma %d (%s)" % [direction, kind, lateral])
@@ -122,21 +126,25 @@ func _input_window() -> void:
 	fixture()
 	await frames(10)
 	var log := _record_strikes()
-	_click()
+	mouse(true)
 	await frames(8)
+	mouse(false)
 	key(KEY_A, true)
-	_click()
+	mouse(true)
 	key(KEY_A, false)
 	await frames(24)
+	mouse(false)
 	check(log.size() == 2 and log[1][1] == Catalog.Cut.LEFT, "Guarda la dirección al pulsar, aunque se suelte")
 	fixture()
 	await frames(10)
 	log = _record_strikes()
-	_click()
+	mouse(true)
 	await frames(9)
+	mouse(false)
 	player.stamina = 0.0
-	_click()
+	mouse(true)
 	await frames(40)
+	mouse(false)
 	check(log.size() == 1, "Un enlace sin estamina no sale")
 	fixture()
 	player.position.y = 2.0
@@ -174,17 +182,20 @@ func _defense() -> void:
 	var moves := _record_strikes()
 	other.movement_input.emit_action(&"block-aim", true)
 	await frames(20)
-	_click()
+	mouse(true)
 	await frames(7)
-	_click()
+	mouse(false)
+	mouse(true)
 	await frames(24)
+	mouse(false)
 	check(moves.size() == 1 and player._melee.strike.blocked, "El bloqueo impide cortar la recuperación")
 	fixture()
 	other = _dummy(Vector3(0, 0, -1.15))
 	await frames(10)
 	other.posture.current = 8.0
-	_click()
+	mouse(true)
 	await frames(16)
+	mouse(false)
 	check(other.is_knocked_down and other._ragdoll.is_active, "Romper postura con un golpe activa el ragdoll")
 	await frames(360)
 	check(not other.is_knocked_down and not other.is_getting_up and other.vitality.is_conscious(), "Recuperación tras el derribo")
@@ -195,28 +206,32 @@ func _contact() -> void:
 	var other := _dummy(Vector3(0, 0, -1.24))
 	box(Vector3(0, 1.1, -0.65), Vector3(1.0, 2.2, 0.08))
 	await frames(10)
-	_click()
+	mouse(true)
 	await frames(28)
+	mouse(false)
 	check(is_zero_approx(other.vitality.trauma), "No atraviesa paredes")
 	fixture()
 	other = _dummy(Vector3(0.83, 0, -0.65))
 	await frames(10)
-	_click()
+	mouse(true)
 	await frames(36)
+	mouse(false)
 	check(is_zero_approx(other.vitality.trauma), "El puño recto falla contra un objetivo lateral")
 	key(KEY_D, true)
-	_click()
+	mouse(true)
 	key(KEY_D, false)
 	await frames(26)
+	mouse(false)
 	check(other.vitality.trauma > 0.0, "El gancho sí barre el objetivo lateral")
 	for button in [KEY_A, KEY_D]:
 		fixture()
 		other = _dummy(Vector3(0, 0, -1.10))
 		await frames(10)
 		key(button, true)
-		_click()
+		mouse(true)
 		key(button, false)
 		await frames(26)
+		mouse(false)
 		var sign_x := -1 if button == KEY_A else 1
 		check(other.position.x * sign_x > 0.001, "El empuje acompaña el sentido del gancho")
 
@@ -273,7 +288,11 @@ func _practice() -> void:
 		return
 	check(root.get_camera_3d() == player.player_camera, "El rival no se queda con la cámara")
 	_click()
+	await frames(14)
+	check("Amague" in practice._feedback.text and practice.partner.vitality.trauma == 0.0, "La práctica distingue el amague del impacto")
+	mouse(true)
 	await frames(34)
+	mouse(false)
 	check("Recto" in practice._feedback.text and "Impacto" in practice._feedback.text, "La práctica informa la trayectoria y el resultado")
 	check(practice.partner.vitality.trauma > 0, "Se puede golpear sin moverse")
 	tap(KEY_T)

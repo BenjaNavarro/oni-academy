@@ -10,6 +10,8 @@ extends SkeletonModifier3D
 ## del cuerpo.
 
 const BeamBalance = preload("res://scripts/player/beam_balance.gd")
+## En la viga, cuánto se abre la rodilla hacia afuera respecto del frente.
+const BEAM_KNEE_OUTWARD := 0.2
 
 ## Altura máxima a la que sube un pie sobre el origen del cuerpo.
 const MAX_STEP_UP := 0.45
@@ -202,7 +204,13 @@ func _solve(chain: Array, target: Vector3) -> void:
 	var along := (upper * upper - lower * lower + dist * dist) / (2.0 * dist)
 	var height := sqrt(maxf(upper * upper - along * along, 0.0))
 	var pole := mid_now - root
-	if _combat_weight > 0.0 and not _beam.active:
+	if _beam.active:
+		# En la viga el clip de paso frontal se desplaza de lado: su rodilla animada queda casi
+		# alineada con la pierna y el lado del doblez saltaba de un cuadro a otro. Hacia delante y
+		# un poco afuera, como al caminar.
+		var outward := -BEAM_KNEE_OUTWARD if chain[0] == _legs[0][0] else BEAM_KNEE_OUTWARD
+		pole = _rig.global_basis.inverse() * (-_body.global_basis.z + _body.global_basis.x * outward)
+	elif _combat_weight > 0.0:
 		var knee_dir := -_body.global_basis.z + _body.global_basis.x * (-0.32 if chain[0] == _legs[0][0] else 0.32)
 		pole = pole.lerp(_rig.global_basis.inverse() * knee_dir, _combat_weight)
 	var bend := pole - dir * pole.dot(dir)

@@ -42,7 +42,7 @@ func _land_on_ball(rolling: bool) -> void:
 	check(min_y > 0.1 and item.position.z < -0.68, "El balón sale rodando sin atravesar el piso")
 	check(item not in player.get_collision_exceptions(), "Las excepciones se retiran al separarse")
 	if not rolling:
-		tap(KEY_E)
+		tap(KEY_F)
 		await frames(16)
 		check(player.held_object == item, "Se puede recuperar la pelota después de pisarla")
 
@@ -67,7 +67,7 @@ func _loose_ball() -> void:
 	fixture()
 	var item := ball()
 	await frames(6)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(20)
 	key(KEY_G, true)
 	await frames(10)
@@ -91,7 +91,7 @@ func _loose_ball() -> void:
 	var to_ball: Vector3 = item.global_position - other.global_position
 	other.rotation.y = atan2(-to_ball.x, -to_ball.z)
 	await frames(3)
-	other.movement_input.action_pressed.emit(&"use")
+	other.movement_input.action_pressed.emit(&"function")
 	await frames(12)
 	check(other.held_object == item, "Otro personaje puede recuperar la posesión")
 

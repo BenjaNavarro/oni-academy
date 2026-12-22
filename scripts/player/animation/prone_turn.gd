@@ -33,7 +33,12 @@ func begin(previous: String, next: String) -> bool:
 	# la postura visible. Retomar desde los huesos antes de pasar al reposo.
 	var turning := _player != null and _player.mixer_applied.is_connected(_apply)
 	_cancel()
+	# El último cuadro de tumbarse es la pose boca abajo.
+	if previous.begins_with("prone_get_down"):
+		previous = "prone"
 	if not previous.begins_with("prone") or not next.begins_with("prone"):
+		return false
+	if previous.begins_with("prone_get_") or next.begins_with("prone_get_") or "prone_spring_up" in [previous, next]:
 		return false
 	if not turning and previous in ["prone", "prone_crawl"] and next in ["prone", "prone_crawl"]:
 		return false

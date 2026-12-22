@@ -71,6 +71,8 @@ class Frame extends RefCounted:
 	var _wall_jump_animation_remaining: float
 	var _wall_jump_clip: String
 	var is_hard_landing: bool
+	var prone_transition_clip: String
+	var prone_transition_duration: float
 	var vertical_speed: float
 	var _jedi_bound_started: bool
 	var _jedi_bound_start_phase: float
@@ -141,6 +143,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	var gait_speed := h_speed / maxf(f.slope_multiplier, 0.1)
 	if f.is_hard_landing:
 		clip_name = "hard_landing"
+	elif not f.prone_transition_clip.is_empty() and animation_player.has_animation("runtime/" + f.prone_transition_clip):
+		clip_name = f.prone_transition_clip
 	elif not f.vault_clip.is_empty():
 		clip_name = f.vault_clip
 	elif f.is_ledge_climbing:
@@ -260,6 +264,11 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		anim_speed_scale = animation_player.get_animation(animation_name).length / (2.0 * f.wall_run_step_time)
 		animation_player.speed_scale = anim_speed_scale
 		animation_player.seek(f.wall_run_phase * animation_player.get_animation(animation_name).length, false)
+		_stride_cycles_per_second = 0.0
+		return
+	if clip_name.begins_with("prone_get_") or clip_name == "prone_spring_up":
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(f.prone_transition_duration, 0.05)
+		animation_player.speed_scale = anim_speed_scale
 		_stride_cycles_per_second = 0.0
 		return
 	if clip_name == "hard_landing":
@@ -390,6 +399,17 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	if previous_clip == "ledge_climb":
 		# El último cuadro de la subida es la pose inicial de idle en el destino.
 		return 0.0
+	if (next_clip.begins_with("prone_get_up") or next_clip == "prone_spring_up") and previous_clip in ["prone", "prone_crawl"]:
+		# El primer cuadro es la pose boca abajo.
+		return 0.06
+	if previous_clip.begins_with("prone_get_up") or previous_clip == "prone_spring_up":
+		# Termina en la pose de pie o agachada.
+		return 0.14
+	if previous_clip.begins_with("prone_get_down"):
+		# Termina en la pose boca abajo.
+		return 0.06
+	if next_clip.begins_with("prone_get_down"):
+		return 0.10
 	if previous_clip.begins_with("prone_s") or next_clip.begins_with("prone_s"):
 		# Entrada o salida de una postura tumbada desde otra acción.
 		return 0.22

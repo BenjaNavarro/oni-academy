@@ -187,7 +187,11 @@ func _clear_path(landing: Vector3) -> bool:
 		return false
 	return not _body.test_move(raised, landing - raised.origin)
 
+## Superficies a las que se puede subir o agarrar: el escenario fijo y los cuerpos
+## pesados empujables (como el contenedor), que solo se mueven al empujarlos.
 func _is_static_traversal_surface(collider: Object) -> bool:
+	if collider is RigidBody3D:
+		return collider.is_in_group(&"pushable")
 	return (collider is StaticBody3D or collider is CSGShape3D) and not collider is AnimatableBody3D
 
 func _cast_movement_ray(from: Vector3, to: Vector3) -> Dictionary:

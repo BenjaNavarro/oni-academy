@@ -181,7 +181,7 @@ func _pass() -> void:
 	fixture()
 	var item := ball()
 	await frames(6)
-	tap(KEY_E)
+	tap(KEY_F)
 	await frames(21)
 	_dive()
 	await frames(9)

@@ -366,7 +366,8 @@ func test_prone_turn() -> void:
 	for frame in 6:
 		await physics_frame
 	_tap_prone(p)
-	for frame in 36:
+	# Espera a que termine el gesto de tumbarse.
+	for frame in 36 + int(p.prone_get_down_duration * 60.0):
 		await physics_frame
 	var origin: Vector3 = p.position
 	# Probar la trayectoria visible, no solo el nombre de la animación final.

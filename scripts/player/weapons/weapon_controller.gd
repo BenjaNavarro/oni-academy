@@ -15,11 +15,20 @@ const GUNS := {
 const RANGE := 100.0
 ## Segundos para cargar el lanzamiento al máximo.
 const THROW_CHARGE_TIME := 0.7
+## Duración de sacar un arma del cuerpo y de guardarla (s).
+const DRAW_TIME := 0.55
+const HOLSTER_TIME := 0.45
 
 ## El arma sale de las manos. Player la retira del inventario y la lanza.
 signal thrown(weapon: StringName, from: Transform3D, power: float)
 
 var equipped: StringName = &"unarmed"
+## Arma que sale cuando termine de guardarse la actual (&"" = ninguna en espera).
+var _pending: StringName = &""
+## Sacando o guardando un arma: mientras tanto no dispara, apunta ni golpea.
+var switching: bool:
+	get:
+		return _pending != &"" or pose.draw < 1.0
 var ammo := {}
 var pose: Pose
 var reload_left := 0.0
@@ -56,7 +65,29 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: Spring
 		ammo[gun] = GUNS[gun].capacity
 
 
-func select(slot: StringName) -> void:
+## Cambia de arma. Con `animate`, guarda la actual en su sitio del cuerpo y saca la
+## nueva; sin él (inventario, derribo, muerte...) el cambio es inmediato.
+func select(slot: StringName, animate := false) -> void:
+	if not animate:
+		_pending = &""
+		pose.draw = 1.0
+		_equip(slot)
+		return
+	if _pending != &"":
+		# A medio guardar: cambiar de idea vuelve a sacar la misma, o cambia la siguiente.
+		_pending = &"" if slot == equipped else slot
+		return
+	if equipped == slot:
+		return
+	if equipped == &"unarmed":
+		_equip(slot)
+		pose.draw = 0.0
+		return
+	cancel()
+	_pending = slot
+
+
+func _equip(slot: StringName) -> void:
 	if equipped == slot:
 		return
 	cancel()
@@ -94,10 +125,12 @@ func cancel() -> void:
 func press(action: StringName, allowed: bool, move: Vector2, running := false) -> bool:
 	if action in SLOTS:
 		if not _melee.is_busy and (action == &"unarmed" or (allowed and owns(action))):
-			select(action)
+			select(action, true)
 		return true
 	if equipped == &"unarmed":
 		return false
+	if switching:
+		return true
 	if action == &"throw_object":
 		if allowed and throw_charge < 0.0 and not _melee.is_busy and reload_left <= 0.0 and not _fire_requested:
 			throw_charge = 0.0
@@ -142,16 +175,19 @@ func release(action: StringName) -> void:
 
 func tick(delta: float, allowed: bool, orbit: bool) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
+	_advance_switch(delta, allowed)
 	if equipped == &"unarmed":
 		return
 	pose.side = _melee.lead_side
 	# Durante una maniobra el arma sigue en la mano, pero no se usa.
 	pose.loose_target = not allowed or _melee.stagger_left > 0.0
 	pose.set_drawn(true)
-	if pose.loose_target:
+	if pose.loose_target or switching:
 		cancel()
 		return
 	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, 9.0 * delta)
+	if equipped not in GUNS:
+		_update_rod_clearance()
 	if throw_charge >= 0.0:
 		throw_charge = minf(1.0, throw_charge + delta / THROW_CHARGE_TIME)
 		pose.aim = move_toward(pose.aim, 0.0, delta * 6.0)
@@ -195,6 +231,50 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 		_fire_requested = false
 
 
+## Termina de golpe el cambio en curso (para pruebas, o si algo lo interrumpe).
+func finish_switch() -> void:
+	if _pending != &"":
+		var next := _pending if owns(_pending) else &"unarmed"
+		_pending = &""
+		_equip(next)
+	pose.draw = 1.0
+
+
+## Avanza el gesto de sacar o guardar. Si empieza una maniobra a medias, el cambio
+## se completa de golpe, como antes de tener la animación.
+func _advance_switch(delta: float, allowed: bool) -> void:
+	if not switching:
+		return
+	var instant := not allowed or _melee.stagger_left > 0.0
+	if _pending != &"":
+		pose.draw = 0.0 if instant else move_toward(pose.draw, 0.0, delta / HOLSTER_TIME)
+		if pose.draw > 0.0:
+			return
+		var next := _pending if owns(_pending) else &"unarmed"
+		_pending = &""
+		_equip(next)
+		pose.draw = 1.0 if next == &"unarmed" or instant else 0.0
+		return
+	pose.draw = 1.0 if instant else move_toward(pose.draw, 1.0, delta / DRAW_TIME)
+
+
+## Al volver del rebote, la guardia también tiene que caber frente a la pared.
+## Se consulta la pose libre para no alternar entre tocar y soltar la superficie.
+func _update_rod_clearance() -> void:
+	var grip := pose.rod_grip(_melee.strike)
+	var hit := _ray(grip.origin, grip.origin - grip.basis.z * (pose.model.rod_length + 0.08))
+	pose.rod_plane = Plane()
+	if not hit.is_empty() and hit.normal != Vector3.ZERO and Melee.is_hard_surface(hit.collider):
+		pose.rod_plane = _body.global_transform.affine_inverse() * Plane(hit.normal, hit.position)
+
+
+## Punto global que mira la cámara (hasta RANGE), para apuntar sin arma principal.
+func sight_point() -> Vector3:
+	var origin := _camera.global_position
+	var end := origin - _camera.global_basis.z.normalized() * RANGE
+	return _ray(origin, end).get("position", end)
+
+
 func _ray(from: Vector3, to: Vector3) -> Dictionary:
 	# Las rampas invisibles de escalera no detienen las balas; los peldaños sí.
 	var mask: int = (_body.collision_mask & ~preload("res://scripts/stairs.gd").RAMP_LAYER) | 2
@@ -210,6 +290,12 @@ func _fire(gun: Dictionary) -> void:
 	var muzzle := _body.to_global(pose.firearm_grip() * pose.model.muzzle)
 	var chest := _body.to_global(pose.chest())
 	var point := _body.to_global(pose.aim_point)
+	fire_line(muzzle, chest, point, gun, equipped == &"rifle")
+
+
+## Traza un disparo desde la boca del arma hacia `point` (global) y aplica el impacto.
+## También lo usa la pistola de la mano secundaria.
+func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary, heavy := false) -> void:
 	# La cámara puede ver por encima del obstáculo, o el cañón atravesarlo.
 	# Comprobar el tramo interior antes de trazar desde la boca del arma.
 	var hit := _ray(chest, muzzle)
@@ -231,4 +317,4 @@ func _fire(gun: Dictionary) -> void:
 			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)
 	var effect := Shot.new()
 	_body.add_child(effect)
-	effect.play_shot(muzzle, point, not hit.is_empty(), equipped == &"rifle")
+	effect.play_shot(muzzle, point, not hit.is_empty(), heavy)

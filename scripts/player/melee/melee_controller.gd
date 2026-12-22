@@ -2,7 +2,7 @@ extends RefCounted
 ## Combate cuerpo a cuerpo de un personaje, con manos, pies y varas.
 ##
 ## - bow: cambia el hombro adelantado y el lado de la cámara.
-## - attack: puñetazo direccional. Cada pulsación inicia o enlaza un golpe.
+## - attack: puñetazo direccional. Soltar durante la preparación es un amague.
 ## - kick: patada direccional, con las mismas direcciones que el puñetazo.
 ## - block-aim: guardia. Al pulsarla desvía (parry); mantenida, bloquea.
 ##
@@ -14,6 +14,7 @@ const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 const Guard = preload("res://scripts/player/melee/melee_guard.gd")
 const PosturePool = preload("res://scripts/stats/posture_pool.gd")
+const STAIR_RAMP_LAYER := preload("res://scripts/stairs.gd").RAMP_LAYER
 
 signal shoulder_changed(side: int)
 signal strike_started(kind: int, cut: int)
@@ -47,6 +48,10 @@ const SPEED_RECOVER := 0.80
 const SPEED_STAGGER := 0.3
 ## Un golpe solo alcanza lo que está delante (coseno del ángulo máximo).
 const FRONT_COS := 0.15
+## Más estrecho que la zona de daño. La punta recorre menos de un diámetro
+## entre muestras, incluso con la vara larga en diagonal.
+const ROD_CONTACT_RADIUS := 0.05
+const ROD_SAMPLES := 52
 
 
 ## Lo que el controlador necesita del personaje que lo usa.
@@ -119,6 +124,7 @@ var _buffered_low := false
 var _lunge_total := 0.0
 var _sweep_shape := SphereShape3D.new()
 var _rod_shape := CapsuleShape3D.new()
+var _solid_rod := CapsuleShape3D.new()
 
 
 func setup(context: Context) -> void:
@@ -136,9 +142,7 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 			_swap_shoulder()
 		&"block-aim":
 			_buffered_kind = -1
-			if strike.feint_punch():
-				_ctx.refund_stamina.call(float(strike.tech["stamina"]) * FEINT_REFUND)
-				feinted.emit()
+			_feint_punch()
 			var can_parry: bool = _free and not is_busy and guard.lockout_left <= 0.0 \
 				and _ctx.spend_stamina.call(PARRY_STAMINA, &"melee_block")
 			guard.press(can_parry)
@@ -153,8 +157,21 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 
 
 func release(action: StringName) -> void:
-	if action == &"block-aim":
-		guard.release()
+	match action:
+		&"attack":
+			if _buffered_kind == Catalog.Kind.PUNCH:
+				# El siguiente puño aún no empezó. Retirarlo no cuesta estamina.
+				_buffered_kind = -1
+			else:
+				_feint_punch()
+		&"block-aim":
+			guard.release()
+
+
+func _feint_punch() -> void:
+	if strike.feint_punch():
+		_ctx.refund_stamina.call(float(strike.tech.stamina) * FEINT_REFUND)
+		feinted.emit()
 
 
 func _swap_shoulder() -> void:
@@ -243,7 +260,7 @@ func tick(delta: float) -> void:
 	if _buffered_kind < 0 or not _free or stagger_left > 0.0:
 		return
 	if strike.is_busy():
-		if strike.phase != Strike.Phase.RECOVER or strike.blocked:
+		if strike.phase != Strike.Phase.RECOVER or strike.blocked or strike.rebound_from >= 0.0:
 			return
 		# El contacto adelanta la siguiente oportunidad, sin contar golpes.
 		var threshold := 0.56 if strike.hit_targets.is_empty() else 0.19
@@ -336,12 +353,13 @@ func _forward() -> Vector3:
 func _sweep(progress: float) -> void:
 	var start := _swept_to
 	_swept_to = progress
-	var samples := maxi(1, ceili((progress - start) * 18.0))
+	var rod := strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	var samples := maxi(1, ceili((progress - start) * (ROD_SAMPLES if rod else 18)))
 	for i in range(1, samples + 1):
 		var p := lerpf(start, progress, float(i) / samples)
-		if p >= 0.2:
+		if rod or p >= 0.2:
 			_contact(p)
-		if not strike.is_busy():
+		if not strike.is_busy() or strike.rebound_from >= 0.0:
 			return
 
 
@@ -353,7 +371,8 @@ func _contact(progress: float) -> void:
 	var reach := float(strike.tech["reach"]) * unit
 	var radius := float(strike.tech["radius"]) * unit
 	var query := PhysicsShapeQueryParameters3D.new()
-	if strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
+	var rod := strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	if rod:
 		# El eje largo de la cápsula (+Y) sigue el eje de la vara (-Z).
 		var grip: Transform3D = _ctx.rod_grip.call(strike, progress)
 		_rod_shape.radius = radius
@@ -369,11 +388,23 @@ func _contact(progress: float) -> void:
 		query.transform = Transform3D(Basis.IDENTITY, origin)
 	# Los balones están en su propia capa y también se pueden patear.
 	query.collision_mask = body.collision_mask | (1 << 1)
+	if rod:
+		query.collision_mask &= ~STAIR_RAMP_LAYER
 	query.exclude = [body.get_rid()]
 	var space := body.get_world_3d().direct_space_state
-	for found in space.intersect_shape(query, 8):
+	var contacts := space.intersect_shape(query, 8)
+	if rod and not contacts.is_empty():
+		# Una pared tiene prioridad aunque su origen esté detrás del jugador o el
+		# motor devuelva primero a un personaje que se encuentra al otro lado.
+		if _rod_obstacle(space, query, contacts, progress, unit, reach):
+			return
+	if progress < 0.2:
+		return
+	for found in contacts:
 		var target := found.collider as Node3D
 		if target == null or target in strike.hit_targets:
+			continue
+		if rod and is_hard_surface(target):
 			continue
 		var flat := target.global_position - body.global_position
 		flat.y = 0.0
@@ -401,6 +432,59 @@ func _contact(progress: float) -> void:
 			_push_body(target as RigidBody3D, direction)
 			Audio.contact(target, strike.kind, Guard.Result.HIT, heavy)
 			hit_landed.emit(target, Guard.Result.HIT)
+
+
+static func is_hard_surface(target: Node3D) -> bool:
+	return target != null and not (target is CharacterBody3D or target.is_in_group(&"throwable_ball"))
+
+
+## La cápsula ancha permite conectar con personajes. Para rebotar exigimos
+## contacto con la propia vara y usamos la normal de la superficie que tocó.
+func _rod_obstacle(space: PhysicsDirectSpaceState3D, query: PhysicsShapeQueryParameters3D,
+		contacts: Array[Dictionary], progress: float, unit: float, reach: float) -> bool:
+	var solid := false
+	var exclude := query.exclude
+	for found in contacts:
+		var target := found.collider as Node3D
+		if is_hard_surface(target):
+			solid = true
+		else:
+			exclude.append(found.rid)
+	if not solid:
+		return false
+	_solid_rod.radius = ROD_CONTACT_RADIUS * unit
+	_solid_rod.height = reach + 2.0 * _solid_rod.radius
+	query.shape = _solid_rod
+	query.exclude = exclude
+	var contact := space.get_rest_info(query)
+	if contact.is_empty():
+		return false
+	var normal: Vector3 = contact.normal
+	var point: Vector3 = contact.point
+	if progress < 0.2 and strike.cut != Catalog.Cut.THRUST:
+		# Al empezar un ascendente la punta larga puede estar saliendo del suelo.
+		var grip: Transform3D = _ctx.rod_grip.call(strike, progress)
+		var next: Transform3D = _ctx.rod_grip.call(strike, progress + 0.01)
+		var motion := next * (grip.affine_inverse() * point) - point
+		if motion.dot(normal) > 0.0:
+			return false
+	var obstacle := instance_from_id(contact.collider_id) as Node3D
+	strike.rebound(progress, _ctx.body.global_basis.orthonormalized().inverse() * normal)
+	impact_left = 0.045 if strike.kind == Catalog.Kind.STAFF else 0.035
+	if is_lunging:
+		_ctx.body.velocity = _ctx.body.velocity.slide(_forward())
+		lunge_left = 0.0
+	Audio.rebound(_ctx.body, point, strike.kind)
+	# Las cajas reciben un impulso y los blancos del campo registran el impacto.
+	if obstacle and obstacle.has_method(&"receive_melee_hit"):
+		strike.hit_targets.append(obstacle)
+		var result: int = obstacle.receive_melee_hit(_make_hit(-normal))
+		hit_landed.emit(obstacle, result)
+	elif obstacle is RigidBody3D:
+		strike.hit_targets.append(obstacle)
+		_push_body(obstacle, -normal)
+		hit_landed.emit(obstacle, Guard.Result.HIT)
+	return true
 
 
 ## Una pared entre el pecho y el objetivo impide el golpe.

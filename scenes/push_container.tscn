@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/push_container.gd" id="1_push"]
+
+[node name="PushContainer" type="RigidBody3D"]
+mass = 90.0
+script = ExtResource("1_push")
