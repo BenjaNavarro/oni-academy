@@ -44,6 +44,8 @@ func _run() -> void:
 	check(_lowest_head > standing_height - 0.08, "El torso sigue erguido durante los pasos de giro")
 	await dispose(world)
 	await _test_kneel()
+	for weapon in [&"unarmed", &"baton", &"staff"]:
+		await _test_guard_pivot(weapon)
 	print("Giro de pie y apoyo de rodilla: %d comprobaciones, %d fallos" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -88,4 +90,60 @@ func _test_kneel() -> void:
 		await physics_frame
 	check(p.active_model_animation == "runtime/idle" and _joint_position(_skeleton, "RightLeg").y > 0.45, "Se levanta al soltar C")
 	check(_lowest_toe > -0.005 and _lowest_toe < 0.01, "Las puntas de los pies respetan el suelo durante la transición")
+	await dispose(world)
+
+
+func _test_guard_pivot(weapon: StringName) -> void:
+	var world := fixture()
+	var p = world.get_node("Player")
+	p.movement_input.uses_device_input = true
+	_skeleton = p._turn_in_place.get_parent()
+	var pose := {}
+	# Leer después de ambos modificadores para medir los apoyos visibles.
+	_skeleton.skeleton_updated.connect(func():
+		for joint in ["Hips", "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+			pose[joint] = p.to_local(_joint_position(_skeleton, joint))
+	)
+	for frame in 12:
+		await physics_frame
+	p._weapons.select(weapon)
+	check(p._weapons.equipped == weapon, "Equipo de la prueba de giro en guardia: %s" % weapon)
+	p.movement_input.emit_action(&"block-aim", true)
+	var mouse := InputEventMouseMotion.new()
+	for side in [1, -1]:
+		var front: int = -side if weapon == &"staff" else side
+		if side == -1:
+			p.movement_input.emit_action(&"bow", true)
+		for frame in 30:
+			await physics_frame
+		var rest: Vector3 = pose.RightFoot - pose.LeftFoot
+		var height: float = pose.Hips.y
+		var start: Vector3 = p.position
+		var fixed: Vector3 = p.to_global(pose.LeftFoot)
+		var stable := true
+		var planted := true
+		var lifted := Vector2.ZERO
+		for frame in 180:
+			# Corrección de 10°, giro amplio y cambio de sentido sin WASD.
+			var degrees := 0.0
+			if frame < 10:
+				degrees = 1.0
+			elif frame >= 36 and frame < 80:
+				degrees = -2.0
+			elif frame >= 80 and frame < 116:
+				degrees = 2.5
+			mouse.relative = Vector2(-deg_to_rad(degrees) / p.mouse_sensitivity, 0.0)
+			p._input(mouse)
+			await physics_frame
+			if frame == 9:
+				check(fixed.distance_to(p.to_global(pose.LeftFoot)) < 0.005, "Un ajuste pequeño deja el pie plantado")
+			var gap: Vector3 = pose.RightFoot - pose.LeftFoot
+			stable = stable and -gap.z * front > 0.28 and gap.x > 0.035 and absf(pose.Hips.y - height) < 0.025
+			planted = planted and minf(pose.LeftToeBase.y, pose.RightToeBase.y) < 0.015
+			lifted.x = maxf(lifted.x, pose.LeftToeBase.y)
+			lifted.y = maxf(lifted.y, pose.RightToeBase.y)
+		check(stable and p._melee.guard.active, "El giro conserva la altura y la pierna adelantada de la guardia")
+		check(planted and minf(lifted.x, lifted.y) > 0.02, "Ambos pies dan pasos de giro manteniendo un apoyo")
+		check(p.position.distance_to(start) < 0.001, "Pivotar en guardia no desplaza la cápsula")
+		check(rest.distance_to(pose.RightFoot - pose.LeftFoot) < 0.005, "Al parar recupera la base de guardia")
 	await dispose(world)

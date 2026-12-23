@@ -5,6 +5,9 @@ const STEP_ANGLE := deg_to_rad(22.0)
 const STEP_DURATION := 0.36
 const DOUBLE_SUPPORT_TIME := 0.08
 const MAX_TWIST := deg_to_rad(58.0)
+## En guardia los tobillos están casi en línea. Un desfase mayor acabaría
+## cruzando la pierna trasera por delante de la otra al pivotar.
+const GUARD_TWIST := deg_to_rad(15.0)
 
 class Leg:
 	var thigh: int
@@ -22,6 +25,9 @@ class Leg:
 		thigh = rig.get_bone_parent(knee)
 
 var grounded_idle := false
+## Giro local de los apoyos para el IK que se ejecuta después de este modificador.
+var foot_yaw := Vector2.ZERO
+var _guard := 0.0
 var _kneel_blend := false
 var _rig: Skeleton3D
 var _to_body: Transform3D
@@ -50,8 +56,9 @@ func setup(body: Node3D, rig: Skeleton3D) -> void:
 	active = false
 	rig.add_child(self)
 
-func set_ground_pose(standing: bool, kneel_blend: bool) -> void:
+func set_ground_pose(standing: bool, kneel_blend: bool, guard := 0.0) -> void:
 	grounded_idle = standing and not kneel_blend
+	_guard = guard
 	if kneel_blend and not _kneel_blend:
 		_yaw = 0.0
 		_left.lag = 0.0
@@ -69,6 +76,7 @@ func add_yaw(yaw: float) -> void:
 		active = true
 
 func _process_modification_with_delta(delta: float) -> void:
+	foot_yaw = Vector2.ZERO
 	if _kneel_blend:
 		_clear_floor(_left)
 		_clear_floor(_right)
@@ -123,15 +131,19 @@ func _advance_step(delta: float) -> void:
 
 func _apply_pose() -> void:
 	var arc := 0.0
-	var left_angle := -_left.lag
-	var right_angle := -_right.lag
+	# Acotar el giro antes de interpolar para que el pie empiece a
+	# recuperar su posición desde el momento en que se despega.
+	var limit := lerpf(MAX_TWIST, GUARD_TWIST, _guard)
+	var left_angle := clampf(-_left.lag, -limit, limit)
+	var right_angle := clampf(-_right.lag, -limit, limit)
 	if _swing != null:
-		arc = _stride * pow(sin(PI * _phase), 1.6)
+		arc = _stride * pow(sin(PI * _phase), 1.6) * lerpf(1.0, 0.42, _guard)
 		var remaining := 1.0 - smoothstep(0.0, 1.0, _phase)
 		if _swing == _left:
 			left_angle *= remaining
 		else:
 			right_angle *= remaining
+	foot_yaw = Vector2(left_angle, right_angle) * influence
 	var left := _foot_target(_left, left_angle, -arc if _swing == _left else 0.0)
 	var right := _foot_target(_right, right_angle, arc if _swing == _right else 0.0)
 	# Transferir el peso al apoyo mientras el pecho sigue la mirada.

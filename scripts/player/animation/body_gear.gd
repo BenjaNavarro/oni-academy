@@ -37,6 +37,10 @@ var _equipped := func() -> StringName: return &"unarmed"
 var pack_out_target := false
 ## 0 = a la espalda, 1 = en el suelo y abierta.
 var pack_out := 0.0
+## 1 = la vara larga va vertical, para apoyar un costado en la pared.
+var staff_upright := 0.0
+var _staff_vertical := Transform3D.IDENTITY
+var _bounds := {}  # id -> AABB de lo que va a la espalda
 
 
 ## `equipped` devuelve el arma que está en la mano, que no se dibuja en el cuerpo.
@@ -61,12 +65,18 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 		var rest := to_body * rig.get_bone_global_rest(bone)
 		var facing := Basis.looking_at(Vector3(mount[2]).normalized(), mount[3])
 		# El centro de la pieza, no su empuñadura, queda en el punto de montaje.
-		var center := Items.bounds(piece).get_center()
+		var bounds := Items.bounds(piece)
+		var center := bounds.get_center()
+		if mount[0] == &"mixamorig_Spine2":
+			_bounds[id] = bounds
 		var origin: Vector3 = rest.origin + mount[1] - facing * center
 		pieces[id] = piece
 		_bones[id] = bone
 		_rest[id] = rest
 		_placements[id] = Transform3D(facing, origin)
+		if id == &"staff":
+			var upright := Basis.looking_at(Vector3.UP, mount[3])
+			_staff_vertical = Transform3D(upright, rest.origin + mount[1] - upright * center)
 	rig.add_child(self)
 
 
@@ -97,7 +107,23 @@ func mount_transform(id: StringName) -> Variant:
 func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
 	var moved: Transform3D = (to_body * _rig.get_bone_global_pose(_bones[id])) * _rest[id].affine_inverse()
 	moved.basis = moved.basis.orthonormalized()
-	return moved * _placements[id]
+	var placement: Transform3D = _placements[id]
+	if id == &"staff" and staff_upright > 0.0:
+		placement = placement.interpolate_with(_staff_vertical, staff_upright)
+	return moved * placement
+
+
+## Esquinas de lo que lleva a la espalda, en ejes del personaje.
+func contact_points() -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	var held: StringName = _equipped.call()
+	for id in _bounds:
+		if not _inventory.has(id) or id == held or (id == &"backpack" and pack_out > 0.0):
+			continue
+		var placed: Transform3D = mount_transform(id)
+		for i in 8:
+			points.append(placed * (_bounds[id] as AABB).get_endpoint(i))
+	return points
 
 
 ## Mezcla la mochila entre la espalda y el suelo, con un arco hacia arriba, y

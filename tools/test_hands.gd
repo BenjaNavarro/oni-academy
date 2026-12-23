@@ -13,7 +13,9 @@ func _run() -> void:
 	await _pickup_moves_to_f()
 	await _medkit()
 	await _off_hand_pistol()
-	await _force_push()
+	await _telekinesis()
+	await _telekinesis_limits()
+	await _telekinesis_sight()
 	stage.free()
 	await process_frame
 	print("Dos manos. Comprobaciones: ", checks, ". Fallos: ", failures)
@@ -44,7 +46,7 @@ func _wheel_cycles() -> void:
 	for i in 4:
 		await _wheel(true)
 		seen.append(player._off_hand.item)
-	check(seen == [OffHand.FREE, &"pistol", &"medkit", OffHand.FORCE_PUSH, OffHand.FREE], "La rueda hacia arriba recorre la mano secundaria y salta lo que no hay (%s)" % [seen])
+	check(seen == [OffHand.FREE, &"pistol", &"medkit", OffHand.TELEKINESIS, OffHand.FREE], "La rueda hacia arriba recorre la mano secundaria y salta lo que no hay (%s)" % [seen])
 	var mains: Array[StringName] = [player._weapons.equipped]
 	for i in 3:
 		await _wheel(false)
@@ -66,10 +68,10 @@ func _two_handed_rules() -> void:
 	await _wheel(true)
 	await frames(40)
 	check(player._off_hand.item == &"medkit" and player._weapons.equipped == &"unarmed", "Tomar algo en la secundaria guarda el rifle")
-	player._off_hand.choose(OffHand.FORCE_PUSH)
+	player._off_hand.choose(OffHand.TELEKINESIS)
 	tap(KEY_2)
 	await frames(3)
-	check(player._weapons.equipped == &"rifle" and player._off_hand.item == OffHand.FORCE_PUSH, "La habilidad no ocupa la mano: convive con el rifle")
+	check(player._weapons.equipped == &"rifle" and player._off_hand.item == OffHand.TELEKINESIS, "La habilidad no ocupa la mano: convive con el rifle")
 
 
 ## La pistola es versátil: a dos manos con la secundaria libre, a una si lleva algo.
@@ -109,11 +111,11 @@ func _pickup_moves_to_f() -> void:
 	await frames(20)
 	check(player.held_object == null, "F suelta lo que lleva")
 	# Con la habilidad elegida (cuenta como mano libre), F recoge si hay algo al alcance.
-	player._off_hand.choose(OffHand.FORCE_PUSH)
+	player._off_hand.choose(OffHand.TELEKINESIS)
 	var stamina: float = player.stamina
 	await frames(30)
 	tap(KEY_F)
-	await frames(20)
+	await frames(30)
 	check(player.held_object == item and player._off_hand.cooldown == 0.0, "Con la habilidad, F recoge antes que lanzarla")
 	check(player.stamina >= stamina - 0.01, "Recoger no gasta la habilidad")
 
@@ -168,41 +170,122 @@ func _off_hand_pistol() -> void:
 	check(player._weapons.equipped == &"baton", "La rueda principal salta la pistola de la secundaria (%s)" % player._weapons.equipped)
 
 
-func _force_push() -> void:
-	await _setup()
+## Caja de prueba sobre la línea de la cámara, a `ahead` m del personaje.
+func _crate_on_sight(ahead: float, mass := 5.0) -> RigidBody3D:
 	var crate := RigidBody3D.new()
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
+	(shape.shape as BoxShape3D).size = Vector3.ONE * 0.8
 	crate.add_child(shape)
-	crate.mass = 5.0
-	crate.position = Vector3(0, 0.5, -2.5)
+	crate.mass = mass
 	stage.add_child(crate)
-	var behind := RigidBody3D.new()
-	var shape2 := CollisionShape3D.new()
-	shape2.shape = BoxShape3D.new()
-	behind.add_child(shape2)
-	behind.mass = 5.0
-	behind.position = Vector3(0, 0.5, 2.5)
-	stage.add_child(behind)
-	player._off_hand.choose(OffHand.FORCE_PUSH)
-	await frames(30)
+	var camera: Camera3D = player.player_camera
+	var back := camera.global_position.distance_to(player.global_position)
+	crate.global_position = camera.global_position - camera.global_basis.z * (back + ahead)
+	return crate
+
+
+func _telekinesis() -> void:
+	await _setup()
+	player._off_hand.choose(OffHand.TELEKINESIS)
+	await frames(10)
+	var crate := _crate_on_sight(6.0)
+	await frames(1)
 	var stamina: float = player.stamina
 	tap(KEY_F)
-	await frames(4)
-	check(crate.linear_velocity.z < -1.0, "El empujón aparta lo que está delante (%.2f m/s)" % crate.linear_velocity.z)
-	check(behind.linear_velocity.length() < 0.1, "No afecta lo que está detrás")
-	check(player.stamina < stamina - 5.0, "Gasta estamina (%.1f → %.1f)" % [stamina, player.stamina])
-	var cooldown: float = player._off_hand.cooldown
+	await frames(3)
+	check(player._tk.held == crate, "F levanta con telequinesis lo que hay bajo la mira a 6 m")
+	check(crate.gravity_scale == 0.0, "Flota sin gravedad")
+	await frames(60)
+	var chest: Vector3 = player._tk_chest()
+	var aim: Vector3 = -player.player_camera.global_basis.z.normalized()
+	var goal: Vector3 = player._tk.hold_point(chest, aim)
+	check(crate.global_position.distance_to(goal) < 0.4, "Lo trae a su punto delante del personaje (%.2f m)" % crate.global_position.distance_to(goal))
+	check(chest.distance_to(crate.global_position) < 5.0, "Queda a distancia de manejo (%.2f m)" % chest.distance_to(crate.global_position))
+	check(player._off_hand_pose.weight > 0.9 and player._off_hand_pose.reaching, "La mano secundaria apunta al objeto")
+	check(player.stamina < stamina, "Sostenerlo gasta estamina (%.1f → %.1f)" % [stamina, player.stamina])
+	check(player.held_object == null, "No cuenta como llevarlo en brazos")
+	# F lo suelta y cae.
 	tap(KEY_F)
 	await frames(2)
-	check(player._off_hand.cooldown < cooldown and player._off_hand.cooldown > 0.5, "No se repite durante el enfriamiento")
-	# Derriba a otro personaje en el cono.
-	var other = PlayerScene.instantiate()
-	other.movement_input = preload("res://scripts/movement_input.gd").new()
-	other.add_child(other.movement_input)
-	other.position = Vector3(0, 0, -2.0)
-	stage.add_child(other)
-	await frames(int(OffHand.PUSH_COOLDOWN * 60.0) + 10)
+	var height := crate.global_position.y
+	check(player._tk.held == null and crate.gravity_scale == 1.0, "F lo suelta y recupera la gravedad")
+	await frames(40)
+	check(crate.global_position.y < height - 0.3, "Al soltarlo cae")
+	# G lo lanza hacia la mira.
+	crate.free()
+	crate = _crate_on_sight(5.0)
+	await frames(1)
 	tap(KEY_F)
-	await frames(4)
-	check(other.is_knocked_down, "Derriba a un personaje delante")
+	await frames(30)
+	stamina = player.stamina
+	tap(KEY_G)
+	await frames(2)
+	var speed := crate.linear_velocity.length()
+	check(player._tk.held == null and speed > 8.0, "G lo lanza (%.1f m/s)" % speed)
+	check(crate.linear_velocity.normalized().dot(aim) > 0.8, "Sale hacia la mira")
+	check(player.stamina < stamina - 3.0, "Lanzar gasta estamina")
+	check(player._off_hand.cast_left > 0.0, "La mano hace el gesto de lanzar")
+	crate.free()
+
+
+## El punto de mira lo dibuja la ayuda del mapa de pruebas.
+func _telekinesis_sight() -> void:
+	stage.free()
+	stage = preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(stage)
+	player = stage.get_node("Player")
+	await frames(8)
+	var hint = stage.find_children("*", "Control", true, false).filter(func(node: Node) -> bool: return node.has_method(&"telekinesis_sight"))[0]
+	check(not hint.telekinesis_sight(), "Con la mano libre no hay punto de mira")
+	player._off_hand.choose(OffHand.TELEKINESIS)
+	await frames(2)
+	check(hint.telekinesis_sight(), "Al elegir la telequinesis aparece el punto de mira")
+	tap(KEY_3)
+	await frames(10)
+	check(hint.telekinesis_sight(), "Sigue con una vara en la mano principal")
+	player._off_hand.choose(OffHand.FREE)
+	await frames(2)
+	check(not hint.telekinesis_sight(), "Al cambiar de mano secundaria desaparece")
+
+
+func _telekinesis_limits() -> void:
+	await _setup({&"rifle": 1})
+	tap(KEY_2)
+	await frames(20)
+	player._off_hand.choose(OffHand.TELEKINESIS)
+	await frames(30)
+	var heavy := _crate_on_sight(5.0, 200.0)
+	await frames(1)
+	tap(KEY_F)
+	await frames(3)
+	check(player._tk.held == null, "No levanta lo que pesa más de %d kg" % int(player.Telekinesis.MAX_MASS))
+	heavy.free()
+	var far := _crate_on_sight(18.0)
+	await frames(1)
+	tap(KEY_F)
+	await frames(3)
+	check(player._tk.held == null, "No alcanza más allá de %d m" % int(player.Telekinesis.RANGE))
+	far.free()
+	# Con el rifle en la principal, el clic lanza lo que flota en vez de disparar.
+	var crate := _crate_on_sight(5.0)
+	await frames(1)
+	tap(KEY_F)
+	await frames(20)
+	check(player._tk.held == crate and player._weapons.equipped == &"rifle", "La telequinesis convive con el rifle")
+	var ammo: int = player._weapons.ammo[&"rifle"]
+	mouse(true)
+	await frames(2)
+	mouse(false)
+	await frames(2)
+	check(player._tk.held == null and player._weapons.ammo[&"rifle"] == ammo, "Con algo flotando, el clic lo lanza y no dispara")
+	# Elegir otra cosa en la mano secundaria lo suelta.
+	crate.free()
+	crate = _crate_on_sight(5.0)
+	await frames(1)
+	player._off_hand.choose(OffHand.TELEKINESIS)
+	tap(KEY_F)
+	await frames(10)
+	player._off_hand.choose(OffHand.FREE)
+	await frames(2)
+	check(player._tk.held == null and crate.gravity_scale == 1.0, "Cambiar de mano suelta el objeto")

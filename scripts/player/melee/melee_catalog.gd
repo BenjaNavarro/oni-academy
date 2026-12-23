@@ -5,6 +5,9 @@ extends RefCounted
 ## El golpe cruza el cuerpo hacia el lado del movimiento. Avanzar dirige el golpe
 ## hacia abajo y retroceder, hacia arriba. En carrera frontal sale una estocada.
 
+const Items = preload("res://scripts/inventory/item_catalog.gd")
+const CharacterStats = preload("res://scripts/stats/character_stats.gd")
+
 enum Kind { PUNCH, KICK, BATON, STAFF }
 ## Sentido en que viaja el golpe, visto desde el personaje (izquierda = su izquierda).
 enum Cut { STRAIGHT, UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT, THRUST }
@@ -15,14 +18,12 @@ const MOVE_DEADZONE := 0.35
 ## de escala 1; el controlador las multiplica por la escala real.
 const _BASE := {
 	Kind.BATON: {
-		"windup": 0.15, "active": 0.19, "recover": 0.24,
 		"stamina": 7.0, "trauma": 12.0, "posture": 21.0,
 		"knockback": 2.0, "hitstun": 0.26,
 		"reach": 0.80, "radius": 0.12,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.STAFF: {
-		"windup": 0.26, "active": 0.25, "recover": 0.40,
 		"stamina": 12.0, "trauma": 17.0, "posture": 35.0,
 		"knockback": 3.8, "hitstun": 0.34,
 		"reach": 1.44, "radius": 0.14,
@@ -104,9 +105,21 @@ static func directed_cut(kind: int, move: Vector2, running: bool, lead: int, cro
 	return Cut.STRAIGHT
 
 
-## La misma entrada en la misma postura tiene siempre las mismas propiedades.
-static func technique(kind: int, cut: int, crouched := false, aerial := false) -> Dictionary:
+## Alejar el centro de masa cuesta más al arrancar y frenar que durante el
+## barrido. La fuerza compensa esa carga. Los tiempos base están en segundos.
+static func _set_rod_timing(result: Dictionary, kind: int, strength: float) -> void:
+	var item: Dictionary = Items.ITEMS[&"baton" if kind == Kind.BATON else &"staff"]
+	var load_factor := float(item.weight) * (0.20 + float(item.balance)) / (1.0 + 0.75 * strength)
+	result["windup"] = 0.12 + 0.096 * load_factor
+	result["active"] = 0.174 + 0.053 * load_factor
+	result["recover"] = 0.196 + 0.142 * load_factor
+
+
+static func technique(kind: int, cut: int, crouched := false, aerial := false, stats: CharacterStats = null) -> Dictionary:
 	var result: Dictionary = _BASE[kind].duplicate()
+	var rod := kind in [Kind.BATON, Kind.STAFF]
+	if rod:
+		_set_rod_timing(result, kind, stats.efficiency(&"fuerza") if stats else 0.0)
 	var cuts: Dictionary = {}
 	if kind == Kind.PUNCH:
 		cuts = _PUNCH_CUTS
@@ -123,13 +136,12 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false) -
 	result["cut"] = cut
 	result["aerial"] = aerial
 	result["crouched"] = crouched
-	var rod := kind in [Kind.BATON, Kind.STAFF]
 	var vertical := vertical_sign(cut)
 	if aerial:
 		result.merge({"windup": 0.085, "active": 0.21, "recover": 0.30,
 			"stamina": 13.0, "posture": 35.0, "knockback": 5.0, "height": 0.68 + vertical * 0.32}, true)
 	elif rod and cut == Cut.THRUST:
-		result.merge({"lunge_speed": 5.0, "lunge_time": 0.17}, true)
+		# El paso de ambas varas conserva la velocidad de marcha.
 		result["recover"] *= 1.3
 	elif rod and cut in [Cut.UP, Cut.DOWN]:
 		result["posture"] *= 1.2
@@ -139,6 +151,11 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false) -
 		result["height"] = 0.45
 	result["low_attack"] = not aerial and kind == Kind.KICK and (vertical < 0 or sweep)
 	result["overhead"] = aerial or (rod and vertical < 0)
+	# El mismo reloj controla tanto la pose como los contactos.
+	if stats:
+		var speed := stats.melee_speed_multiplier()
+		for phase in ["windup", "active", "recover"]:
+			result[phase] /= speed
 	return result
 
 

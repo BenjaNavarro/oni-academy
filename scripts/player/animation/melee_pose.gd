@@ -4,6 +4,8 @@ extends SkeletonModifier3D
 ## huesos sobre el rig, así que cada segmento conserva su largo. El marco del
 ## personaje es: x derecha, y arriba, z adelante, en metros.
 
+const KickPose = preload("res://scripts/player/animation/kick_pose.gd")
+const StrikeFootwork = preload("res://scripts/player/animation/strike_footwork.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 
@@ -13,9 +15,6 @@ const TWIST := 0.5
 const SPINE_SHARE: Array[float] = [0.4, 0.3, 0.3]
 ## La cabeza contrarresta parte del giro para seguir mirando al frente.
 const HEAD_COUNTER := 0.5
-## Giro extra del torso al golpear con el puño (hacia atrás al preparar).
-const WINDUP_TWIST := 0.12
-const STRIKE_TWIST := 0.74
 const LIMB_BLEND_IN := 0.06
 const LIMB_BLEND_OUT := 0.10
 
@@ -38,19 +37,28 @@ var _lean := 0.0
 var _roll := 0.0
 var _hit := Vector3.ZERO
 var _low_guard := 0.0
-var _preparing := false
+## Los pies acompañan la entrada y salida del bloqueo de los antebrazos.
+var standing_guard: float:
+	get:
+		return smoothstep(0.0, 1.0, _block) * (1.0 - _low_guard)
+
+var _wind_sequence := -1
 var _wind_from := Vector3.ZERO
-var _wind_weight := 0.0
+var _wind_body := Vector3.ZERO
+var _wind_elbow := Vector3.ZERO
+var _wind_wrist := 0.0
+var _load_shift := 0.0
+var _wind_shift := 0.0
 var _fingers := [[], []]
 var _arm_goal: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _arm_pole: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _arm_weight: Array[float] = [0.0, 0.0]
 var _off_arm_offset: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _wrist_roll: Array[float] = [0.0, 0.0]
-var _leg_goal: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _leg_pole: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
-var _leg_weight: Array[float] = [0.0, 0.0]
-var _kick_extend: Array[float] = [0.0, 0.0]
+var kicks: Array[KickPose] = [KickPose.new(), KickPose.new()]
+var punch := preload("res://scripts/player/animation/punch_pose.gd").new()
+var rod := preload("res://scripts/player/animation/rod_pose.gd").new()
+var footwork: StrikeFootwork
 
 
 func setup(visuals: Node3D, rig: Skeleton3D) -> void:
@@ -79,7 +87,11 @@ func setup(visuals: Node3D, rig: Skeleton3D) -> void:
 
 
 func reset_pose() -> void:
-	_preparing = false
+	punch.reset()
+	rod.reset()
+	footwork = null
+	_wind_sequence = -1
+	_load_shift = 0.0
 	_stance = 0.0
 	_block = 0.0
 	_parry = 0.0
@@ -92,16 +104,15 @@ func reset_pose() -> void:
 	_hit = Vector3.ZERO
 	for i in 2:
 		_arm_weight[i] = 0.0
-		_leg_weight[i] = 0.0
+		kicks[i].reset()
 		_off_arm_offset[i] = Vector3.ZERO
 		_wrist_roll[i] = 0.0
-		_kick_extend[i] = 0.0
 	active = false
 
 
 ## Se llama una vez por paso con el estado del controlador de melee.
-func update_pose(delta: float, melee: RefCounted) -> void:
-	var strike = melee.strike
+func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
+	var strike: Strike = melee.strike
 	_stance = melee.readiness
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
@@ -115,92 +126,142 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 	var punching: bool = busy and strike.kind == Catalog.Kind.PUNCH
 	var kicking: bool = busy and strike.kind == Catalog.Kind.KICK
 	var baton_swing: bool = busy and strike.kind == Catalog.Kind.BATON
-	# Si el mismo miembro cambia de trayectoria, partir de donde quedó en la
-	# recuperación. El nuevo golpe mantiene su propio arco y tiempo de salida.
-	# Un toque entre dos pasos de física entra directamente en el amague.
-	var preparing: bool = strike.phase == Strike.Phase.WINDUP or strike.feint
-	if preparing and not _preparing:
+	var thrust := strike.is_rod_thrust()
+	# Dos preparaciones pueden sucederse sin pasar por la guardia. Capturar
+	# el miembro y el torso una sola vez por ataque, incluso al amagar dos veces.
+	var preparing := strike.phase == Strike.Phase.WINDUP or strike.feint
+	if preparing and strike.sequence != _wind_sequence:
+		_wind_sequence = strike.sequence
 		var index := 1 if strike.side > 0 else 0
-		_wind_weight = _leg_weight[index] if kicking else _arm_weight[index]
-		_wind_from = _leg_goal[index] if kicking else _arm_goal[index]
-	_preparing = preparing
+		_wind_from = _arm_goal[index]
+		if punching:
+			var guard := _guard_goal(strike.side) + _off_arm_offset[index]
+			_wind_from = guard.lerp(_wind_from, _arm_weight[index])
+		_wind_elbow = _arm_pole[index]
+		_wind_wrist = _wrist_roll[index]
+		_wind_body = Vector3(_extra_twist, _lean, _roll)
+		_wind_shift = _load_shift
 
 	var extension := 0.0
 	var wind := 0.0
-	if busy and not strike.feint:
-		var p: float = strike.progress()
-		match strike.phase:
-			Strike.Phase.WINDUP: wind = smoothstep(0.0, 1.0, p)
-			Strike.Phase.ACTIVE:
-				extension = smoothstep(0.0, 0.58, p)
-				wind = 1.0 - extension
-			Strike.Phase.RECOVER:
-				extension = 1.0 - smoothstep(0.0, 0.82, p)
-				if strike.rebound_from >= 0.0:
-					var turn := smoothstep(0.0, 0.58, strike.rebound_sweep())
-					wind = (1.0 - turn) * extension
-					extension *= turn
+	var carry := 0.0
+	var p := strike.progress()
+	if preparing:
+		var armed := smoothstep(0.0, 1.0, strike.windup_progress())
+		var remaining := 1.0 - strike.feint_return()
+		carry = (1.0 - armed) * remaining
+		extension = armed * remaining * smoothstep(0.0, 0.58, strike.preparation_sweep())
+		wind = armed * remaining - extension
+	elif strike.phase == Strike.Phase.ACTIVE:
+		var sweep := strike.active_sweep() if thrust else lerpf(strike.entry_sweep, 1.0, p)
+		extension = smoothstep(0.0, 0.58, sweep)
+		wind = 1.0 - extension
+	elif strike.phase == Strike.Phase.RECOVER:
+		extension = 1.0 - smoothstep(0.0, 0.82, p)
+		if strike.rebound_from >= 0.0:
+			var turn := smoothstep(0.0, 0.58, strike.rebound_sweep())
+			wind = (1.0 - turn) * extension
+			extension *= turn
+
+	punch.update(delta, strike, melee.lead_side)
+	rod.update(delta, strike, melee.staff_step)
+	footwork = rod if rod.weight > punch.weight else punch
+	for i in 2:
+		kicks[i].update(delta, strike, kicking and strike.side == 2 * i - 1)
+	var kick := kicks[1 if strike.side > 0 else 0]
+	if kicking:
+		extension = kick.extension
+		wind = kick.weight * (1.0 - extension)
+		if strike.phase == Strike.Phase.RECOVER:
+			wind *= 1.0 - smoothstep(0.0, 0.60, p)
 
 	for i in 2:
 		var side := -1 if i == 0 else 1
 		var s := float(side)
 		var arm_on: bool = punching and strike.side == side
-		var leg_on: bool = kicking and strike.side == side
 		var arm_target := 1.0 if arm_on else 0.0
 		_arm_weight[i] = move_toward(_arm_weight[i], arm_target,
 			delta / (LIMB_BLEND_IN if arm_on else LIMB_BLEND_OUT))
 		var default_pole := Vector3(s * 0.42, -0.92, -0.14)
 		if arm_on:
 			_arm_goal[i] = _arm_strike_goal(strike, side)
-			_arm_pole[i] = _strike_arm_pole(strike, side)
-			_wrist_roll[i] = _strike_wrist_roll(strike, side)
+			var pole_start := default_pole if _wind_elbow.is_zero_approx() else _wind_elbow
+			var relaxed := strike.feint_return()
+			if not strike.feint and strike.phase == Strike.Phase.RECOVER:
+				relaxed = smoothstep(0.15, 0.95, p)
+			var posed := 1.0 - carry - relaxed
+			_arm_pole[i] = pole_start * carry + _strike_arm_pole(strike, side) * posed + default_pole * relaxed
+			_wrist_roll[i] = _wind_wrist * carry + _strike_wrist_roll(strike, side) * posed
 		else:
 			_arm_pole[i] = _arm_pole[i].lerp(default_pole, minf(1.0, delta * 18.0))
 			_wrist_roll[i] = move_toward(_wrist_roll[i], 0.0, delta * 14.0)
 
 		var off_target := Vector3.ZERO
-		if punching and strike.side != side and not strike.feint:
-			var back_pull := -0.12 if strike.cut == Catalog.Cut.THRUST else 0.06
-			off_target = Vector3(-s * 0.04, 0.09, back_pull) * extension + Vector3(-s * 0.02, 0.04, 0.03) * wind
-		elif kicking and not strike.feint:
+		if punching and strike.side != side:
+			var cheek := Vector3(s * 0.13, 0.17, 0.16)
+			off_target = (cheek - _guard_goal(side)) * (extension + 0.65 * wind)
+		elif kicking:
 			if strike.side == side:
-				off_target = Vector3(s * 0.14, -0.16, -0.26) * (extension + wind * 0.5)
+				var balance := Vector3(s * 0.28, -0.24, -0.43) if kick.circular else Vector3(s * 0.16, -0.16, -0.29)
+				off_target = balance * extension + Vector3(s * 0.05, 0.02, -0.08) * wind
 			else:
-				off_target = Vector3(-s * 0.04, 0.11, 0.04) * (extension + wind * 0.5)
+				off_target = Vector3(-s * 0.04, 0.085, -0.075) * (extension + wind)
 		elif baton_swing and strike.side != side:
-			off_target = Vector3(s * 0.11, -0.09, -0.18) * (extension + wind * 0.4)
+			# Recoger la mano libre para despejar el revés y equilibrar el remate.
+			off_target = Vector3(s * 0.11, 0.025, -0.12) * rod.wind
+			off_target += Vector3(s * 0.17, -0.12, -0.26) * rod.swing
 		_off_arm_offset[i] = _off_arm_offset[i].lerp(off_target, minf(1.0, delta * 18.0))
 
-		if leg_on:
-			_leg_goal[i] = _leg_strike_goal(strike, side)
-			_leg_pole[i] = _strike_leg_pole(strike, side)
-			_leg_weight[i] = _leg_phase_weight(strike)
-			_kick_extend[i] = extension
-		else:
-			_leg_weight[i] = move_toward(_leg_weight[i], 0.0, delta / LIMB_BLEND_OUT)
-			_kick_extend[i] = move_toward(_kick_extend[i], 0.0, delta * 16.0)
-			if _leg_weight[i] <= 0.001:
-				_leg_pole[i] = Vector3(s * 0.25, 0.35, 1.0)
-
-	# El giro parte de los hombros. La mano trasera cruza la línea central,
-	# y al patear se carga el peso sobre la pierna de apoyo.
+	# El pecho sigue a la pelvis. La mano trasera cruza la línea central.
 	var twist_target := 0.0
 	var lean := 0.0
 	var roll := 0.0
-	if busy and not strike.feint:
+	_load_shift = _wind_shift * carry
+	if busy:
 		var side := float(strike.side)
+		var travel := float(Catalog.travel_sign(strike.cut))
 		if punching:
-			twist_target = (side * STRIKE_TWIST - TWIST * _lead) * extension - side * WINDUP_TWIST * wind
-			lean = -0.27 * extension + 0.07 * wind
-			roll = -side * (extension * 0.14 - wind * 0.05)
+			var hook := travel != 0.0
+			var vertical := float(Catalog.vertical_sign(strike.cut))
+			var finish := 1.12 if hook else (0.85 if strike.cut == Catalog.Cut.THRUST else 0.76)
+			var pull := 0.36 if hook else 0.15
+			twist_target = (side * finish - TWIST * _lead * _stance) * extension - side * pull * wind
+			lean = (0.04 - vertical * 0.12) * wind - (0.19 - vertical * 0.14) * extension
+			roll = side * ((0.06 + vertical * 0.10) * wind - (0.10 + vertical * 0.08) * extension)
 		elif kicking:
-			lean = 0.44 * extension - 0.08 * wind
-			roll = side * (0.20 * wind + 0.42 * extension)
-			twist_target = -side * (0.44 * extension - 0.12 * wind)
+			var high := maxf(0.0, float(Catalog.vertical_sign(strike.cut)))
+			var incline := 0.15 if strike.tech.low_attack else 0.32 + high * 0.19
+			lean = incline * extension - 0.085 * wind
+			roll = side * (0.11 * wind + (0.32 if kick.circular else 0.12) * extension)
+			# El hombro contrario protege la cara al girar la cadera.
+			var counter := 0.32 if kick.circular else 0.20
+			twist_target = side * (0.14 * wind - counter * extension) - TWIST * _lead * _stance * kick.weight
+		elif thrust:
+			# Recoger el hombro del arma y dejar que inicie el empuje antes
+			# de extender el brazo. A dos manos el otro hombro sigue ayudando.
+			var finish := 0.68 if baton_swing else 0.10
+			twist_target = side * (finish * extension - 0.50 * wind) - _stance * TWIST * _lead * (wind + extension)
+			lean = 0.04 * wind - 0.26 * extension
+			roll = side * (0.04 * wind - 0.07 * extension)
 		else:
-			var travel := float(Catalog.travel_sign(strike.cut))
-			twist_target = travel * (wind * 0.36 - extension * 0.56)
-			lean = -0.21 * extension + 0.06 * wind
+			twist_target = rod.twist - _stance * TWIST * _lead * (rod.wind + rod.swing)
+			lean = rod.lean
+			roll = rod.roll
+		if thrust:
+			var shift_side := _lead
+			if melee.staff_step.first_side != 0:
+				shift_side = float(melee.staff_step.first_side)
+			_load_shift += shift_side * (0.34 * extension - 0.26 * wind)
+		twist_target += _wind_body.x * carry
+		lean += _wind_body.y * carry
+		roll += _wind_body.z * carry
+	elif staff_guard > 0.0:
+		# Adelantar el hombro de apoyo y dejar la mano principal junto a la
+		# cadera. El siguiente ataque recoge este giro en _wind_body.
+		twist_target = -_lead * (_stance * TWIST + 0.30) * staff_guard
+		lean = -0.085 * staff_guard
+		roll = -_lead * 0.04 * staff_guard
+		_load_shift = _lead * 0.18 * staff_guard
 	if _parry > 0.01:
 		twist_target += _lead * 0.22 * _parry
 		lean += 0.10 * _parry
@@ -211,7 +272,7 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 	_lean = move_toward(_lean, lean, delta * 9.0)
 	_roll = move_toward(_roll, roll, delta * 9.0)
 	active = _hit.length_squared() > 0.0001 or _stance > 0.001 or _block > 0.001 or _stagger > 0.001 \
-		or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 or _leg_weight[0] > 0.0 or _leg_weight[1] > 0.0
+		or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 or kicks[0].weight > 0.0 or kicks[1].weight > 0.0
 
 
 # =============================================================================
@@ -219,7 +280,7 @@ func update_pose(delta: float, melee: RefCounted) -> void:
 # =============================================================================
 
 func support_shift() -> float:
-	return _leg_weight[0] - _leg_weight[1]
+	return clampf(_load_shift, -1.0, 1.0)
 
 
 ## Posición de reposo de la mano respecto al pecho: guardia, o manos al rostro al bloquear.
@@ -240,44 +301,66 @@ func _guard_goal(side: int) -> Vector3:
 	return guard
 
 
-func _arm_strike_goal(strike: RefCounted, side: int) -> Vector3:
+func _arm_strike_goal(strike: Strike, side: int) -> Vector3:
 	var rest := _guard_goal(side)
 	var p: float = strike.progress()
-	var base_y := 0.94 if strike.tech.crouched else 1.44
-	var offset := Vector3.UP * base_y
-	var wind := Catalog.limb_path(strike.tech, side, 0.0) - offset
 	if strike.phase == Strike.Phase.WINDUP or strike.feint:
-		# Conservar también el retroceso de la mano al cambiar de fase.
-		var t: float = strike.feint_from if strike.feint else p
-		var pull := Vector3(float(side) * 0.05, -0.04, -0.08) * sin(t * PI)
-		var prepared := rest.lerp(_wind_from, _wind_weight).lerp(wind, smoothstep(0.0, 1.0, t)) + pull
-		if strike.feint:
-			return prepared.lerp(rest, p) + Vector3(0, 0, 0.14 * sin(p * PI))
-		return prepared
+		var t := strike.windup_progress()
+		var wind := _punch_wrist(strike, side, strike.preparation_sweep())
+		var prepared := _wind_from.lerp(wind, smoothstep(0.0, 1.0, t))
+		prepared += Vector3(float(side) * 0.05, -0.04, -0.08) * strike.preparation_pull()
+		return prepared.lerp(rest, strike.feint_return())
 	match strike.phase:
 		Strike.Phase.ACTIVE:
-			var lateral := Catalog.travel_sign(strike.cut) != 0
-			var shaped := smoothstep(0.0, 0.92, p) if lateral else 1.0 - pow(1.0 - p, 1.35)
-			return Catalog.limb_path(strike.tech, side, shaped) - offset
+			return _punch_wrist(strike, side, strike.active_sweep())
 		Strike.Phase.RECOVER:
-			var end := Catalog.limb_path(strike.tech, side, 1.0) - offset
-			var r := smoothstep(0.0, 0.88, p)
-			var arc := Vector3(float(side) * 0.05, -0.09, -0.04) * sin(r * PI)
+			var end := _punch_wrist(strike, side, 1.0)
+			var r := smoothstep(0.0, 0.80, p)
+			var hook := Catalog.travel_sign(strike.cut) != 0
+			var arc := Vector3(float(side) * 0.045, -0.035, 0.085 if hook else -0.11) * sin(r * PI)
 			return end.lerp(rest, r) + arc
 	return rest
+
+
+## El catálogo describe el centro del puño. Dejar sitio para los nudillos
+## y flexionar el codo para cruzar en arco o entrar desde abajo.
+func _punch_wrist(strike: Strike, side: int, sweep: float) -> Vector3:
+	var wrist := Catalog.limb_path(strike.tech, side, sweep)
+	wrist.y -= 0.94 if strike.tech.crouched else 1.44
+	var vertical := Catalog.vertical_sign(strike.cut)
+	var hook := Catalog.travel_sign(strike.cut) != 0
+	var reach := smoothstep(0.0, 0.46, sweep)
+	if hook:
+		wrist.x += side * 0.085 * reach
+		wrist.z -= 0.125 * sin(PI * sweep)
+		# El hombro de atrás aún viene girando al abrir el arco.
+		if side * _lead < 0.0:
+			wrist.z -= 0.075 * sin(PI * smoothstep(0.0, 0.64, sweep))
+	elif vertical > 0:
+		wrist.z -= 0.105 * reach
+	elif vertical == 0:
+		wrist.z -= 0.022 * reach
+		wrist.y -= 0.034 * reach
+	else:
+		wrist.z -= 0.05 * reach
+	if vertical < 0:
+		wrist.y += 0.19 * (1.0 - reach) + 0.055 * reach
+	elif vertical > 0:
+		wrist.y -= 0.055 * reach
+	return wrist
 
 
 func _strike_arm_pole(strike: RefCounted, side: int) -> Vector3:
 	var s := float(side)
 	var across := Catalog.travel_sign(strike.cut)
 	var vertical := Catalog.vertical_sign(strike.cut)
-	if across != 0 and vertical == 0:
-		return Vector3(s * 0.92, 0.18, -0.12)
+	if across != 0:
+		return Vector3(s * 0.92, -0.08 - vertical * 0.68, 0.42)
 	if vertical > 0:
 		return Vector3(s * 0.30, -0.95, 0.32)
 	if vertical < 0:
-		return Vector3(s * 0.72, 0.65, -0.10)
-	return Vector3(s * 0.48, -0.78, -0.22)
+		return Vector3(s * 0.85, 0.32, 0.18)
+	return Vector3(s * 0.32, -0.88, -0.12)
 
 
 func _strike_wrist_roll(strike: RefCounted, side: int) -> float:
@@ -289,60 +372,6 @@ func _strike_wrist_roll(strike: RefCounted, side: int) -> float:
 	if vertical > 0:
 		return s * 1.1
 	return 0.0
-
-
-func _kick_chamber(strike: RefCounted, side: int, base: Vector3) -> Vector3:
-	var s := float(side)
-	if strike.tech.crouched:
-		return Vector3(s * 0.28, 0.32, 0.18) - base
-	var across := Catalog.travel_sign(strike.cut)
-	var vertical := Catalog.vertical_sign(strike.cut)
-	if across != 0:
-		return Vector3(s * 0.32, 0.88 + vertical * 0.08, 0.22) - base
-	return Vector3(s * 0.12, 0.92 + (0.14 if vertical > 0 else 0.0), 0.34) - base
-
-
-func _leg_strike_goal(strike: RefCounted, side: int) -> Vector3:
-	var p: float = strike.progress()
-	var base := Vector3(side * 0.09, 0.56 if strike.tech.crouched else 0.96, 0)
-	var wind := Catalog.limb_path(strike.tech, side, 0.0) - base
-	var chamber := _kick_chamber(strike, side, base)
-	match strike.phase:
-		Strike.Phase.WINDUP:
-			var w := smoothstep(0.0, 1.0, p)
-			var start := _wind_from if _wind_weight > 0.0 else wind
-			return start.lerp(chamber, sin(w * PI * 0.5) * 0.72).lerp(wind, smoothstep(0.45, 1.0, w))
-		Strike.Phase.ACTIVE:
-			var lateral := Catalog.travel_sign(strike.cut) != 0
-			var shaped := smoothstep(0.0, 0.88, p) if lateral else 1.0 - pow(1.0 - p, 1.55)
-			var path_pt := Catalog.limb_path(strike.tech, side, shaped) - base
-			return chamber.lerp(path_pt, smoothstep(0.0, 0.20, p))
-		Strike.Phase.RECOVER:
-			var end := Catalog.limb_path(strike.tech, side, 1.0) - base
-			if p < 0.55:
-				return end.lerp(chamber, smoothstep(0.0, 0.55, p))
-			return chamber.lerp(wind, smoothstep(0.55, 1.0, p))
-	return wind
-
-
-func _strike_leg_pole(strike: RefCounted, side: int) -> Vector3:
-	var s := float(side)
-	var across := Catalog.travel_sign(strike.cut)
-	var vertical := Catalog.vertical_sign(strike.cut)
-	if strike.tech.crouched or (across != 0 and vertical < 0):
-		return Vector3(s * 0.65, 0.50, 0.55)
-	if across != 0:
-		return Vector3(s * 0.92, 0.42, 0.35)
-	return Vector3(s * 0.22, 0.55, 0.90)
-
-
-## La pierna entra en la animación al armar la patada y sale al recuperarse.
-func _leg_phase_weight(strike: RefCounted) -> float:
-	var p: float = strike.progress()
-	match strike.phase:
-		Strike.Phase.WINDUP: return lerpf(_wind_weight, 1.0, smoothstep(0.0, 1.0, p))
-		Strike.Phase.RECOVER: return 1.0 - smoothstep(0.35, 1.0, p)
-	return 1.0
 
 
 # =============================================================================
@@ -365,8 +394,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	var right := forward.cross(Vector3.UP)
 
 	# Marco del personaje (metros) -> dirección en el espacio del rig.
-	var frame := func(v: Vector3) -> Vector3:
-		return to_rig * (right * v.x + Vector3.UP * v.y + forward * v.z) * unit
+	var frame := to_rig * Basis(right, Vector3.UP, forward).scaled(Vector3.ONE * unit)
 
 	var twist := _stance * TWIST * _lead + _extra_twist + _hit.y * 0.32
 	for i in _spine.size():
@@ -379,6 +407,13 @@ func _process_modification_with_delta(_delta: float) -> void:
 		for bone in _head:
 			_rotate_bone(bone, axis, -twist * HEAD_COUNTER)
 
+	# Mantener la mirada al frente al inclinar el torso.
+	var focus := maxf(footwork.weight if footwork else 0.0, maxf(kicks[0].weight, kicks[1].weight))
+	if focus > 0.001:
+		for bone in _head:
+			_rotate_bone(bone, to_rig * right, -_lean * 0.38 * focus)
+			_rotate_bone(bone, to_rig * -forward, -_roll * 0.28 * focus)
+
 	for i in 2:
 		var s := -1.0 if i == 0 else 1.0
 		var arm: Array = _arms[i]
@@ -389,8 +424,12 @@ func _process_modification_with_delta(_delta: float) -> void:
 				var chest := _chest()
 				var off_goal := _guard_goal(int(s)) + _off_arm_offset[i]
 				var goal := off_goal.lerp(_arm_goal[i], _arm_weight[i])
+				if i == punch.hand and punch.contact > 0.0:
+					# La transferencia de peso mueve el pecho bajo la trayectoria de contacto.
+					var center := _rig.to_local(_visuals.global_position) + frame.y * punch.contact_height
+					chest = chest.lerp(center, punch.contact)
 				var pole := _arm_pole[i] if not _arm_pole[i].is_zero_approx() else Vector3(s * 0.42, -0.92, -0.14)
-				_solve(arm, chest + frame.call(goal), frame.call(pole), weight)
+				_solve(arm, chest + frame * goal, frame * pole, weight)
 				# La muñeca sigue al antebrazo y rota según el plano del golpe.
 				var forearm := _rig.get_bone_global_pose(arm[1])
 				var hand := _rig.get_bone_global_pose(arm[2])
@@ -406,20 +445,9 @@ func _process_modification_with_delta(_delta: float) -> void:
 					var bone: int = _fingers[i][j]
 					var closed := _rig.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, [1.18, 1.45, 0.94][j % 3])
 					_rig.set_bone_pose_rotation(bone, _rig.get_bone_pose_rotation(bone).slerp(closed, weight))
-		var leg: Array = _legs[i]
-		if not -1 in leg and _leg_weight[i] > 0.001:
-			var hip := _rig.get_bone_global_pose(leg[0]).origin
-			var leg_pole := _leg_pole[i] if not _leg_pole[i].is_zero_approx() else Vector3(s * 0.25, 0.35, 1.0)
-			_solve(leg, hip + frame.call(_leg_goal[i]), frame.call(leg_pole), _leg_weight[i])
-			# Extender ligeramente el empeine siguiendo la tibia durante la patada.
-			var knee := _rig.get_bone_global_pose(leg[1]).origin
-			var foot_pose := _rig.get_bone_global_pose(leg[2])
-			var shin := knee.direction_to(foot_pose.origin)
-			var flex_angle := -0.45 * _leg_weight[i] * (0.4 + 0.6 * _kick_extend[i])
-			var side_axis := shin.cross(to_rig * Vector3.UP)
-			if not side_axis.is_zero_approx():
-				foot_pose.basis = Basis(side_axis.normalized(), flex_angle) * foot_pose.basis
-				_rig.set_bone_global_pose(leg[2], foot_pose)
+		if kicks[i].weight > 0.001:
+			var origin := _rig.to_local(_visuals.global_position)
+			kicks[i].apply(_rig, _legs[i], Transform3D(frame, origin))
 
 
 ## Punto medio entre los hombros, en el espacio del rig.

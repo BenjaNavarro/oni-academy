@@ -50,9 +50,9 @@ func _run() -> void:
 	_check(player.stamina == player.max_stamina, "Se cobró una esquiva fallida")
 
 	# Completar cada nuevo par durante la esquiva anterior, sin mantener la tecla.
-	var keys := [KEY_A, KEY_D, KEY_S, KEY_D, KEY_D]
-	var directions := [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.RIGHT, Vector3.RIGHT]
-	var clips := ["dodge_left", "dodge_right", "dodge_back", "dodge_right", "dodge_right"]
+	var keys := [KEY_A, KEY_D, KEY_S, KEY_W, KEY_D]
+	var directions := [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.FORWARD, Vector3.RIGHT]
+	var clips := ["dodge_left", "dodge_right", "dodge_back", "dodge_forward", "dodge_right"]
 	var duration := roundi(player.dodge_duration * Engine.physics_ticks_per_second)
 	var recovery := ceili(player.dodge_recovery * Engine.physics_ticks_per_second)
 	var cost: float = player.dodge_stamina_cost
@@ -88,18 +88,18 @@ func _run() -> void:
 	await physics_frame
 	_check(not player.is_dashing and player.stamina == 0.0, "Se inició una esquiva sin estamina")
 	_check(player.stamina_recover_timer < remaining_delay, "El intento fallido retrasó la recarga")
-	# El dash frontal también consume estamina. Primero comprobar el rechazo sin saldo.
+	# Doble W esquiva hacia delante como las demás direcciones. Sin estamina, se rechaza.
 	_tap(KEY_W)
 	_tap(KEY_W)
 	await physics_frame
-	_check(not player.is_dashing and player.stamina == 0.0, "Dash frontal sin estamina")
-	player.stamina = player.action_cost(player.dash_stamina_cost, &"dash")
+	_check(not player.is_dashing and player.stamina == 0.0, "Esquiva frontal sin estamina")
+	player.stamina = player.action_cost(player.dodge_stamina_cost, &"dodge")
 	_tap(KEY_W)
 	_key(KEY_W, true)
 	await physics_frame
-	_check(is_zero_approx(player.stamina), "Costo del dash frontal")
-	_check(player.active_model_animation == "runtime/dash" and player.dash_cooldown > 0.0, "Falló el dash frontal")
-	_check(is_equal_approx(player.get_horizontal_speed(), player.dash_speed), "Cambió la velocidad del dash frontal")
+	_check(is_zero_approx(player.stamina), "La esquiva frontal cuesta lo mismo que las demás")
+	_check(player.is_dodging and player.active_model_animation == "runtime/dodge_forward", "Doble W hace la esquiva frontal")
+	_check(is_equal_approx(player.get_horizontal_speed(), player.dodge_speed) and player.velocity.y > 0.0, "Mismo impulso y arco que las demás esquivas")
 	_key(KEY_W, false)
 	for frame in ceili(player.stamina_recover_delay * Engine.physics_ticks_per_second):
 		await physics_frame

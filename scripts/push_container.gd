@@ -1,7 +1,8 @@
 @tool
 extends RigidBody3D
-## Contenedor grande con ruedas: no se puede recoger, solo empujar. El jugador lo
-## empuja al caminar contra una de sus caras (ver push_action.gd). Las ruedas no se
+## Contenedor grande con ruedas: no se puede recoger, solo empujar o arrastrar. El
+## jugador lo empuja al caminar contra una de sus caras, o agarra un asa con F y tira
+## de él (ver push_action.gd). Las ruedas no se
 ## simulan: el cuerpo desliza con poca fricción, no vuelca y frena solo al soltarlo.
 ## El modelo y la colisión se construyen en código, también en el editor.
 
@@ -68,10 +69,11 @@ func _rebuild() -> void:
 	for x in [-0.25, 0.25]:
 		var lid := _box(Vector3(size.x * 0.5 - 0.02, 0.05, size.z + 0.1), Vector3(x * size.x, bottom + size.y + 0.04, 0), LID)
 		lid.rotation.x = -0.06
-	# Barra de empuje en una cara larga y asas en los costados.
-	_box(Vector3(size.x * 0.7, 0.05, 0.05), Vector3(0, bottom + size.y - 0.18, size.z * 0.5 + 0.1), METAL)
-	for x in [-0.32, 0.32]:
-		_box(Vector3(0.05, 0.05, 0.1), Vector3(x * size.x, bottom + size.y - 0.18, size.z * 0.5 + 0.05), METAL)
+	# Barras de empuje en las dos caras largas y asas en los costados (ver handles()).
+	for z in [-1.0, 1.0]:
+		_box(Vector3(size.x * 0.7, 0.05, 0.05), Vector3(0, bottom + size.y - 0.18, z * (size.z * 0.5 + 0.1)), METAL)
+		for x in [-0.32, 0.32]:
+			_box(Vector3(0.05, 0.05, 0.1), Vector3(x * size.x, bottom + size.y - 0.18, z * (size.z * 0.5 + 0.05)), METAL)
 	for x in [-1.0, 1.0]:
 		_box(Vector3(0.05, 0.05, size.z * 0.5), Vector3(x * (size.x * 0.5 + 0.05), bottom + size.y * 0.6, 0), METAL)
 	# Cuatro ruedas.
@@ -87,6 +89,19 @@ func _rebuild() -> void:
 			wheel.rotation.z = PI * 0.5
 			wheel.position = Vector3(x * (size.x * 0.5 - 0.15), WHEEL_HEIGHT * 0.5, z * (size.z * 0.5 - 0.15))
 			_add(wheel)
+
+
+## Asas para agarrar con F (espacio local): centro, normal hacia fuera y medio ancho
+## entre las manos. Coinciden con las barras del modelo.
+func handles() -> Array:
+	var bar_y := WHEEL_HEIGHT + size.y - 0.18
+	var side_y := WHEEL_HEIGHT + size.y * 0.6
+	return [
+		{"point": Vector3(0, bar_y, size.z * 0.5 + 0.1), "normal": Vector3.BACK, "spread": 0.24},
+		{"point": Vector3(0, bar_y, -size.z * 0.5 - 0.1), "normal": Vector3.FORWARD, "spread": 0.24},
+		{"point": Vector3(size.x * 0.5 + 0.05, side_y, 0), "normal": Vector3.RIGHT, "spread": 0.16},
+		{"point": Vector3(-size.x * 0.5 - 0.05, side_y, 0), "normal": Vector3.LEFT, "spread": 0.16},
+	]
 
 
 func _box(box_size: Vector3, at: Vector3, color: Color) -> MeshInstance3D:

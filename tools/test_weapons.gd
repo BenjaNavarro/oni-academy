@@ -9,6 +9,16 @@ func _run() -> void:
 	await _guns()
 	await _cover()
 	await _rods()
+	for slot in [KEY_3, KEY_4]:
+		await _rod_thrust(slot)
+		await _thrust_stride(slot)
+	for slot in [KEY_0, KEY_3, KEY_4]:
+		await _guard_steps(slot)
+	await _lateral_gait()
+	for slot in [KEY_0, KEY_3, KEY_4, KEY_1, KEY_2]:
+		await _defensive_step(slot)
+	await _defensive_inputs()
+	await _held_diagonals()
 	await _rebound()
 	await _solid_objects()
 	await _grips()
@@ -116,17 +126,22 @@ func _rods() -> void:
 		await frames(10)
 		var initial: float = player.stamina
 		_click()
-		check(player._melee.strike.is_busy() and not player._melee.strike.feint, "El toque con vara completa el golpe")
+		check(player._melee.strike.is_busy() and player._melee.strike.feint, "El toque con vara inicia un amague")
 		tap(KEY_1)
 		check(player._weapons.equipped in [&"baton", &"staff"], "No cambia de arma durante un golpe")
+		mouse(true)
 		await frames(60)
+		mouse(false)
 		check(target.hits == 1 and player.stamina < initial, "La vara golpea una vez y consume estamina")
 		target.position.z = -1.57
 		await frames(8)
-		_click()
+		mouse(true)
 		await frames(62)
+		mouse(false)
 		check(target.hits == (2 if slot == KEY_4 else 1), "Solo la vara a dos manos alcanza a 1,57 m")
+		var before_guard: float = player.stamina
 		_button(MOUSE_BUTTON_RIGHT, true)
+		check(player.stamina == before_guard, "Levantar la guardia con la vara %d es gratis" % slot)
 		await frames(9)
 		check(player._melee.guard.active, "Las varas conservan la guardia")
 		_button(MOUSE_BUTTON_RIGHT, false)
@@ -137,9 +152,387 @@ func _rods() -> void:
 	var other := _dummy(Vector3(0, 0, -1.32))
 	await frames(10)
 	tap(KEY_4)
-	_click()
+	mouse(true)
 	await frames(30)
+	mouse(false)
 	check(other.vitality.trauma > 0.0, "La vara larga inflige trauma al otro personaje")
+
+
+## Pulsar al arrancar y retomar antes de alcanzar la velocidad de carrera.
+## Medir el brazo después del IK para detectar una estocada que salga del pecho.
+func _rod_thrust(slot: Key) -> void:
+	fixture()
+	await frames(10)
+	tap(slot)
+	if slot == KEY_4:
+		tap(KEY_Q)
+	await frames(12)
+	var strike: Strike = player._melee.strike
+	var rig: Skeleton3D = player._foot_ik.get_parent()
+	var model = player._weapons.pose.model
+	var prefix := "mixamorig_Right" if slot == KEY_3 else "mixamorig_Left"
+	var joints := {}
+	rig.skeleton_updated.connect(func():
+		for joint in ["Arm", "ForeArm", "Hand"]:
+			var bone := rig.find_bone(prefix + joint)
+			joints[joint] = player.to_local(rig.to_global(rig.get_bone_global_pose(bone).origin))
+	)
+	key(KEY_SHIFT, true)
+	key(KEY_W, true)
+	_click()
+	check(strike.feint and strike.cut == Catalog.Cut.THRUST, "Shift + W + toque amaga la estocada desde el primer paso")
+	var sequence := strike.sequence
+	var drawn := -INF
+	var advanced := INF
+	var aimed := false
+	for step in 40:
+		await physics_frame
+		if step == 5:
+			mouse(true)
+		if strike.feint:
+			if joints.ForeArm.z > joints.Arm.z + 0.12 and joints.ForeArm.z > joints.Hand.z + 0.10:
+				drawn = maxf(drawn, joints.ForeArm.z)
+		elif strike.phase == Strike.Phase.ACTIVE:
+			advanced = minf(advanced, joints.ForeArm.z)
+			var tip: Vector3 = model.transform * (Vector3.FORWARD * model.rod_length)
+			aimed = aimed or (model.position.z < -0.25 and absf(tip.x) < 0.15 and absf(tip.y - model.position.y) < 0.10)
+	mouse(false)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	check(strike.sequence == sequence + 1 and strike.cut == Catalog.Cut.THRUST and strike.entry_sweep > 0.0,
+		"El segundo clic retoma la estocada de la vara %d desde el amague" % slot)
+	check(drawn - advanced > 0.28 and aimed, "El codo sale desde atrás y la punta avanza de frente con la vara %d" % slot)
+
+	# Soltar también la dirección aísla el paso propio del ataque.
+	fixture()
+	var target := _dummy(Vector3(0, 0, -1.15))
+	var hits := _record_hits(player)
+	await frames(10)
+	tap(slot)
+	key(KEY_SHIFT, true)
+	key(KEY_W, true)
+	_click()
+	key(KEY_W, false)
+	await frames(30)
+	check(hits.is_empty() and target.vitality.trauma == 0.0 and absf(player.position.z) < 0.01,
+		"El amague de estocada no golpea ni añade impulso con la vara %d" % slot)
+	key(KEY_W, true)
+	mouse(true)
+	await frames(38)
+	mouse(false)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	check(hits.size() == 1 and target.vitality.trauma > 0.0, "La estocada completa impacta una sola vez con la vara %d" % slot)
+
+
+## Al correr, el pie que cae con la extensión se queda en el mismo sitio
+## del mundo mientras la cadera lo alcanza. No se suma velocidad a la carrera.
+func _thrust_stride(slot: Key) -> void:
+	fixture()
+	await frames(10)
+	tap(slot)
+	key(KEY_SHIFT, true)
+	key(KEY_W, true)
+	await frames(46)
+	var rig: Skeleton3D = player._foot_ik.get_parent()
+	var strike: Strike = player._melee.strike
+	var feet := {}
+	rig.skeleton_updated.connect(func():
+		for side in ["Right", "Left"]:
+			var bone := rig.find_bone("mixamorig_" + side + "Foot")
+			feet[side] = rig.to_global(rig.get_bone_global_pose(bone).origin)
+	)
+	mouse(true)
+	var support: Array[float] = []
+	var planted := false
+	var follows_gait := true
+	var ticks := Engine.physics_ticks_per_second
+	for i in 42:
+		await physics_frame
+		if strike.phase != Strike.Phase.ACTIVE:
+			continue
+		var speed: float = -player.velocity.z
+		follows_gait = follows_gait and speed > player.speed_base and speed <= player.speed_run + 0.01 \
+			and absf(-player.get_position_delta().z * ticks - speed) < 0.01
+		if strike.active_sweep() < Strike.THRUST_REACH:
+			continue
+		var front: Vector3 = feet.Right if feet.Right.z < feet.Left.z else feet.Left
+		var rear: Vector3 = feet.Left if feet.Right.z < feet.Left.z else feet.Right
+		if support.is_empty():
+			planted = front.y < 0.11 and rear.y > front.y + 0.025 and rear.z - front.z > 0.55
+		support.append(front.z)
+	mouse(false)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	check(follows_gait and planted, "La vara %d abre la zancada al extender el brazo sin acelerar ni frenar de golpe" % slot)
+	check(support.size() >= 3 and support.max() - support.min() < 0.025, "El pie que recibe el peso no patina con la vara %d" % slot)
+
+	fixture()
+	await frames(10)
+	tap(slot)
+	key(KEY_SHIFT, true)
+	key(KEY_W, true)
+	mouse(true)
+	key(KEY_W, false)
+	key(KEY_SHIFT, false)
+	var peak := 0.0
+	for i in 42:
+		await physics_frame
+		peak = maxf(peak, -player.get_position_delta().z * ticks)
+	mouse(false)
+	check(-player.position.z > 0.15 and -player.position.z <= 0.31 and peak < player.speed_base and is_zero_approx(player.velocity.z),
+		"Si se suelta W, la vara %d aporta solo un paso y no deja velocidad residual" % slot)
+
+
+## Medir los apoyos finales en el rig, incluida la rotación de los dedos.
+func _track_feet() -> Dictionary:
+	var rig: Skeleton3D = player._foot_ik.get_parent()
+	var joints := {}
+	rig.skeleton_updated.connect(func():
+		for joint in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+			var bone := rig.find_bone("mixamorig_" + joint)
+			joints[joint] = player.to_local(rig.to_global(rig.get_bone_global_pose(bone).origin))
+	)
+	return joints
+
+
+func _guard_steps(slot: Key) -> void:
+	fixture()
+	await frames(10)
+	tap(slot)
+	# Empezar con el pie izquierdo delante en las tres guardias. Tras Q queda delante el derecho.
+	if slot != KEY_4:
+		tap(KEY_Q)
+	_button(MOUSE_BUTTON_RIGHT, true)
+	var joints := _track_feet()
+	await frames(22)
+	var rest: Vector3 = joints.LeftFoot
+	var rear: Vector3 = joints.RightFoot
+	var origin_z: float = player.position.z
+	key(KEY_W, true)
+	await frames(4)
+	var travel: float = origin_z - player.position.z
+	check(rest.z + travel - joints.LeftFoot.z > 0.01 and absf(rear.z + travel - joints.RightFoot.z) < 0.005,
+		"Abre el pie delantero y el trasero sigue apoyado")
+	var walk: float = player.get_horizontal_speed()
+	for quick in [false, true]:
+		if quick:
+			key(KEY_SHIFT, true)
+		await frames(10)
+		var min_gap := INF
+		var max_gap := 0.0
+		var max_width := 0.0
+		var together := 0
+		var last_front: float = player.position.z + joints.LeftToeBase.z
+		var last_rear: float = player.position.z + joints.RightToeBase.z
+		var max_ground := 0.0
+		var min_heel := INF
+		for i in 60:
+			await physics_frame
+			var gap: float = joints.RightFoot.z - joints.LeftFoot.z
+			min_gap = minf(min_gap, gap)
+			max_gap = maxf(max_gap, gap)
+			max_width = maxf(max_width, absf(joints.RightFoot.x - joints.LeftFoot.x))
+			var front_z: float = player.position.z + joints.LeftToeBase.z
+			var rear_z: float = player.position.z + joints.RightToeBase.z
+			if last_front - front_z > 0.003 and last_rear - rear_z > 0.003:
+				together += 1
+			last_front = front_z
+			last_rear = rear_z
+			max_ground = maxf(max_ground, minf(joints.LeftToeBase.y, joints.RightToeBase.y))
+			min_heel = minf(min_heel, minf(joints.LeftFoot.y, joints.RightFoot.y))
+		check(min_gap > 0.25 and max_gap < 0.58 and max_gap - min_gap > 0.08, "Paso corto sin invertir la guardia")
+		check(max_width < 0.20, "Los tobillos se mantienen cerca del eje de avance")
+		check(together >= 20, "Los pies avanzan juntos en el tramo central del paso")
+		check(max_ground < 0.015, "Siempre hay un antepié en el suelo")
+		check((min_heel > rest.y + 0.01) == quick, "Solo Shift mantiene elevados los talones")
+	check(player._melee.guard.active and walk < player.get_horizontal_speed() and player.get_horizontal_speed() < player.speed_base,
+		"Shift acelera el arrastre manteniendo el bloqueo")
+	key(KEY_W, false)
+	await frames(20)
+	check(player.get_horizontal_speed() < 0.01 and joints.LeftFoot.distance_to(rest) < 0.01, "Al parar vuelve al apoyo de guardia")
+	tap(KEY_Q)
+	await frames(24)
+	origin_z = player.position.z
+	rear = joints.LeftFoot
+	key(KEY_S, true)
+	await frames(4)
+	check(joints.RightFoot.z < -0.1 and player.position.z - origin_z + joints.LeftFoot.z - rear.z > 0.02,
+		"Tras cambiar de hombro abre el pie trasero al retroceder")
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await frames(35)
+	check(player.get_horizontal_speed() > player.speed_base, "Soltar la guardia recupera la carrera")
+	key(KEY_S, false)
+	key(KEY_SHIFT, false)
+
+
+## De lado y en diagonal el pie de apoyo queda plantado, también en guardia y al apuntar.
+func _lateral_gait() -> void:
+	for mode in [[KEY_0, false], [KEY_1, true], [KEY_0, true], [KEY_4, true]]:
+		for keys in [[KEY_A], [KEY_D], [KEY_W, KEY_A], [KEY_S, KEY_D]]:
+			fixture()
+			await frames(10)
+			tap(mode[0])
+			if mode[1]:
+				_button(MOUSE_BUTTON_RIGHT, true)
+			var joints := _track_feet()
+			await frames(20)
+			for code in keys:
+				key(code, true)
+			await frames(45)
+			var slide := 0.0
+			var last := {}
+			for i in 60:
+				await physics_frame
+				var low := "LeftToeBase" if joints.LeftToeBase.y < joints.RightToeBase.y else "RightToeBase"
+				var world := {}
+				for joint in ["LeftToeBase", "RightToeBase"]:
+					world[joint] = player.to_global(joints[joint])
+				if not last.is_empty():
+					slide += Vector2(world[low].x - last[low].x, world[low].z - last[low].z).length()
+				last = world
+			check(slide < 0.25 * player.get_horizontal_speed(), "El pie de apoyo patina al andar de lado %s / %s (%.2f m)" % [mode, keys, slide])
+			for code in keys:
+				key(code, false)
+			_button(MOUSE_BUTTON_RIGHT, false)
+
+
+## El doble toque conserva la protección real o la mira durante todo el paso.
+func _defensive_step(slot: Key) -> void:
+	fixture()
+	await frames(10)
+	tap(slot)
+	_button(MOUSE_BUTTON_RIGHT, true)
+	var joints := _track_feet()
+	await frames(20)
+	var gun := slot in [KEY_1, KEY_2]
+	var pose = player._weapons.pose
+	var zoom: float = player.camera_arm.spring_length
+	var ticks := Engine.physics_ticks_per_second
+	var duration := ceili(player.defensive_step_duration * ticks)
+	# Doble toque en línea recta. Dos teclas y un toque de Espacio en diagonal.
+	var moves := {[KEY_A]: Vector3.LEFT, [KEY_D]: Vector3.RIGHT, [KEY_W]: Vector3.FORWARD, [KEY_S]: Vector3.BACK,
+		[KEY_S, KEY_A]: Vector3(-1, 0, 1), [KEY_S, KEY_D]: Vector3(1, 0, 1),
+		[KEY_W, KEY_A]: Vector3(-1, 0, -1), [KEY_W, KEY_D]: Vector3(1, 0, -1)}
+	for keys in moves:
+		var code := "+".join(keys.map(OS.get_keycode_string))
+		var start: Vector3 = player.position
+		var initial: float = player.stamina
+		if keys.size() == 1:
+			tap(keys[0])
+			tap(keys[0])
+		else:
+			for part in keys:
+				key(part, true)
+			tap(KEY_SPACE)
+			for part in keys:
+				key(part, false)
+		var defended := true
+		var grounded := true
+		var lift := 0.0
+		for step in duration:
+			await physics_frame
+			grounded = grounded and player.is_on_floor() and player.active_model_animation == "runtime/idle"
+			grounded = grounded and minf(joints.LeftToeBase.y, joints.RightToeBase.y) < 0.015
+			lift = maxf(lift, maxf(joints.LeftToeBase.y, joints.RightToeBase.y))
+			if gun:
+				defended = defended and pose.aim == 1.0 and is_equal_approx(zoom, player.camera_arm.spring_length)
+			else:
+				defended = defended and player._melee.guard.active and (slot == KEY_0 or pose.block == 1.0)
+			if slot != KEY_0:
+				defended = defended and pose.gripping()
+		var moved: Vector3 = player.position - start
+		var expected: Vector3 = moves[keys].normalized() * player.defensive_step_distance
+		check(lift > 0.04, "Los pies acompañan el paso %d / %s" % [slot, code])
+		check(grounded and moved.distance_to(expected) < 0.01, "Paso corto a ras del suelo %d / %s" % [slot, code])
+		check(defended, "Conserva el bloqueo o la mira en el paso %d / %s" % [slot, code])
+		var cost: float = player.action_cost(player.defensive_step_stamina_cost, &"dodge")
+		check(is_equal_approx(initial - player.stamina, cost), "Un solo cobro por paso %d / %s" % [slot, code])
+		await frames(ceili(player.dodge_recovery * ticks) + 2)
+		check(not player.is_dashing and player.get_horizontal_speed() < 0.01, "Sin impulso residual %d / %s" % [slot, code])
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await frames(12)
+	tap(KEY_D)
+	tap(KEY_D)
+	await physics_frame
+	check(player.active_model_animation == "runtime/dodge_right" and player.velocity.y > 0.0,
+		"Al soltar el botón derecho vuelve la esquiva normal %d" % slot)
+
+
+func _defensive_inputs() -> void:
+	fixture()
+	var attacker := _dummy(Vector3(0, 0, -1.4))
+	await frames(10)
+	_button(MOUSE_BUTTON_RIGHT, true)
+	await frames(20)
+	key(KEY_A, true)
+	tap(KEY_SPACE)
+	key(KEY_A, false)
+	await frames(6)
+	var hit := preload("res://scripts/player/melee/melee_controller.gd").Hit.new()
+	hit.attacker = attacker
+	hit.source = attacker._melee
+	hit.trauma = 10.0
+	check(player._dash.stepping and player.receive_melee_hit(hit) == Guard.Result.BLOCKED,
+		"A + Espacio conserva el bloqueo sin renovar el desvío")
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await frames(18)
+	check(not player._melee.guard.active and absf(player.position.x + player.defensive_step_distance) < 0.01,
+		"Soltar el bloqueo durante el paso no lo convierte en una esquiva larga")
+	tap(KEY_2)
+	_button(MOUSE_BUTTON_RIGHT, true)
+	tap(KEY_S)
+	tap(KEY_S)
+	await frames(12)
+	check(player._dash.stepping and player._weapons.pose.aim == 1.0, "Apuntar y esquivar en el mismo cuadro")
+	await frames(10)
+	var start: Vector3 = player.position
+	player.start_dash()
+	await frames(7)
+	check(player._dash.stepping and player._weapons.pose.aim == 1.0, "El dash directo también respeta la mira")
+	tap(KEY_D)
+	tap(KEY_D)
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await frames(32)
+	var expected: Vector3 = start + (Vector3.FORWARD + Vector3.RIGHT) * player.defensive_step_distance
+	check(player.position.distance_to(expected) < 0.01 and player._weapons.pose.aim == 0.0,
+		"Soltar la mira no alarga el paso encadenado")
+	_button(MOUSE_BUTTON_RIGHT, true)
+	await frames(12)
+	player.stamina = 0.0
+	tap(KEY_W)
+	tap(KEY_W)
+	await physics_frame
+	check(not player.is_dashing and player._weapons.pose.aim == 1.0, "Sin estamina mantiene la mira en el sitio")
+	_button(MOUSE_BUTTON_RIGHT, false)
+
+
+## Mantener las teclas y soltar una antes que Espacio, como al jugar.
+func _held_diagonals() -> void:
+	for early in [false, true]:
+		fixture()
+		await frames(10)
+		_button(MOUSE_BUTTON_RIGHT, true)
+		await frames(20)
+		key(KEY_S, true)
+		key(KEY_A, true)
+		await frames(6)
+		key(KEY_SPACE, true)
+		await frames(3)
+		if early:
+			key(KEY_S, false)
+		await frames(2)
+		var start: Vector3 = player.position
+		key(KEY_SPACE, false)
+		await frames(3)
+		check(player._dash.stepping and player.is_on_floor(), "S + A + Espacio esquiva en guardia, sin saltar")
+		key(KEY_S, false)
+		key(KEY_A, false)
+		await frames(25)
+		var moved: Vector3 = player.position - start
+		check(absf(moved.length() - player.defensive_step_distance) < 0.05 and absf(moved.x + moved.z) < 0.05,
+			"El paso sale a 45 grados (%s)" % moved)
+		_button(MOUSE_BUTTON_RIGHT, false)
 
 
 func _rebound() -> void:
@@ -158,7 +551,7 @@ func _rebound() -> void:
 		var model = player._weapons.pose.model
 		var button := KEY_A if slot == KEY_3 else KEY_D
 		key(button, true)
-		_click()
+		mouse(true)
 		key(button, false)
 		var contact := Vector3.ZERO
 		var retreat := 0.0
@@ -175,6 +568,7 @@ func _rebound() -> void:
 					"El contacto corta el ataque y pausa la vara %d" % slot)
 			if strike.progress() <= 0.4:
 				retreat = maxf(retreat, tip.z - contact.z)
+		mouse(false)
 		check(contact.z < -0.85 and retreat > 0.15, "La punta toca y rebota con la vara %d (%.2f m)" % [slot, retreat])
 		check(farthest <= 1.01, "La vara %d respeta la pared al volver a guardia (%.2f m)" % [slot, farthest])
 		check(not strike.is_busy() and strike.rebound_from < 0.0, "Termina la recuperación de la vara %d" % slot)
@@ -184,9 +578,17 @@ func _rebound() -> void:
 	await frames(10)
 	tap(KEY_4)
 	player._weapons.press(&"attack", true, Vector2.UP, true)
-	await frames(23)
-	check(player._melee.strike.rebound_from >= 0.0 and not player._melee.is_lunging and absf(player.velocity.z) < 0.05,
-		"La pared frena el impulso de la estocada")
+	# El avance lo hace el paso de la vara. La velocidad de marcha puede
+	# ser cero incluso antes del contacto y el tiempo depende del arma.
+	for i in 45:
+		await physics_frame
+		if player._melee.strike.rebound_from >= 0.0:
+			break
+	var stopped_z: float = player.position.z
+	check(stopped_z < -0.1 and player._melee.strike.rebound_from >= 0.0, "La estocada avanza hasta tocar la pared")
+	await frames(7)
+	check(not player._melee.is_lunging and absf(player.velocity.z) < 0.05 and is_equal_approx(player.position.z, stopped_z),
+		"La pared detiene el paso de la estocada")
 
 	fixture()
 	await frames(10)
@@ -208,8 +610,9 @@ func _solid_objects() -> void:
 	var other := _dummy(Vector3(0, 0, -1.22))
 	await frames(10)
 	tap(KEY_4)
-	_click()
+	mouse(true)
 	await frames(30)
+	mouse(false)
 	check(player._melee.strike.rebound_from >= 0.0 and is_zero_approx(other.vitality.trauma),
 		"El poste corta el arco antes del rival")
 
@@ -221,8 +624,9 @@ func _solid_objects() -> void:
 	await frames(10)
 	tap(KEY_3)
 	var hits := _record_hits(player)
-	_click()
+	mouse(true)
 	await frames(22)
+	mouse(false)
 	check(player._melee.strike.rebound_from >= 0.0 and hits.size() == 1 and absf(crate.position.x) > 0.01,
 		"La caja recibe un único impulso y la vara rebota")
 
@@ -232,8 +636,9 @@ func _solid_objects() -> void:
 	await frames(10)
 	tap(KEY_3)
 	hits = _record_hits(player)
-	_click()
+	mouse(true)
 	await frames(19)
+	mouse(false)
 	check(hits.size() == 1 and item.linear_velocity.length() > 0.5 and player._melee.strike.rebound_from < 0.0,
 		"El balón sale despedido y permite continuar el arco")
 

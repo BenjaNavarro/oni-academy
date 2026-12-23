@@ -1,14 +1,24 @@
 extends RefCounted
-## Una pasada de golpe (puñetazo o patada): preparación, golpe y recuperación.
+## Una pasada de golpe: preparación, golpe y recuperación.
 ## No toca la física ni la escena: el controlador la avanza y la consulta.
+
+const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 
 enum Phase { IDLE, WINDUP, ACTIVE, RECOVER }
 enum Event { NONE, STARTED_ACTIVE, FINISHED }
 
-## Recuperación tras amagar un puñetazo.
-const FEINT_RECOVER := 0.20
+## El gesto insinúa el comienzo del arco y se frena antes de la zona de daño.
+const FEINT_SWEEP := 0.16
+const FEINT_ARM := 0.40
+const FEINT_LINK := 0.55
+const FEINT_PEAK := 0.60
+## Fracción del recorrido de la estocada en que el brazo alcanza su extensión.
+const THRUST_REACH := 0.82
+## Al retomar el arco, el tiempo de aceleración depende del ritmo del golpe.
+const RESUME_ACTIVE_FRACTION := 0.36
 
 var phase: int = Phase.IDLE
+var sequence := 0
 var kind := 0
 var cut := 0
 ## Miembro que golpea: -1 izquierdo, +1 derecho.
@@ -17,8 +27,10 @@ var tech := {}
 var riposte := false
 var blocked := false
 var feint := false
-## Avance de la preparación (0..1) desde el que se recoge el puño.
+## Avance de la preparación al soltar el ataque.
 var feint_from := 0.0
+## Parte del arco que ya se recorrió al retomar el mismo golpe.
+var entry_sweep := 0.0
 ## Punto del arco donde se detuvo la vara y normal en el espacio del atacante.
 ## Un valor negativo indica que el golpe sigue su recorrido normal.
 var rebound_from := -1.0
@@ -34,6 +46,10 @@ func is_busy() -> bool:
 	return phase != Phase.IDLE
 
 
+func is_rod_thrust() -> bool:
+	return is_busy() and cut == Catalog.Cut.THRUST and kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+
+
 ## Avance 0..1 dentro de la fase actual.
 func progress() -> float:
 	if phase == Phase.IDLE or _duration <= 0.0:
@@ -43,13 +59,20 @@ func progress() -> float:
 
 ## `windup_scale` acorta la preparación (por ejemplo, tras un desvío exitoso).
 func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary, windup_scale := 1.0) -> void:
+	var retained := 0.0
+	if feint and kind == next_kind and cut == next_cut and side == next_side and tech.crouched == technique.crouched:
+		retained = 1.0 - feint_return()
+	entry_sweep = FEINT_SWEEP * retained
+	sequence += 1
 	kind = next_kind
 	cut = next_cut
 	side = next_side
 	tech = technique.duplicate()
 	riposte = bool(tech.get("riposte", false))
 	blocked = false
-	tech["windup"] = float(tech["windup"]) * windup_scale
+	var windup := float(tech["windup"]) * windup_scale
+	var resume_time := minf(windup, float(tech.active) * RESUME_ACTIVE_FRACTION)
+	tech["windup"] = lerpf(windup, resume_time, retained)
 	feint = false
 	feint_from = 0.0
 	rebound_from = -1.0
@@ -60,17 +83,50 @@ func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary,
 	_duration = float(tech["windup"])
 
 
-## Soltar ataque o pulsar guardia durante la preparación amaga el puñetazo.
-## Solo los puñetazos se pueden amagar. Devuelve verdadero si lo convirtió.
-func feint_punch() -> bool:
-	if phase != Phase.WINDUP or kind != 0:
+## Se pasa directamente a recuperación. El gesto parcial nunca activa impactos.
+func try_feint() -> bool:
+	if phase != Phase.WINDUP or kind == Catalog.Kind.KICK:
 		return false
 	feint = true
 	feint_from = progress()
 	phase = Phase.RECOVER
-	elapsed = 0.0
-	_duration = FEINT_RECOVER
+	_duration = clampf(0.46 * float(tech.active) + 0.62 * float(tech.recover), 0.16, 0.36)
+	# Descontar lo que ya se preparó antes de soltar, sin repetir ese gesto.
+	elapsed = _duration * FEINT_ARM * feint_from
 	return true
+
+
+## Incluso un toque entre dos pasos de física alcanza a armar el golpe.
+func windup_progress() -> float:
+	if not feint:
+		return progress()
+	return minf(progress() / FEINT_ARM, 1.0)
+
+
+func preparation_sweep() -> float:
+	if not feint:
+		return entry_sweep
+	return lerpf(entry_sweep, FEINT_SWEEP, smoothstep(FEINT_ARM, FEINT_PEAK, progress()))
+
+
+## La mano ya está armada al retomar el mismo golpe.
+func preparation_pull() -> float:
+	var armed := smoothstep(0.0, 1.0, windup_progress())
+	return sin(PI * armed) * (1.0 - entry_sweep / FEINT_SWEEP)
+
+
+func feint_return() -> float:
+	return smoothstep(FEINT_PEAK, 1.0, progress()) if feint else 0.0
+
+
+## La pose y el barrido físico comparten la misma aceleración y punto de salida.
+func active_sweep() -> float:
+	var p := progress()
+	var lateral := Catalog.travel_sign(cut) != 0
+	if kind == Catalog.Kind.KICK:
+		return smoothstep(0.0, 0.88, p) if lateral else 1.0 - pow(1.0 - p, 1.55)
+	var t := smoothstep(0.0, 0.90, p) if lateral else 1.0 - pow(1.0 - p, 1.45)
+	return lerpf(entry_sweep, 1.0, t)
 
 
 ## Alarga la recuperación (rebote al ser bloqueado).

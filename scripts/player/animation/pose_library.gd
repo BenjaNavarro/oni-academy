@@ -71,6 +71,8 @@ static func install(animation_player: AnimationPlayer, animation_tree: Animation
 			runtime_library.remove_animation(clip_name)
 		runtime_library.add_animation(clip_name, RUNNING_BACKWARDS_POSES.get_animation(clip_name))
 	for clip_name in DIAGONAL_POSES.get_animation_list():
+		if runtime_library.has_animation(clip_name):
+			runtime_library.remove_animation(clip_name)
 		runtime_library.add_animation(clip_name, DIAGONAL_POSES.get_animation(clip_name))
 	runtime_library.add_animation("hard_landing", HARD_LANDING_POSES.get_animation("hard_landing"))
 	for clip_name in GET_UP_POSES.get_animation_list():

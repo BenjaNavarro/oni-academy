@@ -2,6 +2,7 @@ extends RefCounted
 ## Impulso y recuperación por personaje. Player decide admisión, costo y cancelaciones.
 
 const DIRECTIONS := {
+	&"move_forward": Vector3.FORWARD,
 	&"move_left": Vector3.LEFT,
 	&"move_right": Vector3.RIGHT,
 	&"move_back": Vector3.BACK,
@@ -15,6 +16,14 @@ var recovery_left := 0.0
 var dodging: bool:
 	get:
 		return active and action != &""
+var _step_duration := 0.0
+var _step_vector := Vector3.ZERO
+var stepping: bool:
+	get:
+		return dodging and _step_duration > 0.0
+var step_phase: float:
+	get:
+		return 1.0 - timer / _step_duration if stepping else 0.0
 
 func tick(delta: float) -> bool:
 	cooldown = maxf(0.0, cooldown - delta)
@@ -25,7 +34,23 @@ func tick(delta: float) -> bool:
 func elapse_impulse(delta: float) -> void:
 	timer = maxf(0.0, timer - delta)
 
+## Paso con la guardia alta o el arma encarada. El cuerpo queda en el suelo
+## y la dirección se fija al despegar el primer pie.
+func start_step(next_action: StringName, direction: Vector3, distance: float, duration: float) -> void:
+	action = next_action
+	active = true
+	timer = duration
+	_step_duration = duration
+	_step_vector = direction.slide(Vector3.UP).normalized() * distance
+
+## Integrar el tramo exacto de la curva, incluido el último paso de física.
+func step_velocity(delta: float) -> Vector3:
+	var before := smoothstep(0.0, 1.0, step_phase)
+	var after := smoothstep(0.0, 1.0, step_phase + delta / _step_duration)
+	return _step_vector * ((after - before) / delta)
+
 func start_dodge(next_action: StringName, basis: Basis, gravity: Vector3, speed: float, duration: float, delta: float) -> Vector3:
+	_step_duration = 0.0
 	var direction: Vector3 = basis * DIRECTIONS[next_action]
 	var velocity := direction.slide(Vector3.UP).normalized() * speed
 	velocity.y = maxf(-gravity.y, 0.0) * maxf(duration - delta, 0.0) * 0.5

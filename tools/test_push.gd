@@ -17,6 +17,9 @@ func _run() -> void:
 	await _map_ground()
 	await _climb_on_top()
 	await _hands_sides()
+	await _grab_and_pull()
+	await _grab_push_and_turn()
+	await _grab_needs_reach()
 	stage.free()
 	await process_frame
 	print("Empuje. Comprobaciones: ", checks, ". Fallos: ", failures)
@@ -40,11 +43,22 @@ func _straight_push() -> void:
 	key(KEY_W, true)
 	var top_speed := 0.0
 	var pushing_frames := 0
+	var slowest := INF
+	var drift := 0.0
+	var last_z: float = player.global_position.z
 	for f in 120:
 		await physics_frame
 		top_speed = maxf(top_speed, Vector2(crate.linear_velocity.x, crate.linear_velocity.z).length())
 		if player.is_pushing:
 			pushing_frames += 1
+		if f >= 40:
+			# Paso del personaje en este cuadro: antes caía a cero cada pocos cuadros.
+			slowest = minf(slowest, (last_z - player.global_position.z) * 60.0)
+			var face_z: float = crate.global_position.z + crate.size.z * 0.5
+			drift = maxf(drift, absf(player._push.contact.z - face_z))
+		last_z = player.global_position.z
+	check(slowest > 1.2, "Empuja sin tartamudear (paso mínimo %.2f m/s)" % slowest)
+	check(drift < 0.05, "El apoyo de las manos sigue a la cara (%.3f m)" % drift)
 	var moved := start_z - crate.global_position.z
 	check(pushing_frames > 90, "Caminar contra el contenedor lo empuja (%d cuadros)" % pushing_frames)
 	check(moved > 1.5, "El contenedor avanza (%.2f m en 2 s)" % moved)
@@ -57,7 +71,7 @@ func _straight_push() -> void:
 	var hand: Vector3 = player._push_pose.hand_target(1)
 	check(absf((hand - player._push.contact).dot(player._push.normal)) < 0.05, "Las manos van sobre la cara empujada")
 	key(KEY_W, false)
-	await frames(60)
+	await frames(75)
 	var resting := Vector2(crate.linear_velocity.x, crate.linear_velocity.z).length()
 	check(resting < 0.1, "Al soltar, el contenedor frena solo (%.2f m/s)" % resting)
 	check(not player.is_pushing and player._push_pose.weight < 0.01, "Suelta las manos al dejar de empujar")
@@ -155,3 +169,101 @@ func _hands_sides() -> void:
 	check(sides.size() == 2 and sides[0] < -0.1 and sides[1] > 0.1, "Las manos no se cruzan (izq. %.2f, der. %.2f m)" % [sides[0], sides[1]])
 	var hand: Vector3 = player._push_pose.hand_target(1)
 	check(player.to_local(hand).x > 0.1, "La mano derecha apunta al lado derecho de la cara")
+
+
+## Mano en el hueso de cada mano, medida en el paso del esqueleto.
+func _hands_on_grip() -> float:
+	var rig: Skeleton3D = player._push_pose._rig
+	var worst := [INF]
+	var sample := func():
+		worst[0] = 0.0
+		for i in 2:
+			var at: Vector3 = rig.to_global(rig.get_bone_global_pose(player._push_pose._hands[i]).origin)
+			worst[0] = maxf(worst[0], at.distance_to(player._push.grip_points[i]))
+	player._push_pose.modification_processed.connect(sample, CONNECT_ONE_SHOT)
+	await frames(2)
+	return worst[0]
+
+
+## F frente a la barra la agarra; S tira del contenedor hacia atrás; F suelta.
+func _grab_and_pull() -> void:
+	await _setup()
+	tap(KEY_1)
+	await frames(5)
+	var start := crate.global_position
+	var stamina_before: float = player.stamina
+	tap(KEY_F)
+	await frames(20)
+	check(player._push.grabbing, "F frente a la barra la agarra")
+	check(player._weapons.equipped == &"unarmed" or player._weapons.switching, "Agarrar guarda el arma")
+	check(player.held_object == null, "Agarrar no recoge el contenedor")
+	var gap := await _hands_on_grip()
+	check(gap < 0.08, "Las manos rodean la barra (%.3f m)" % gap)
+	key(KEY_S, true)
+	await frames(120)
+	var pulled := crate.global_position.z - start.z
+	check(player._push.grabbing, "Sigue agarrado al tirar")
+	check(pulled > 1.2, "S tira del contenedor (%.2f m en 2 s)" % pulled)
+	check(absf(crate.rotation.y) < 0.05, "Tirando por el centro va recto (%.3f rad)" % crate.rotation.y)
+	var to_bar: Vector3 = player._push.contact - player.global_position
+	to_bar.y = 0.0
+	check(absf(to_bar.length() - player._push._grip_length) < 0.1, "Mantiene la distancia a la barra (%.2f m)" % to_bar.length())
+	check(player._push_pose._lean < 0.0, "Al tirar se inclina hacia atrás (%.2f)" % player._push_pose._lean)
+	check(player.stamina < stamina_before, "Tirar gasta estamina")
+	gap = await _hands_on_grip()
+	check(gap < 0.08, "Las manos siguen en la barra al tirar (%.3f m)" % gap)
+	key(KEY_S, false)
+	tap(KEY_F)
+	await frames(90)
+	check(not player._push.active and player._push_pose.weight < 0.01, "F suelta la barra")
+	var rest := crate.global_position
+	key(KEY_S, true)
+	await frames(30)
+	key(KEY_S, false)
+	check(crate.global_position.distance_to(rest) < 0.05, "Suelto, alejarse no lo arrastra")
+
+
+## Agarrado, W lo empuja y caminar de lado lo hace girar.
+func _grab_push_and_turn() -> void:
+	await _setup()
+	tap(KEY_F)
+	await frames(10)
+	var start := crate.global_position.z
+	key(KEY_W, true)
+	var slowest := INF
+	var last: float = player.global_position.z
+	for f in 60:
+		await physics_frame
+		if f >= 20:
+			slowest = minf(slowest, (last - player.global_position.z) * 60.0)
+		last = player.global_position.z
+	key(KEY_W, false)
+	check(player._push.grabbing and start - crate.global_position.z > 0.5, "Agarrado, W lo empuja (%.2f m)" % (start - crate.global_position.z))
+	check(slowest > 1.2, "Agarrado, empuja sin tartamudear (paso mínimo %.2f m/s)" % slowest)
+	var yaw := crate.rotation.y
+	key(KEY_D, true)
+	await frames(60)
+	key(KEY_D, false)
+	check(player._push.grabbing, "Sigue agarrado al ir de lado")
+	check(absf(crate.rotation.y - yaw) > 0.1, "De lado lo hace girar (%.2f rad)" % absf(crate.rotation.y - yaw))
+	# Saltar suelta el asa.
+	key(KEY_SPACE, true)
+	await frames(8)
+	key(KEY_SPACE, false)
+	check(not player._push.grabbing, "Saltar suelta el asa")
+
+
+func _grab_needs_reach() -> void:
+	await _setup()
+	player.global_position.z += 1.0
+	await frames(5)
+	tap(KEY_F)
+	await frames(10)
+	check(not player._push.grabbing, "Lejos de la barra, F no agarra")
+	# De espaldas tampoco.
+	player.global_position.z -= 1.0
+	player.rotation.y = PI
+	await frames(5)
+	tap(KEY_F)
+	await frames(10)
+	check(not player._push.grabbing, "De espaldas a la barra, F no agarra")

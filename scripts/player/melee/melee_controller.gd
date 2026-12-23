@@ -2,7 +2,7 @@ extends RefCounted
 ## Combate cuerpo a cuerpo de un personaje, con manos, pies y varas.
 ##
 ## - bow: cambia el hombro adelantado y el lado de la cámara.
-## - attack: puñetazo direccional. Soltar durante la preparación es un amague.
+## - attack: puñetazo o vara direccional. Soltar durante la preparación amaga.
 ## - kick: patada direccional, con las mismas direcciones que el puñetazo.
 ## - block-aim: guardia. Al pulsarla desvía (parry); mantenida, bloquea.
 ##
@@ -12,7 +12,9 @@ extends RefCounted
 const Audio = preload("res://scripts/player/melee/melee_audio.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
+const StaffFootwork = preload("res://scripts/player/melee/staff_footwork.gd")
 const Guard = preload("res://scripts/player/melee/melee_guard.gd")
+const CharacterStats = preload("res://scripts/stats/character_stats.gd")
 const PosturePool = preload("res://scripts/stats/posture_pool.gd")
 const STAIR_RAMP_LAYER := preload("res://scripts/stairs.gd").RAMP_LAYER
 
@@ -29,7 +31,6 @@ const COMBAT_LINGER := 2.0
 ## Una única entrada anticipada. No cuesta estamina hasta iniciar el golpe.
 const BUFFER_TIME := 0.38
 const FEINT_REFUND := 0.7
-const PARRY_STAMINA := 3.0
 ## Tras un desvío el siguiente golpe prepara más rápido y pega más fuerte.
 const RIPOSTE_TIME := 0.7
 const RIPOSTE_WINDUP := 0.6
@@ -57,12 +58,13 @@ const ROD_SAMPLES := 52
 ## Lo que el controlador necesita del personaje que lo usa.
 class Context extends RefCounted:
 	var body: CharacterBody3D
+	var stats: CharacterStats
 	## Transformación global de la empuñadura en la fase activa.
 	var rod_grip: Callable
 	var posture: PosturePool
 	## (costo: float, accion: StringName) -> bool
 	var spend_stamina: Callable
-	## (cantidad: float) -> void
+	## (cantidad: float, accion: StringName) -> void
 	var refund_stamina: Callable
 	## (trauma: float) -> void
 	var take_damage: Callable
@@ -94,6 +96,7 @@ var lead_blend := 1.0
 ## 0 relajado, 1 en postura de combate.
 var readiness := 0.0
 var strike := Strike.new()
+var staff_step := StaffFootwork.new()
 var guard := Guard.new()
 var stagger_left := 0.0
 var riposte_left := 0.0
@@ -120,6 +123,7 @@ var _alternate := 0
 var _buffered_kind := -1
 var _buffer_left := 0.0
 var _buffered_cut := 0
+var _buffered_move := Vector2.ZERO
 var _buffered_low := false
 var _lunge_total := 0.0
 var _sweep_shape := SphereShape3D.new()
@@ -142,11 +146,11 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 			_swap_shoulder()
 		&"block-aim":
 			_buffered_kind = -1
-			_feint_punch()
-			var can_parry: bool = _free and not is_busy and guard.lockout_left <= 0.0 \
-				and _ctx.spend_stamina.call(PARRY_STAMINA, &"melee_block")
-			guard.press(can_parry)
-			guard.tick(0.0, _free and not is_busy)
+			_feint_attack()
+			# Solo se cobra estamina al absorber un impacto en receive().
+			var allowed := _free and not is_busy
+			guard.press(allowed)
+			guard.tick(0.0, allowed)
 		&"attack":
 			_request(kind, move, running)
 		&"kick":
@@ -159,18 +163,18 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 func release(action: StringName) -> void:
 	match action:
 		&"attack":
-			if _buffered_kind == Catalog.Kind.PUNCH:
-				# El siguiente puño aún no empezó. Retirarlo no cuesta estamina.
+			if _buffered_kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON, Catalog.Kind.STAFF]:
+				# El siguiente ataque aún no empezó. Retirarlo no cuesta estamina.
 				_buffered_kind = -1
 			else:
-				_feint_punch()
+				_feint_attack()
 		&"block-aim":
 			guard.release()
 
 
-func _feint_punch() -> void:
-	if strike.feint_punch():
-		_ctx.refund_stamina.call(float(strike.tech.stamina) * FEINT_REFUND)
+func _feint_attack() -> void:
+	if strike.try_feint():
+		_ctx.refund_stamina.call(float(strike.tech.stamina) * FEINT_REFUND, strike.tech.action_id)
 		feinted.emit()
 
 
@@ -191,36 +195,37 @@ func _request(kind: int, move: Vector2, running: bool) -> void:
 	var low := _crouched and not airborne
 	var cut := Catalog.directed_cut(kind, move, running and not airborne, lead_side, low)
 	if strike.is_busy():
-		if airborne or strike.feint or bool(strike.tech.aerial):
+		if airborne or bool(strike.tech.aerial):
 			return
 		_buffered_kind = kind
 		_buffered_cut = cut
+		_buffered_move = move
 		_buffered_low = low
 		_buffer_left = BUFFER_TIME
 		return
-	_start(kind, cut, low, airborne)
+	_start(kind, cut, low, move, airborne)
 
 
-func _start(kind: int, cut: int, low: bool, aerial := false) -> void:
+func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false) -> void:
 	_buffered_kind = -1
-	var tech := Catalog.technique(kind, cut, low, aerial)
+	var tech := Catalog.technique(kind, cut, low, aerial, _ctx.stats)
 	var rod := kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
 	var action_id: StringName = &"melee_punch" if kind == Catalog.Kind.PUNCH else &"melee_kick"
 	if rod:
 		action_id = &"melee_weapon"
 	if not _ctx.spend_stamina.call(float(tech.stamina), action_id):
 		return
+	tech["action_id"] = action_id
 	if _combat_time <= 0.0:
 		_alternate = 0
 	var side := lead_side if rod else Catalog.limb_side(kind, cut, lead_side, _alternate)
-	if kind == Catalog.Kind.PUNCH and Catalog.travel_sign(cut) == 0:
-		_alternate = 1 - _alternate
 	tech["riposte"] = riposte_left > 0.0
 	riposte_left = 0.0
 	_air_used = aerial
 	guard.active = false
 	guard.parry_left = 0.0
 	strike.begin(kind, cut, side, tech, RIPOSTE_WINDUP if tech.riposte else 1.0)
+	staff_step.begin(strike, move)
 	_combat_time = COMBAT_LINGER
 	strike_started.emit(kind, cut)
 
@@ -264,9 +269,11 @@ func tick(delta: float) -> void:
 			return
 		# El contacto adelanta la siguiente oportunidad, sin contar golpes.
 		var threshold := 0.56 if strike.hit_targets.is_empty() else 0.19
+		if strike.feint:
+			threshold = Strike.FEINT_LINK
 		if strike.progress() < threshold:
 			return
-	_start(_buffered_kind, _buffered_cut, _buffered_low)
+	_start(_buffered_kind, _buffered_cut, _buffered_low, _buffered_move)
 
 
 func _tick_stance(delta: float) -> void:
@@ -281,13 +288,16 @@ func _tick_strike(delta: float) -> void:
 	if event == Strike.Event.STARTED_ACTIVE:
 		_begin_active()
 	if strike.phase == Strike.Phase.ACTIVE:
-		_sweep(strike.progress())
+		_sweep(strike.active_sweep())
 	elif was_active and strike.phase == Strike.Phase.RECOVER:
 		_sweep(1.0)
 
 
 func _begin_active() -> void:
-	_swept_to = 0.0
+	# Un amague conserva la mano para poder completar el mismo directo.
+	if strike.kind == Catalog.Kind.PUNCH and Catalog.travel_sign(strike.cut) == 0:
+		_alternate = 1 - _alternate
+	_swept_to = strike.entry_sweep
 	Audio.swing(_ctx.body, strike.kind)
 	var lunge_time := float(strike.tech["lunge_time"])
 	if lunge_time <= 0.0:
@@ -319,6 +329,7 @@ func speed_factor() -> float:
 
 func cancel_strike() -> void:
 	impact_left = 0.0
+	staff_step.stop()
 	strike.interrupt()
 	lunge_left = 0.0
 	lunge_velocity = Vector3.ZERO

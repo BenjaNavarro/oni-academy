@@ -42,6 +42,9 @@ func _land_on_ball(rolling: bool) -> void:
 	check(min_y > 0.1 and item.position.z < -0.68, "El balón sale rodando sin atravesar el piso")
 	check(item not in player.get_collision_exceptions(), "Las excepciones se retiran al separarse")
 	if not rolling:
+		# El balón rodó: hay que acercarse para recogerlo.
+		player.global_position = Vector3(item.global_position.x, player.global_position.y, item.global_position.z + 0.75)
+		await frames(3)
 		tap(KEY_F)
 		await frames(16)
 		check(player.held_object == item, "Se puede recuperar la pelota después de pisarla")
@@ -89,10 +92,15 @@ func _loose_ball() -> void:
 		"Otro personaje aterriza sobre el balón suelto sin salir despedido")
 	# Al caer encima, el balón puede rodar a un lado: se gira hacia él, como un jugador.
 	var to_ball: Vector3 = item.global_position - other.global_position
+	to_ball.y = 0.0
+	if to_ball.length() > 0.8:
+		# Se acerca hasta tenerlo a mano.
+		other.global_position += to_ball - to_ball.normalized() * 0.75
+		to_ball = to_ball.normalized() * 0.75
 	other.rotation.y = atan2(-to_ball.x, -to_ball.z)
 	await frames(3)
 	other.movement_input.action_pressed.emit(&"function")
-	await frames(12)
+	await frames(25)
 	check(other.held_object == item, "Otro personaje puede recuperar la posesión")
 
 

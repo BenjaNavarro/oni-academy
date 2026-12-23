@@ -394,6 +394,37 @@ func pose_beam(walk: bool, p: float) -> void:
 		solve_limb(side+"Arm", side+"ForeArm", side+"Hand", spread, Vector3(sign_x * 0.3, -0.55, -1))
 		palm(side, Vector3(sign_x, -0.18, 0.38))
 
+## Misma línea de apoyos que pose_beam, con la cadera baja, el torso adelante y pasos más cortos.
+func pose_beam_crouch(walk: bool, p: float) -> void:
+	reset_traversal_pose()
+	var swing := sin(TAU * p)
+	var sway := (0.030 if walk else 0.012) * swing
+	var bob := 0.014 * cos(TAU * 2.0 * p) if walk else 0.006 * swing
+	move_hips(Vector3(sway, 0.56 - bob, -0.13))
+	rotate_world("Spine", 24.0)
+	rotate_world("Spine1", 12.0)
+	rotate_world_axis("Spine1", Vector3.BACK, -sway * 110.0)
+	rotate_world("Neck", -14.0)
+	rotate_world("Head", -12.0)
+	for side in ["Left", "Right"]:
+		var sign_x := 1.0 if side == "Left" else -1.0
+		var phase := fposmod(p + (0.0 if side == "Left" else 0.5), 1.0)
+		var step := 0.13 * sign_x
+		var lift := 0.0
+		if walk:
+			step = Beam.CROUCH_STRIDE * (0.25 - phase)
+			if phase > 0.5:
+				var u := (phase - 0.5) * 2.0
+				step += Beam.CROUCH_STRIDE * smoothstep(0.0, 1.0, u)
+				lift = 0.075 * sin(PI * u) ** 2
+		var ankle := Vector3(sign_x * 0.042, 0.092 + lift, step - Beam.ANKLE_BIAS)
+		solve_limb(side+"UpLeg", side+"Leg", side+"Foot", ankle, Vector3(0.30 * sign_x, 0, 1))
+		rotate_world_axis(side+"Foot", Vector3.UP, -24.0 if side == "Left" else 7.0)
+		# Brazos abiertos y bajos, un poco por delante del pecho.
+		var spread := Vector3(sign_x * 0.60, 0.80 + sign_x * (swing * 0.085 + 0.03), 0.30 - 0.30 * step)
+		solve_limb(side+"Arm", side+"ForeArm", side+"Hand", spread, Vector3(sign_x * 0.4, -0.5, -1))
+		palm(side, Vector3(sign_x, -0.12, 0.45))
+
 # Apoyo lateral. En el marco del labio (+Z hacia el destino) los pies suben
 # antes de pasar la barra. El gesto de tracción parte de la pose de agarre.
 func pose_vault(kind: String, p: float) -> void:
@@ -464,25 +495,57 @@ func pose_vault(kind: String, p: float) -> void:
 		solve_limb(side+"Arm", side+"ForeArm", side+"Hand", hand - root_motion, pole)
 		palm(side, Vector3(0.12 * sx, 0, 1), contact * (1.0 - release))
 
+# Alargar la zancada evita una cadencia apurada a la misma velocidad.
+const TURNED_WALK_STRETCH := 1.12
+# En el paso lateral la cadera gira solo una parte y los pies cruzan de lado.
+const STRAFE_HIPS_YAW := 42.0
+const STRAFE_FOOT_YAW := 50.0
+
 # El rig mira a +Z y su izquierda es +X. Al retroceder se invierte la
 # zancada, por lo que también se invierte el giro que produce cada diagonal.
 func pose_diagonal(kind: String, t: float, duration: float):
 	var gait := kind.get_slice("_diagonal_", 0)
-	pose(gait, t, duration)
 	var yaw := 45.0 if kind.ends_with("_left") else -45.0
 	if gait.ends_with("_backwards"):
 		yaw = -yaw
-	# Girar también el vaivén de la pelvis para conservar la trayectoria de los apoyos.
+	pose_turned_gait(gait, t, duration, yaw, yaw, yaw, 0.50)
+
+func pose_strafe(kind: String, t: float, duration: float):
+	var side := 1.0 if kind.ends_with("_left") else -1.0
+	var gait := "running" if kind.begins_with("running") else "walking"
+	pose_turned_gait(gait, t, duration, side * 90.0, side * STRAFE_HIPS_YAW, side * STRAFE_FOOT_YAW, 0.70)
+
+# Gira el recorrido de los apoyos, la pelvis y las puntas por separado.
+# La trayectoria se toma del antepié para que no patine al levantar el talón.
+func pose_turned_gait(gait: String, t: float, duration: float, path_yaw: float, hips_yaw: float, foot_yaw: float, chest_unwind: float):
+	pose(gait, t, duration)
+	var stretch := TURNED_WALK_STRETCH if gait.begins_with("walking") else 1.0
+	var path := Quaternion(Vector3.UP, deg_to_rad(path_yaw))
+	var foot_turn := Quaternion(Vector3.UP, deg_to_rad(foot_yaw))
+	var ankles := {}
+	var rotations := {}
+	for side in ["Left", "Right"]:
+		var toe := world_pos(side + "ToeBase")
+		var ankle_offset := world_pos(side + "Foot") - toe
+		toe.z *= stretch
+		ankles[side] = path * toe + foot_turn * ankle_offset
+		rotations[side] = foot_turn * world_rotation(side + "Foot")
 	var hips := skeleton.find_bone("mixamorig_Hips")
-	var offset := world_pos("Hips").rotated(Vector3.UP, deg_to_rad(yaw))
+	var offset := path * world_pos("Hips")
+	# La zancada más abierta necesita la cadera algo más baja.
+	offset.y -= 0.025 if stretch > 1.0 else 0.0
 	skeleton.set_bone_pose_position(hips, skeleton.to_local(offset))
-	rotate_world_axis("Hips", Vector3.UP, yaw)
+	rotate_world_axis("Hips", Vector3.UP, hips_yaw)
 	# Los hombros acompañan parte del paso y la mirada sigue al frente.
-	rotate_world_axis("Spine", Vector3.UP, -yaw * 0.15)
-	rotate_world_axis("Spine1", Vector3.UP, -yaw * 0.20)
-	rotate_world_axis("Spine2", Vector3.UP, -yaw * 0.15)
-	rotate_world_axis("Neck", Vector3.UP, -yaw * 0.30)
-	rotate_world_axis("Head", Vector3.UP, -yaw * 0.20)
+	rotate_world_axis("Spine", Vector3.UP, -hips_yaw * chest_unwind * 0.3)
+	rotate_world_axis("Spine1", Vector3.UP, -hips_yaw * chest_unwind * 0.4)
+	rotate_world_axis("Spine2", Vector3.UP, -hips_yaw * chest_unwind * 0.3)
+	rotate_world_axis("Neck", Vector3.UP, -hips_yaw * (1.0 - chest_unwind) * 0.6)
+	rotate_world_axis("Head", Vector3.UP, -hips_yaw * (1.0 - chest_unwind) * 0.4)
+	var knee := Quaternion(Vector3.UP, deg_to_rad((hips_yaw + foot_yaw) * 0.5)) * Vector3.BACK
+	for side in ["Left", "Right"]:
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", ankles[side], knee)
+		set_world_rotation(side + "Foot", rotations[side])
 
 const MOVING_CHARGE_BASE_GAITS := {
 	"jump_charge_walk": "walking",
@@ -577,7 +640,8 @@ func pose_ledge_reach(t: float, duration: float) -> void:
 func pose_dodge(kind: String, p: float) -> void:
 	# En el rig, +X es la izquierda del personaje y +Z es su frente.
 	var back := kind == "dodge_back"
-	var lateral := 0.0 if back else (1.0 if kind == "dodge_left" else -1.0)
+	var forward := kind == "dodge_forward"
+	var lateral := 0.0 if back or forward else (1.0 if kind == "dodge_left" else -1.0)
 	var push := 1.0 - smoothstep(0.0, 0.48, p)
 	var flight := sin(PI * p)
 	var land := smoothstep(0.60, 1.0, p)
@@ -586,13 +650,16 @@ func pose_dodge(kind: String, p: float) -> void:
 	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * offset)
 	var bank := lateral * (-20.0 * push - 12.0 * flight + 9.0 * land)
 	var pitch := (-12.0 * push + 15.0 * land) if back else 12.0
+	if forward:
+		# Se impulsa inclinado hacia delante y se endereza al recibir el peso.
+		pitch = 24.0 * push + 14.0 * flight - 4.0 * land
 	rotate_world("Spine", pitch)
 	rotate_world_axis("Spine", Vector3.BACK, bank)
 	rotate_world_axis("Neck", Vector3.BACK, -0.8 * bank)
 	rotate_world("Neck", -0.75 * pitch)
 	for side in ["Left", "Right"]:
 		var sx := 1.0 if side == "Left" else -1.0
-		var lead: bool = side == "Right" if back else sx == lateral
+		var lead: bool = side == "Right" if back or forward else sx == lateral
 		var reach := (0.12 + 0.28 * smoothstep(0.05, 0.78, p)) if lead else (0.32 - 0.18 * land)
 		var lift := 0.18 * flight * (1.0 - p) if lead else 0.16 * flight * p
 		var foot := Vector3(sx * reach, BOUND_FLOOR + lift, 0.13 if lead else -0.12)
@@ -601,6 +668,11 @@ func pose_dodge(kind: String, p: float) -> void:
 			foot.x = sx * 0.16
 			foot.z = -reach if lead else reach
 			arm = Vector3(sx * 0.13, -0.23 + 0.16 * flight, 0.34 if lead else 0.18)
+		elif forward:
+			# El pie derecho se adelanta a recibir; el izquierdo empuja desde atrás.
+			foot.x = sx * 0.14
+			foot.z = reach if lead else -reach
+			arm = Vector3(sx * 0.14, -0.26 + 0.12 * flight, -0.16 if lead else 0.26)
 		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3(sx * 0.24, 0.0, 1.0))
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", world_pos(side + "Arm") + arm, Vector3(sx * 0.45, -0.6, -0.7))
 
@@ -1052,11 +1124,17 @@ func pose(kind: String, t: float, duration: float):
 	if kind.contains("_diagonal_"):
 		pose_diagonal(kind, t, duration)
 		return
+	if kind.trim_prefix("running_") in ["strafe_left", "strafe_right"]:
+		pose_strafe(kind, t, duration)
+		return
 	if kind == "hard_landing":
 		pose_hard_landing(t, duration)
 		return
 	if kind.begins_with("wall_jump_"):
 		pose_wall_jump(kind, t, duration)
+		return
+	if kind.begins_with("beam_crouch_"):
+		pose_beam_crouch(kind == "beam_crouch_walk", t / duration)
 		return
 	if kind.begins_with("beam_"):
 		pose_beam(kind == "beam_walk", t / duration)
@@ -1392,11 +1470,11 @@ func build():
 	if boxes_only:
 		kinds = ["vault_box_step", "vault_box_hurdle", "vault_box_mid", "vault_box_low", "vault_box_fence"]
 	elif traversal_only:
-		kinds = ["vault_hurdle", "vault_low", "vault_fence", "vault_hang", "beam_idle", "beam_walk"]
+		kinds = ["vault_hurdle", "vault_low", "vault_fence", "vault_hang", "beam_idle", "beam_walk", "beam_crouch_idle", "beam_crouch_walk"]
 	elif args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
 	elif dodge_only:
-		kinds = ["dodge_left", "dodge_right", "dodge_back"]
+		kinds = ["dodge_left", "dodge_right", "dodge_back", "dodge_forward"]
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
 	elif get_up_only:
@@ -1411,6 +1489,7 @@ func build():
 		for gait in ["walking", "running", "walking_backwards", "running_backwards"]:
 			kinds.append(gait + "_diagonal_left")
 			kinds.append(gait + "_diagonal_right")
+		kinds.append_array(["strafe_left", "strafe_right", "running_strafe_left", "running_strafe_right"])
 	elif running_backwards_only:
 		kinds = ["running_backwards"]
 	elif running_jump_only:
@@ -1434,7 +1513,7 @@ func build():
 	elif crouch_only:
 		kinds = ["crouched", "crouch_kneel", "crouch_walk", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right"]
 	else:
-		kinds = ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "strafe_left", "strafe_right", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]
+		kinds = ["crouched", "crouch_walk", "jump", "fall", "dash", "jedi_sprint", "walking_backwards", "crouch_walk_backwards", "crouch_strafe_left", "crouch_strafe_right", "jump_charge"]
 	for kind in kinds:
 		if roll_only:
 			# Restablecer el esqueleto antes de cada rodada tras mezclar la pose de salida.
@@ -1448,7 +1527,7 @@ func build():
 		if boxes_only:
 			clip.length = {"vault_box_step": 0.68, "vault_box_hurdle": 0.74, "vault_box_mid": 0.80, "vault_box_low": 0.86, "vault_box_fence": 0.96}[kind]
 		elif traversal_only:
-			clip.length = {"vault_hurdle": 0.70, "vault_low": 0.78, "vault_fence": 0.88, "vault_hang": 1.18, "beam_idle": 2.65, "beam_walk": 1.0}[kind]
+			clip.length = {"vault_hurdle": 0.70, "vault_low": 0.78, "vault_fence": 0.88, "vault_hang": 1.18, "beam_idle": 2.65, "beam_walk": 1.0, "beam_crouch_idle": 2.65, "beam_crouch_walk": 1.0}[kind]
 		elif dodge_only:
 			clip.length = 0.30
 		elif get_up_only:
@@ -1468,15 +1547,15 @@ func build():
 		elif air_flip:
 			clip.length = 0.50
 		elif diagonal_only:
-			# Recorrido de los apoyos por ciclo: 1,65 m al caminar y 2,60 m al correr.
+			# Recorrido de los apoyos por ciclo: 1,85 m al caminar y 2,60 m al correr.
 			# A 2,5 y 5 m/s respectivamente, el pie plantado queda sobre el suelo.
-			clip.length = 0.52 if kind.begins_with("running") else 0.66
+			clip.length = 0.52 if kind.begins_with("running") else 0.66 * TURNED_WALK_STRETCH
 		elif kind in ["crouch_run", "crouch_run_backwards", "crouch_run_no_slide", "jump_charge_run", "running_backwards", "jump_charge_run_backwards"]:
 			clip.length = player.get_animation("running").length
 		elif kind == "jump_charge_walk":
 			clip.length = player.get_animation("walking").length
 		else:
-			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "strafe_left": 1.0, "strafe_right": 1.0, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 1.0, "jump_charge_strafe_right": 1.0, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1, "ledge_reach": 0.32}[kind]
+			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 0.66 * TURNED_WALK_STRETCH, "jump_charge_strafe_right": 0.66 * TURNED_WALK_STRETCH, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1, "ledge_reach": 0.32}[kind]
 		clip.loop_mode = Animation.LOOP_NONE if kind.begins_with("vault_") or get_up_only or dodge_only or wall_jump or air_flip or kind.begins_with("roll_") or kind in ["hard_landing", "jump", "crouch_jump", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)

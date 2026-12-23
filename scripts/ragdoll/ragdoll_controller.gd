@@ -93,6 +93,29 @@ func body_for(bone_name: String) -> RigidBody3D:
 	return null
 
 
+func bodies() -> Array[RigidBody3D]:
+	var result: Array[RigidBody3D] = []
+	for entry in _entries:
+		result.append(entry["body"])
+	return result
+
+
+func total_mass() -> float:
+	var mass := 0.0
+	for entry in _entries:
+		mass += (entry["body"] as RigidBody3D).mass
+	return mass
+
+
+## Velocidad del centro de masas (m/s).
+func center_velocity() -> Vector3:
+	var total := Vector3.ZERO
+	for entry in _entries:
+		var body: RigidBody3D = entry["body"]
+		total += body.linear_velocity * body.mass
+	return total / maxf(total_mass(), 0.001)
+
+
 ## Velocidad media de los cuerpos, ponderada por su masa (m/s).
 func average_speed() -> float:
 	var total := 0.0

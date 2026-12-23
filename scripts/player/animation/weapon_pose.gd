@@ -3,9 +3,15 @@ extends SkeletonModifier3D
 ## Se resuelven después de la locomoción, sin reemplazar las piernas.
 
 const ArmIK = preload("res://scripts/player/animation/arm_ik.gd")
+const RodPose = preload("res://scripts/player/animation/rod_pose.gd")
 const Model = preload("res://scripts/player/weapons/weapon_model.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
+
+const STAFF_GUARD_TIME := 0.20
+const STAFF_ELEVATION := deg_to_rad(64.0)
+const STAFF_TILT := deg_to_rad(13.0)
+const STAFF_GRIP_SLIDE := 0.05
 
 var model := Model.new()
 var weapon: StringName = &"unarmed"
@@ -14,7 +20,15 @@ var aim := 0.0
 var recoil := 0.0
 var reload_blend := 0.0
 var block := 0.0
+## La vara larga se eleva por delante del cuerpo. El mismo peso mueve el
+## agarre, los codos, el tronco y los apoyos al entrar y salir del bloqueo.
+var staff_low := 0.0
+var staff_side := 1.0
+var staff_guard: float:
+	get:
+		return smoothstep(0.0, 1.0, block) * (1.0 - staff_low) if weapon == &"staff" else 0.0
 var rod_plane := Plane()
+var rod_pose: RodPose
 var aim_point := Vector3.FORWARD * 100
 ## 0 = agarre con IK; 1 = el arma acompaña la mano animada (rodadas, giros, trepadas).
 var loose := 0.0
@@ -33,6 +47,21 @@ var mount_of := Callable()
 const REACH_PART := 0.35
 ## La segunda mano se suma al final del gesto.
 const SUPPORT_FROM := 0.85
+## Postura tumbada en curso (clip sin "_crawl"), o vacía. El tronco ya está orientado
+## por la animación; aquí cambian el agarre, los codos y la distancia al suelo.
+var lying: StringName = &""
+## Dónde queda el arma respecto del centro de los hombros: [pistola, arma larga].
+## Boca arriba pasa por encima del vientre y las rodillas.
+const LYING_OFFSETS := {
+	&"prone": [Vector3(0.07, 0.03, -0.52), Vector3(0.15, 0.03, -0.27)],
+	&"prone_side_left": [Vector3(0.0, 0.05, -0.48), Vector3(0.0, 0.05, -0.27)],
+	&"prone_side_right": [Vector3(0.0, 0.05, -0.48), Vector3(0.0, 0.05, -0.27)],
+	&"prone_supine": [Vector3(0.05, 0.31, -0.42), Vector3(0.10, 0.31, -0.24)],
+}
+const LYING_RESPONSE := 14.0
+## Altura mínima (m) de muñecas, codos y boca del arma sobre el suelo.
+const FLOOR_CLEARANCE := 0.06
+var _lying_offset := Vector3.ZERO
 var _body: CharacterBody3D
 var _rig: Skeleton3D
 var _shoulders: Array[int] = []
@@ -41,6 +70,7 @@ var _fingers := [[], []]
 var _strike: Strike
 var _swing_from := Transform3D.IDENTITY
 var _use_swing_from := false
+var _last_chest := Vector3.ZERO
 
 
 func setup(body: CharacterBody3D, rig: Skeleton3D, strike: Strike) -> void:
@@ -62,6 +92,8 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, strike: Strike) -> void:
 
 
 func set_drawn(drawn: bool) -> void:
+	if not drawn:
+		_last_chest = Vector3.ZERO
 	if drawn and not active:
 		# Al desenfundar durante una maniobra, aparecer directamente en la mano.
 		loose = 1.0 if loose_target else 0.0
@@ -106,6 +138,8 @@ func firearm_grip() -> Transform3D:
 	var offset := Vector3(0.13, -0.075, -0.24) if rifle else Vector3(0.19, -0.14, -0.39)
 	var raised := Vector3(0.118, 0.036, -0.248) if rifle else Vector3(0.108, 0.068, -0.608)
 	offset = offset.lerp(raised, aim)
+	if lying != &"":
+		offset = _lying_offset
 	offset.x *= side
 	offset.z += recoil * (0.063 if rifle else 0.04) + 0.09 * reload_blend
 	offset.y -= 0.11 * reload_blend
@@ -115,19 +149,97 @@ func firearm_grip() -> Transform3D:
 	var orientation := Basis.looking_at(direction, Vector3.UP) if direction.z < -0.01 else lift
 	orientation *= Basis(Vector3.RIGHT, recoil * (0.11 if rifle else 0.22) + 0.44 * reload_blend)
 	orientation *= Basis(Vector3.BACK, side * 0.55 * reload_blend)
+	if lying != &"":
+		return _above_floor(_fit(_above_floor(Transform3D(orientation, center))))
 	return _fit(Transform3D(orientation, center))
+
+
+## Al mirar hacia abajo, levantar el arma entera en vez de hundirla en el suelo.
+func _above_floor(grip: Transform3D) -> Transform3D:
+	var low := minf((grip * model.muzzle).y, (grip * _wrist(true)).y)
+	if not _one_handed():
+		low = minf(low, (grip * _wrist(false)).y)
+	grip.origin.y += maxf(0.0, FLOOR_CLEARANCE - low)
+	return grip
+
+
+func set_lying(clip: StringName, delta: float) -> void:
+	if clip != &"" and LYING_OFFSETS.has(clip):
+		var target: Vector3 = LYING_OFFSETS[clip][1 if weapon == &"rifle" else 0]
+		_lying_offset = target if lying == &"" else _lying_offset.lerp(target, 1.0 - exp(-LYING_RESPONSE * delta))
+	lying = clip
+
+
+## Tumbado, el codo conserva el lado que le da la animación (apoyado hacia fuera o
+## recogido de costado) y solo se levanta lo justo para no entrar en el suelo.
+static func lying_pole(rig: Skeleton3D, body: Node3D, hand: int, goal: Vector3) -> Vector3:
+	var elbow := rig.get_bone_parent(hand)
+	var shoulder := rig.get_bone_global_pose(rig.get_bone_parent(elbow)).origin
+	var joint := rig.get_bone_global_pose(elbow).origin
+	var pole := joint - shoulder
+	var a := shoulder.distance_to(joint)
+	var b := joint.distance_to(rig.get_bone_global_pose(hand).origin)
+	var axis := shoulder.direction_to(goal)
+	var d := clampf(shoulder.distance_to(goal), absf(a - b) + 0.001, a + b - 0.001)
+	var along := (a * a - b * b + d * d) / (2.0 * d)
+	var bend := sqrt(maxf(0.0, a * a - along * along))
+	var up := (rig.global_basis.inverse() * Vector3.UP).normalized()
+	var to_body := body.global_transform.affine_inverse() * rig.global_transform
+	for step in 9:
+		var candidate := pole.normalized().lerp(up, step / 8.0)
+		var bent := shoulder + axis * along + candidate.slide(axis).normalized() * bend
+		if (to_body * bent).y >= FLOOR_CLEARANCE:
+			return candidate
+	return up
 
 
 func _rod_position(offset: Vector3, yaw: float, pitch: float, roll := 0.0) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.FORWARD, roll), offset)
 
 
+## Manos junto a la cintura, punta hacia arriba y ligeramente hacia el lado
+## de la mano principal. Inclinar en el plano frontal evita torcer las muñecas.
+func _staff_guard_grip() -> Transform3D:
+	var orientation := Basis(Vector3.FORWARD, staff_side * STAFF_TILT) * Basis(Vector3.RIGHT, STAFF_ELEVATION)
+	return Transform3D(orientation, Vector3(staff_side * 0.085, -0.465, -0.305))
+
+
 ## Si la vara ya estaba visible, el siguiente gesto parte de su posición actual.
-func begin_swing(kind: int, _cut: int) -> void:
-	_use_swing_from = gripping() and kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+func begin_swing(_kind: int, _cut: int) -> void:
+	_use_swing_from = gripping() and not _last_chest.is_zero_approx() and weapon in [&"baton", &"staff"]
 	if _use_swing_from:
 		_swing_from = model.transform
-		_swing_from.origin -= chest()
+		# Fuera del modificador el esqueleto ya ha vuelto a la locomoción.
+		_swing_from.origin -= _last_chest
+
+
+## La mano se recoge junto a las costillas, con la punta ya mirando al frente.
+## La vara larga reserva sitio para el brazo de apoyo. Tanto el contacto como
+## el amague recorren esta misma línea, en coordenadas relativas al pecho.
+func _thrust_grip(sweep: float, long: bool, dip: float, recoil_weight: float) -> Transform3D:
+	var t := clampf(sweep / Strike.THRUST_REACH, 0.0, 1.0)
+	var push := lerpf(t, smoothstep(0.0, 1.0, t), 0.55)
+	var drawn := Vector3(side * 0.275, -0.32, 0.14)
+	var extended := Vector3(side * 0.09, -0.185, -0.29) if long else Vector3(side * 0.145, -0.165, -0.59)
+	var hand := drawn.lerp(extended, push)
+	hand.y -= dip * 0.05
+	var yaw := side * lerpf(0.19 if long else 0.24, 0.06, push)
+	var pitch := lerpf(0.09, 0.015, push) + 0.26 * recoil_weight
+	return _rod_position(hand, yaw, pitch)
+
+
+func _cut_grip(sweep: float, long: bool, dip: float, travel: float, vertical: float) -> Transform3D:
+	var t := 2.0 * sweep - 1.0
+	var lateral := travel * t
+	var extension := sin(PI * clampf(sweep, 0.0, 1.0))
+	var forward := 0.265 + extension * (0.052 if long else 0.19)
+	var hand := Vector3(side * 0.046 + lateral * (0.08 if long else 0.205),
+		-0.12 + vertical * t * 0.22 - dip * 0.06, -forward)
+	var pitch := vertical * t * (1.12 if travel == 0.0 else 0.82)
+	if vertical == 0.0:
+		pitch = -0.16 * t
+	var roll := (travel * 0.34 if travel != 0.0 else side * 0.16) * extension
+	return _rod_position(hand, -lateral * 1.19, pitch, roll)
 
 
 func rod_grip(strike: Strike, sample := -1.0) -> Transform3D:
@@ -136,53 +248,54 @@ func rod_grip(strike: Strike, sample := -1.0) -> Transform3D:
 	var rest := _rod_position(Vector3(side * 0.18, -0.28 + idle_breath * 0.012, -0.28),
 		side * (0.64 if long else -0.18), (0.70 if long else 0.94) + idle_breath * 0.022)
 	var guard := _rod_position(Vector3(side * 0.24, -0.14, -0.39), side * 1.37, 0.53)
-	var grip := rest.interpolate_with(guard, block)
+	var raised := block
+	if long and block > 0.0:
+		guard = _staff_guard_grip().interpolate_with(guard, staff_low)
+		raised = smoothstep(0.0, 1.0, block)
+	var grip := rest.interpolate_with(guard, raised)
+	if long and block > 0.0:
+		# Despejar el torso al levantar la punta y asentar después los codos.
+		grip.origin.z -= 0.04 * sin(PI * raised) * (1.0 - staff_low)
 	if strike.is_busy() and strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
 		var travel := float(Catalog.travel_sign(strike.cut))
 		var p := strike.progress()
-		var sweep := 0.0
+		var sweep := sample
 		var weight := 1.0
 		var recover_dip := 0.0
-		match strike.phase:
-			Strike.Phase.WINDUP:
-				if _use_swing_from:
-					grip = _swing_from
-				weight = smoothstep(0.0, 1.0, p)
-			Strike.Phase.ACTIVE:
-				sweep = smoothstep(0.0, 0.90, p) if travel != 0.0 else 1.0 - pow(1.0 - p, 1.45)
-			Strike.Phase.RECOVER:
-				if strike.rebound_from >= 0.0:
-					sweep = strike.rebound_sweep()
-					weight = 1.0 - smoothstep(0.24, 1.0, p)
-				else:
-					sweep = 1.0 + 0.07 * sin(minf(p * 1.6, 1.0) * PI)
-					weight = 1.0 - smoothstep(0.05, 0.96, p)
-					recover_dip = sin(p * PI)
-		if sample >= 0.0:
-			sweep = sample
-			weight = 1.0
-			recover_dip = 0.0
-		var vertical := float(Catalog.vertical_sign(strike.cut))
-		var t := 2.0 * sweep - 1.0
-		var lateral := travel * t
-		var clamped_sweep := clampf(sweep, 0.0, 1.0)
-		var extension := sin(PI * clamped_sweep)
-		var forward := 0.265 + extension * (0.052 if long else 0.19)
-		var hand := Vector3(side * 0.046 + lateral * (0.08 if long else 0.205),
-			-0.12 + vertical * t * 0.22 - recover_dip * 0.06, -forward)
-		var pitch := vertical * t * (1.12 if travel == 0.0 else 0.82)
-		if vertical == 0.0:
-			pitch = -0.16 * t
-		if strike.cut == Catalog.Cut.THRUST:
-			hand = Vector3(0.12 * side, -0.18 - recover_dip * 0.05, -lerpf(0.05, 0.53, smoothstep(0.0, 0.76, clamped_sweep)))
-		if strike.rebound_from >= 0.0 and sample < 0.0:
-			var recoil_weight := strike.recoil_weight()
-			hand += strike.rebound_normal * 0.10 * recoil_weight
-			if strike.cut == Catalog.Cut.THRUST:
-				pitch += 0.26 * recoil_weight
-		var roll := (travel * 0.34 if travel != 0.0 else side * 0.16) * extension
-		var swing := _rod_position(hand, -lateral * 1.19, pitch, roll)
-		grip = grip.interpolate_with(swing, weight)
+		var preparing := sample < 0.0 and (strike.phase == Strike.Phase.WINDUP or strike.feint)
+		if preparing:
+			sweep = strike.preparation_sweep()
+			weight = smoothstep(0.0, 1.0, strike.windup_progress())
+		elif sample < 0.0:
+			if strike.phase == Strike.Phase.ACTIVE:
+				sweep = strike.active_sweep()
+			elif strike.rebound_from >= 0.0:
+				sweep = strike.rebound_sweep()
+				weight = 1.0 - smoothstep(0.24, 1.0, p)
+			else:
+				sweep = 1.0 + 0.07 * sin(minf(p * 1.6, 1.0) * PI)
+				weight = 1.0 - smoothstep(0.05, 0.96, p)
+				recover_dip = sin(p * PI)
+		var recoil_weight := strike.recoil_weight() if strike.rebound_from >= 0.0 and sample < 0.0 else 0.0
+		var swing: Transform3D
+		var thrust := strike.is_rod_thrust()
+		if thrust:
+			swing = _thrust_grip(sweep, long, recover_dip, recoil_weight)
+		else:
+			var vertical := float(Catalog.vertical_sign(strike.cut))
+			swing = _cut_grip(sweep, long, recover_dip, travel, vertical)
+		swing.origin += strike.rebound_normal * 0.10 * recoil_weight
+		if preparing:
+			var start := _swing_from if _use_swing_from else grip
+			var armed := start.interpolate_with(swing, weight)
+			if not thrust:
+				armed.origin += Vector3(-travel * 0.045, 0.035, 0.045) * strike.preparation_pull()
+			grip = armed.interpolate_with(grip, strike.feint_return())
+		else:
+			grip = grip.interpolate_with(swing, weight)
+	elif _use_swing_from and strike.kind == Catalog.Kind.KICK and strike.phase == Strike.Phase.WINDUP:
+		# Al encadenar una patada, recoger la vara mientras se levanta la pierna.
+		grip = _swing_from.interpolate_with(grip, smoothstep(0.0, 1.0, strike.progress()))
 	grip.origin += chest()
 	return _body.global_transform * _fit(grip)
 
@@ -219,8 +332,16 @@ func _wrist(main: bool) -> Vector3:
 		return Vector3(-side * 0.040, -0.045, 0.070)
 	if weapon in [&"pistol", &"rifle"]:
 		return Vector3(side * 0.033, -0.008, 0.077) if main else Vector3(-side * 0.017, -0.028, -Model.SUPPORT + 0.068)
-	var grip_z := 0.0 if main else -Model.SUPPORT
-	return Vector3((side if main else -side) * 0.032, 0.074, grip_z)
+	var hand_side := side if main else -side
+	var wrist := Vector3(hand_side * 0.032, 0.074, 0.0 if main else -Model.SUPPORT)
+	if staff_guard > 0.0:
+		# Al cambiar de hombro, las manos intercambian la altura de agarre.
+		# Separar las muñecas cuando se cruzan a mitad del recorrido.
+		var lower := 0.5 * (1.0 + hand_side * staff_side)
+		var guard_z := lerpf(-Model.SUPPORT + STAFF_GRIP_SLIDE, -STAFF_GRIP_SLIDE, lower)
+		wrist.z = lerpf(wrist.z, guard_z, staff_guard)
+		wrist.x += hand_side * 0.05 * (1.0 - absf(staff_side)) * staff_guard
+	return wrist
 
 
 ## Si se aleja un hombro al correr, acercar el arma completa conserva los
@@ -242,6 +363,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	if gun:
 		grip = firearm_grip()
 	else:
+		_last_chest = chest()
 		grip = _clear_rod(_body.global_transform.affine_inverse() * rod_grip(_strike))
 	if loose > 0.0:
 		var weight := smoothstep(0.0, 1.0, loose)
@@ -266,7 +388,20 @@ func _process_modification_with_delta(delta: float) -> void:
 		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
 		var fingers := Vector3.FORWARD if gun else Vector3.DOWN
 		var wrist := to_rig * (model.transform * _wrist(main))
-		var pole := to_rig.basis * Vector3(0.58 * s, -0.95, 0.32)
+		var elbow := Vector3(0.58 * s, -0.95, 0.32)
+		if not gun and rod_pose and rod_pose.elbow_lift > 0.0:
+			# Abrir el codo al cargar, manteniendo el brazo de apoyo más
+			# recogido. La orientación del codo no altera ningún agarre.
+			var lift := rod_pose.elbow_lift * (1.0 if main else 0.55)
+			elbow = elbow.lerp(Vector3(0.96 * s, -0.16, 0.42), lift)
+		if main and _strike.is_rod_thrust():
+			# Guiar el codo hacia atrás según la posición real del agarre,
+			# también si se retoma el gesto a mitad del amague.
+			var drawn := smoothstep(-0.27, 0.05, model.position.z - _last_chest.z)
+			elbow = elbow.lerp(Vector3(0.40 * s, -0.48, 1.0), drawn)
+		var pole := to_rig.basis * elbow.lerp(Vector3(0.34 * s, -1.0, 0.45), staff_guard)
+		if lying != &"":
+			pole = lying_pole(_rig, _body, _hands[i], wrist)
 		ArmIK.solve(_rig, _hands[i], wrist, pole, frame, fingers, palm)
 		_curl(i, gun, main)
 
@@ -281,6 +416,8 @@ func _draw_motion(mount: Transform3D, gun: bool) -> void:
 	# Un pequeño arco hacia fuera y arriba, para no atravesar el costado.
 	var arc := sin(PI * carry)
 	moving.origin += Vector3(0.12 * side, 0.08, -0.06) * arc
+	if lying != &"":
+		moving = _above_floor(moving)
 	model.transform = moving
 	var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
 	var frame := to_rig.basis * model.basis
@@ -308,6 +445,16 @@ func _solve_weighted(i: int, wrist: Vector3, pole: Vector3, frame: Basis, finger
 	var before := []
 	for bone in bones:
 		before.append(_rig.get_bone_pose_rotation(bone))
+	if lying != &"":
+		# Mezclar ángulos describiría un arco bajo el suelo: llevar la muñeca en
+		# línea recta y mezclar solo el giro de la mano.
+		var goal := _rig.get_bone_global_pose(hand).origin.lerp(wrist, weight)
+		var turned := _rig.get_bone_global_pose(hand).basis.get_rotation_quaternion()
+		ArmIK.solve(_rig, hand, goal, lying_pole(_rig, _body, hand, goal), frame, fingers, palm)
+		var solved := _rig.get_bone_global_pose(hand)
+		solved.basis = Basis(turned.slerp(solved.basis.get_rotation_quaternion(), weight)).scaled(solved.basis.get_scale())
+		_rig.set_bone_global_pose(hand, solved)
+		return
 	ArmIK.solve(_rig, hand, wrist, pole, frame, fingers, palm)
 	if weight >= 1.0:
 		return

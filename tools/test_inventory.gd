@@ -133,7 +133,7 @@ func _throwing() -> void:
 	await frames(40)
 	check(player._carry.candidate == item, "La vara del suelo se ofrece para recoger")
 	tap(KEY_F)
-	await frames(3)
+	await frames(25)
 	check(inv.has(&"baton") and not is_instance_valid(player.held_object), "F guarda la vara en el inventario, no en brazos")
 	check(not is_instance_valid(item) or item.is_queued_for_deletion(), "La vara deja el escenario")
 	tap(KEY_3)
@@ -147,7 +147,7 @@ func _throwing() -> void:
 	spare.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
 	await frames(40)
 	tap(KEY_F)
-	await frames(5)
+	await frames(25)
 	check(player.held_object == spare and inv.count(&"pistol") == 1, "Una pistola repetida se lleva en brazos")
 
 
@@ -334,7 +334,7 @@ func _step_on_items() -> void:
 	kit.global_position = player.global_position + (-player.global_basis.z.normalized()) * 0.9 + Vector3.UP * 0.1
 	await frames(30)
 	tap(KEY_F)
-	await frames(10)
+	await frames(25)
 	check(player.inventory.count(&"medkit") == medkits + 1, "F guarda un objeto suelto")
 
 

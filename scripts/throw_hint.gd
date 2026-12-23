@@ -3,6 +3,7 @@ extends Control
 
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
+const PushAction = preload("res://scripts/player/push_action.gd")
 
 @onready var player = $"../../Player"
 
@@ -31,6 +32,17 @@ func _draw() -> void:
 	var accent := Color("7ff3de")
 	var label := ""
 	var weapons = player._weapons
+	if telekinesis_sight():
+		_draw_sight(ink)
+	if player._tk.held:
+		_draw_label("F   Soltar      ·      G o clic izquierdo   Lanzar hacia la mira", font, ink, accent)
+		return
+	if player._off_hand.item == OffHand.TELEKINESIS and not is_instance_valid(carry.held) and _draw_telekinesis_target(ink, accent):
+		_draw_label("F   Telequinesis", font, ink, accent)
+		return
+	if player._push.grabbing:
+		_draw_label("F   Soltar asa      ·      S   Tirar      ·      W   Empujar      ·      A / D   Girar", font, ink, accent)
+		return
 	if weapons.equipped != &"unarmed":
 		if not weapons.pose.gripping():
 			return
@@ -43,9 +55,7 @@ func _draw() -> void:
 			return
 		if weapons.equipped in weapons.GUNS:
 			if not player.orbit_camera_active:
-				var center := size * 0.5
-				draw_circle(center, 3.5, ink, true, -1.0, true)
-				draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
+				_draw_sight(ink)
 			if weapons.reload_left > 0.0:
 				label = "Recargando…"
 			elif weapons.ammo[weapons.equipped] == 0:
@@ -79,9 +89,51 @@ func _draw() -> void:
 			label = "F   Guardar %s" % carry.candidate.display_name()
 		else:
 			label = "F   Recoger balón" if carry.candidate.is_in_group(&"throwable_ball") else "F   Recoger objeto"
+	elif player._off_hand.hand_free and player.is_on_floor() and not player.is_pushing:
+		var handle := PushAction.find_handle(player)
+		if handle.is_empty():
+			return
+		var target: Vector3 = handle["body"].to_global(handle["handle"]["point"])
+		var camera: Camera3D = player.player_camera
+		if camera.is_position_behind(target):
+			return
+		var pos := camera.unproject_position(target)
+		draw_circle(pos, 9, ink, true, -1.0, true)
+		draw_circle(pos, 6, accent, false, 2.4, true)
+		label = "F   Agarrar asa"
 	else:
 		return
 	_draw_label(label, font, ink, accent)
+
+
+## Con la telequinesis elegida se apunta siempre desde el centro, con o sin arma.
+## Llevando algo en brazos, el centro lo ocupa el círculo de lanzamiento.
+func telekinesis_sight() -> bool:
+	return player._off_hand.item == OffHand.TELEKINESIS and not is_instance_valid(player._carry.held)
+
+
+func _draw_sight(ink: Color) -> void:
+	var center := size * 0.5
+	draw_circle(center, 3.5, ink, true, -1.0, true)
+	draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
+
+
+## Marca el objeto que levantaría la telequinesis. Devuelve false si no hay ninguno.
+func _draw_telekinesis_target(ink: Color, accent: Color) -> bool:
+	if not player._off_hand_usable() or player._off_hand.cooldown > 0.0:
+		return false
+	var target: PhysicsBody3D = player.Telekinesis.find(player, player.player_camera)
+	if target == null:
+		return false
+	var camera: Camera3D = player.player_camera
+	var point: Vector3 = player.Telekinesis.mark_point(target)
+	if camera.is_position_behind(point):
+		return false
+	var pos := camera.unproject_position(point)
+	draw_circle(pos, 11, ink, false, 3.0, true)
+	draw_circle(pos, 9, accent, false, 2.0, true)
+	draw_circle(size * 0.5, 2.5, accent, true, -1.0, true)
+	return true
 
 
 func _draw_label(label: String, font: Font, ink: Color, accent: Color) -> void:
@@ -122,8 +174,8 @@ func _draw_hands() -> void:
 			off_text += "  recargando"
 	elif hand.item in [&"medkit", &"bandage"]:
 		off_text += "  ×%d" % player.inventory.count(hand.item)
-	elif hand.item == OffHand.FORCE_PUSH and hand.cooldown > 0.0:
-		off_text += "  %.1f s" % hand.cooldown
+	elif hand.item == OffHand.TELEKINESIS and player._tk.held:
+		off_text += "  · sosteniendo"
 	var lines := ["Mano secundaria  ·  %s" % off_text, "Mano principal  ·  %s" % main_text, "Rueda ↑ secundaria  ·  ↓ principal  ·  F usar"]
 	var width := 0.0
 	for line in lines:

@@ -242,13 +242,15 @@ func _rods_and_shots() -> void:
 		await frames(10)
 		tap(weapon)
 		var log := _record_strikes()
-		_click()
+		mouse(true)
 		await frames(24 if weapon == KEY_3 else 37)
-		_click()
+		mouse(false)
+		mouse(true)
 		for frame in 80:
 			if not player._melee.is_busy:
 				break
 			await physics_frame
+		mouse(false)
 		check(log.size() == 2 and log[0][1] == Catalog.Cut.LEFT and log[1][1] == Catalog.Cut.LEFT, "La vara neutra conserva el sentido del hombro")
 		tap(KEY_Q)
 		_click()

@@ -9,12 +9,14 @@ const GAIT_PHASE_OFFSETS := {
 	"running": 0.2833333, "running_backwards": 0.2833333, "jedi_sprint": 0.0,
 	"jump_charge_walk": 0.2416667, "jump_charge_walk_backwards": 0.2416667,
 	"jump_charge_run": 0.2833333, "jump_charge_run_backwards": 0.2833333,
-	"jump_charge_strafe_left": 0.0, "jump_charge_strafe_right": 0.5,
+	"jump_charge_strafe_left": 0.2416667, "jump_charge_strafe_right": 0.2416667,
 	"crouch_walk": 0.0, "crouch_walk_backwards": 0.0, "crouch_run": 0.2833333, "crouch_run_backwards": 0.2833333,
-	"strafe_left": 0.0, "strafe_right": 0.5,
+	"strafe_left": 0.2416667, "strafe_right": 0.2416667,
+	"running_strafe_left": 0.2833333, "running_strafe_right": 0.2833333,
 	"crouch_strafe_left": 0.0, "crouch_strafe_right": 0.5,
 }
-const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_walk_backwards", "jump_charge_run_backwards", "crouch_walk_backwards", "crouch_run_backwards", "strafe_right", "jump_charge_strafe_right", "crouch_strafe_right"]
+const BEAM_WALKS := ["beam_walk", "beam_crouch_walk"]
+const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_walk_backwards", "jump_charge_run_backwards", "crouch_walk_backwards", "crouch_run_backwards", "crouch_strafe_right"]
 
 class Frame extends RefCounted:
 	var speed_base: float
@@ -34,6 +36,7 @@ class Frame extends RefCounted:
 	var jedi_blend_time: float
 	var stride_response: float
 	var is_jedi_sprinting: bool
+	var guard_steps: bool
 	var is_crouching: bool
 	var is_prone: bool
 	var is_sliding: bool
@@ -174,7 +177,11 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	elif f._ledge_reach_remaining > 0.0 and not f.is_crouching and not f.is_prone:
 		clip_name = "ledge_reach"
 	elif f.balancing:
-		clip_name = "beam_walk" if absf(f.beam_pace) > 0.05 else "beam_idle"
+		clip_name = "beam_crouch_" if f.is_crouching else "beam_"
+		clip_name += "walk" if absf(f.beam_pace) > 0.05 else "idle"
+	elif f.guard_steps:
+		# El IK anima el paso sobre la misma base que el bloqueo quieto.
+		clip_name = "idle"
 	elif f.is_jedi_sprinting or _jedi_visual_hold > 0.0:
 		clip_name = "jedi_sprint"
 	elif f.is_prone:
@@ -216,6 +223,9 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		elif clip_name.begins_with("dive") and previous_clip in ["prone", "prone_crawl"]:
 			# Al lanzarse desde el suelo, evitar levantar el torso hasta la pose inicial.
 			next_time = animation_player.get_animation(animation_name).length * 0.30
+		elif clip_name in BEAM_WALKS and previous_clip in BEAM_WALKS:
+			# Agacharse o levantarse a medio paso conserva el pie de apoyo.
+			next_time = animation_player.current_animation_position
 		elif GAIT_PHASE_OFFSETS.has(previous_clip) and GAIT_PHASE_OFFSETS.has(clip_name):
 			var old_length := animation_player.get_animation(active_model_animation).length
 			var phase := animation_player.current_animation_position / old_length
@@ -247,7 +257,7 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		animation_player.speed_scale = -anim_speed_scale if _moving_backwards else anim_speed_scale
 		_stride_cycles_per_second = 0.0
 		return
-	if clip_name == "beam_walk":
+	if clip_name in BEAM_WALKS:
 		_stride_cycles_per_second = 0.0
 		anim_speed_scale = absf(f.beam_pace) * animation_player.get_animation(animation_name).length
 		animation_player.speed_scale = anim_speed_scale * signf(f.beam_pace)
@@ -338,11 +348,14 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		target_scale = animation_player.get_animation(animation_name).length / maxf(f.jedi_stride_duration, 0.05)
 	elif GAIT_PHASE_OFFSETS.has(clip_name):
 		var target_speed: float = f.speed_base
-		if clip_name in ["running", "running_backwards", "crouch_run", "crouch_run_backwards", "jump_charge_run", "jump_charge_run_backwards"]:
+		if clip_name in ["running", "running_backwards", "running_strafe_left", "running_strafe_right", "crouch_run", "crouch_run_backwards", "jump_charge_run", "jump_charge_run_backwards"]:
 			target_speed = f.speed_run
 		elif clip_name.begins_with("crouch_"):
 			target_speed = f.crouch_speed
 		var minimum_scale := (0.5 if clip_name in ["crouch_run", "crouch_run_backwards"] else 0.75) * minf(f.slope_multiplier, 1.0)
+		if "strafe" in clip_name or "_diagonal_" in animation_name:
+			# Al apuntar se camina más lento. Bajar la cadencia evita que los pies patinen.
+			minimum_scale = minf(minimum_scale, 0.4)
 		target_scale = clampf(h_speed / maxf(target_speed, 0.1), minimum_scale, 1.8)
 	if GAIT_PHASE_OFFSETS.has(clip_name):
 		var length := animation_player.get_animation(animation_name).length
@@ -359,12 +372,14 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 	animation_player.speed_scale = anim_speed_scale
 
 func _locomotion_clip_for_speed(f: Frame, h_speed: float, charging: bool) -> String:
-	var running_active := _active_base_clip() in ["running", "running_backwards", "jump_charge_run", "jump_charge_run_backwards"]
+	var running_active := _active_base_clip() in ["running", "running_backwards", "running_strafe_left", "running_strafe_right", "jump_charge_run", "jump_charge_run_backwards"]
 	var run_threshold: float = f.speed_base * (1.02 if running_active else 1.12)
 	var is_run := h_speed > run_threshold
 	var base_clip: String
 	if _strafe_direction != 0:
 		base_clip = "strafe_left" if _strafe_direction < 0 else "strafe_right"
+		if is_run and not charging:
+			base_clip = "running_" + base_clip
 	elif _moving_backwards:
 		if charging:
 			base_clip = "run_backwards" if is_run else "walk_backwards"
@@ -380,6 +395,8 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	if next_clip.begins_with("vault_"):
 		return 0.07
 	if next_clip.begins_with("beam_"):
+		if ("crouch" in previous_clip) != ("crouch" in next_clip):
+			return 0.22
 		return 0.16
 	if next_clip == "hard_landing":
 		return 0.06
@@ -463,6 +480,18 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 
 func _next_step_jump_clip() -> String:
 	return "running_jump_" + next_takeoff()
+
+
+## En carrera, elegir el pie que estará adelantado al extender el arma.
+## Leer la fase sin consumir la alternancia de saltos.
+func stride_lead(seconds: float, fallback: int) -> int:
+	var clip := _active_base_clip()
+	if not animation_player or clip not in ["walking", "running", "jedi_sprint"]:
+		return fallback
+	var length := animation_player.get_animation(active_model_animation).length
+	var phase := animation_player.current_animation_position / length + seconds * anim_speed_scale / length
+	var from_left := fposmod(phase - float(GAIT_PHASE_OFFSETS[clip]), 1.0)
+	return 1 if from_left >= 0.25 and from_left < 0.75 else -1
 
 
 ## Elige y registra el pie del próximo despegue en carrera. Al encadenar saltos

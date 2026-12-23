@@ -131,7 +131,7 @@ func _next_mode() -> void:
 		_feedback.text = "Busca suelo libre frente a ti y pulsa T"
 		get_tree().create_timer(2.0).timeout.connect(_clear_hint)
 		return
-	mode += 1
+	mode = (mode + 1) as Mode
 	_timer = 1.2
 	_trajectory = ""
 	_feedback_left = 0.0

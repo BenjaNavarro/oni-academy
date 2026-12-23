@@ -27,12 +27,13 @@ const LOAD_THRESHOLDS := [
 ]
 const OVERLOADED_NAME := "Sobrecarga"
 
-## id -> {name, weight, kind, stack}; los contenedores suman `capacity` kg.
+## `balance` es la distancia en metros del agarre principal al centro de masa.
+## Los contenedores suman `capacity` kg.
 const ITEMS := {
 	&"pistol": {"name": "Pistola", "weight": 0.9, "kind": Kind.WEAPON, "stack": 1},
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
-	&"baton": {"name": "Vara corta", "weight": 0.6, "kind": Kind.WEAPON, "stack": 1},
-	&"staff": {"name": "Vara larga", "weight": 1.8, "kind": Kind.WEAPON, "stack": 1},
+	&"baton": {"name": "Vara corta", "weight": 0.6, "balance": 0.32, "kind": Kind.WEAPON, "stack": 1},
+	&"staff": {"name": "Vara larga", "weight": 1.8, "balance": 0.60, "kind": Kind.WEAPON, "stack": 1},
 	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},
 	# Suministros: por ahora solo ocupan peso.
 	&"bandage": {"name": "Venda", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 20},

@@ -6,15 +6,15 @@ const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 
 const FREE := &"free"
-const FORCE_PUSH := &"force_push"
+const TELEKINESIS := &"telekinesis"
 ## Orden de la rueda hacia arriba.
-const CHOICES: Array[StringName] = [FREE, &"pistol", &"medkit", &"bandage", FORCE_PUSH]
+const CHOICES: Array[StringName] = [FREE, &"pistol", &"medkit", &"bandage", TELEKINESIS]
 const NAMES := {
 	FREE: "Mano libre",
 	&"pistol": "Pistola",
 	&"medkit": "Botiquín",
 	&"bandage": "Venda",
-	FORCE_PUSH: "Empujón de fuerza",
+	TELEKINESIS: "Telequinesis",
 }
 ## Armas de la mano principal según cuántas manos piden. Las versátiles van con las dos
 ## si la secundaria está libre, y con una si lleva algo.
@@ -25,14 +25,9 @@ const VERSATILE: Array[StringName] = [&"pistol"]
 const USE_TIME := {&"medkit": 1.2, &"bandage": 0.8}
 const MEDKIT_HEAL := 40.0
 
-## Empujón de fuerza: cono delante del personaje.
-const PUSH_RANGE := 4.5
-const PUSH_HALF_ANGLE := deg_to_rad(38.0)
-const PUSH_IMPULSE := 7.5
-const PUSH_KNOCKDOWN_SPEED := 7.0
-const PUSH_STAMINA := 12.0
-const PUSH_COOLDOWN := 1.2
+## Gesto de lanzar con telequinesis (s) y espera antes de volver a levantar algo.
 const CAST_TIME := 0.35
+const CAST_COOLDOWN := 0.5
 
 ## Pistola en la mano secundaria: su propio cargador, mismos datos que la principal.
 const GUN := {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, "impulse": 3.0}
@@ -42,7 +37,7 @@ const AIM_HOLD := 0.9
 var item: StringName = FREE
 ## Gesto de usar un consumible en curso (s restantes); 0 = ninguno.
 var use_left := 0.0
-## Gesto del empujón en curso (s restantes).
+## Gesto de lanzar con telequinesis en curso (s restantes).
 var cast_left := 0.0
 var cooldown := 0.0
 var ammo := int(GUN.capacity)
@@ -52,7 +47,7 @@ var aim_left := 0.0
 
 ## La habilidad no ocupa la mano: cuenta como mano libre.
 static func occupies(id: StringName) -> bool:
-	return id != FREE and id != FORCE_PUSH
+	return id != FREE and id != TELEKINESIS
 
 
 static func two_handed(weapon: StringName) -> bool:
@@ -71,7 +66,7 @@ var busy: bool:
 
 ## Lo que se puede llevar en la mano secundaria con `main` en la principal.
 func available(id: StringName, main: StringName, inventory: Inventory) -> bool:
-	if id == FREE or id == FORCE_PUSH:
+	if id == FREE or id == TELEKINESIS:
 		return true
 	if inventory == null:
 		return true
@@ -166,10 +161,10 @@ func reload() -> void:
 		reload_left = GUN.reload
 
 
-## Empieza el empujón si no está en enfriamiento.
+## Gesto de lanzar con telequinesis.
 func start_cast() -> bool:
-	if item != FORCE_PUSH or cooldown > 0.0 or busy:
+	if item != TELEKINESIS:
 		return false
 	cast_left = CAST_TIME
-	cooldown = PUSH_COOLDOWN
+	cooldown = CAST_COOLDOWN
 	return true

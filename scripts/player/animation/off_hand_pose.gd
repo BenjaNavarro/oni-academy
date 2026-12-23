@@ -1,7 +1,8 @@
 extends SkeletonModifier3D
 ## Brazo de la mano secundaria: pistola baja o apuntando, consumible en la palma o al
-## usarlo, y el gesto del empujón. El objeto se coloca a partir de la mano ya resuelta.
+## usarlo, la palma hacia lo que sostiene con telequinesis y el gesto de lanzarlo. El objeto se coloca a partir de la mano ya resuelta.
 
+const WeaponPose = preload("res://scripts/player/animation/weapon_pose.gd")
 const ArmIK = preload("res://scripts/player/animation/arm_ik.gd")
 const WeaponModel = preload("res://scripts/player/weapons/weapon_model.gd")
 const ItemModels = preload("res://scripts/inventory/item_models.gd")
@@ -24,10 +25,18 @@ var allowed := true
 var show_item := true
 ## Punto de mira en el espacio del cuerpo.
 var aim_point := Vector3.FORWARD * 100.0
+## Telequinesis: la palma apunta al objeto que flota (espacio del cuerpo).
+var reaching := false
+var reach_point := Vector3.ZERO
 var weight := 0.0
 var model: Node3D
 var muzzle := Vector3.ZERO
 
+## Postura tumbada (ver weapon_pose.gd), o vacía.
+var lying: StringName = &""
+## Altura mínima de la muñeca tumbado: sobre el suelo, o sobre el vientre boca arriba.
+const LYING_WRIST := 0.10
+const SUPINE_WRIST := 0.44
 var _body: CharacterBody3D
 var _rig: Skeleton3D
 var _hands: Array[int] = []
@@ -64,9 +73,9 @@ func _grip_in_hand() -> Transform3D:
 		# Dedos (+Y) a lo largo del cañón (-Z del modelo); palma (+Z) hacia -side en X.
 		var z := -Vector3.UP
 		var x := Vector3.BACK * -side
-		var basis := Basis(x, z.cross(x), z)
+		var grip_basis := Basis(x, z.cross(x), z)
 		var wrist := Vector3(PISTOL_WRIST.x * side, PISTOL_WRIST.y, PISTOL_WRIST.z)
-		return Transform3D(basis, -(basis * wrist))
+		return Transform3D(grip_basis, -(grip_basis * wrist))
 	return Transform3D(Basis(), PALM_OFFSET)
 
 
@@ -102,20 +111,27 @@ func _target(delta: float) -> Dictionary:
 	if hand.item == &"pistol":
 		_aim = move_toward(_aim, 1.0 if hand.aim_left > 0.0 else 0.0, delta * 6.0)
 		var aim_dir := shoulder.direction_to(aim_point)
-		var low_dir := Vector3(s * 0.25, -0.55, -0.8).normalized()
+		var low_dir := Vector3(s * 0.25, -0.55 if lying == &"" else -0.05, -0.8).normalized()
 		var dir := low_dir.slerp(aim_dir, smoothstep(0.0, 1.0, _aim))
 		var gun := Basis.looking_at(dir, Vector3.UP)
 		var reach := lerpf(0.40, 0.52, _aim)
 		var wrist := shoulder + dir * reach
 		return {"wrist": wrist, "frame": gun, "fingers": Vector3.FORWARD, "palm": Vector3(-s, 0, 0)}
 	_aim = 0.0
+	if reaching and hand.cast_left <= 0.0:
+		var to_item := shoulder.direction_to(reach_point)
+		# Brazo extendido hacia el objeto, con un leve temblor de esfuerzo.
+		var tremble := sin(Time.get_ticks_msec() * 0.031) * 0.006
+		var wrist := shoulder + to_item * 0.5 + Vector3(0, tremble, 0)
+		var palm_frame := Basis.looking_at(to_item, Vector3.UP)
+		return {"wrist": wrist, "frame": palm_frame, "fingers": Vector3.UP, "palm": Vector3.FORWARD}
 	if hand.cast_left > 0.0:
 		var c := 1.0 - hand.cast_left / OffHand.CAST_TIME
 		var thrust := sin(PI * minf(c * 1.3, 1.0))
 		var wrist := shoulder + Vector3(s * 0.02, -0.06, 0.0) + forward * (0.22 + 0.34 * thrust)
 		return {"wrist": wrist, "frame": Basis(), "fingers": Vector3.UP, "palm": Vector3.FORWARD}
 	# Consumible: en la palma a un lado; al usarlo sube al pecho y se aplica.
-	var hold := shoulder + Vector3(s * 0.10, -0.40, -0.24)
+	var hold := shoulder + (Vector3(s * 0.10, -0.40, -0.24) if lying == &"" else Vector3(s * 0.10, -0.15, -0.36))
 	var use := hand.use_progress()
 	var lift := smoothstep(0.0, 0.25, use) * (1.0 - smoothstep(0.85, 1.0, use))
 	var apply := shoulder + Vector3(-s * 0.10, -0.20, -0.20) + Vector3(0, 0.02 * sin(TAU * 3.0 * use), 0)
@@ -126,15 +142,20 @@ func _process_modification_with_delta(delta: float) -> void:
 	if _body == null or hand == null:
 		return
 	_rebuild()
-	var posing := OffHand.occupies(hand.item) or hand.cast_left > 0.0
+	var posing := OffHand.occupies(hand.item) or hand.cast_left > 0.0 or reaching
 	weight = move_toward(weight, 1.0 if posing and allowed else 0.0, delta / BLEND_TIME)
 	var i := _index()
 	if weight > 0.0:
 		var target := _target(delta)
 		var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
-		var wrist: Vector3 = to_rig * (target.wrist as Vector3)
+		var local: Vector3 = target.wrist
+		if lying != &"":
+			local.y = maxf(local.y, SUPINE_WRIST if lying == &"prone_supine" else LYING_WRIST)
+		var wrist: Vector3 = to_rig * local
 		var frame: Basis = to_rig.basis * (target.frame as Basis)
 		var pole := to_rig.basis * Vector3(0.7 * side, -0.9, 0.35)
+		if lying != &"":
+			pole = WeaponPose.lying_pole(_rig, _body, _hands[i], wrist)
 		_solve_weighted(i, wrist, pole, frame, target.fingers, target.palm, smoothstep(0.0, 1.0, weight))
 		_curl(i)
 	model.visible = show_item and OffHand.occupies(hand.item)

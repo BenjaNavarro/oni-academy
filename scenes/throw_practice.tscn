@@ -7,12 +7,12 @@
 [node name="ThrowPractice" type="Node3D"]
 
 [node name="Ball" parent="." instance=ExtResource("1_ball")]
-position = Vector3(0.93, 0.17, -1.25)
+position = Vector3(0.6, 0.17, -0.9)
 
 [node name="SmallBox" parent="." instance=ExtResource("2_box")]
-position = Vector3(2.05, 0.24, -1.25)
+position = Vector3(2.05, 0.24, -0.95)
 size = Vector3(0.46, 0.46, 0.46)
 
 [node name="LargeBox" parent="." instance=ExtResource("3_box")]
-position = Vector3(2.28, 0.41, -2.85)
+position = Vector3(2.28, 0.41, -2.55)
 size = Vector3(0.8, 0.8, 0.8)

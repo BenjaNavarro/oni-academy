@@ -4,10 +4,13 @@ extends RefCounted
 
 var _jump_elapsed := -1.0
 var _jump_move := Vector2.ZERO
-var _last_forward_tap := -1.0
 var _first: StringName = &""
 var _remaining := 0.0
 var _queued: StringName = &""
+## Soltar la guardia durante la recuperación no alarga un paso ya pedido.
+var queued_step := false
+## Dirección local de un paso diagonal en guardia. Cero si basta con la acción.
+var queued_move := Vector2.ZERO
 
 
 func tick(delta: float) -> void:
@@ -16,15 +19,7 @@ func tick(delta: float) -> void:
 	_remaining = maxf(0.0, _remaining - delta)
 
 
-## W mantiene el reloj del dash frontal y no forma pares con A, D o S.
-func register_forward_tap(now: float, window: float) -> bool:
-	forget_tap()
-	var matched := now - _last_forward_tap < window
-	_last_forward_tap = now
-	return matched
-
-
-func register_tap(action: StringName, window: float, can_queue: bool) -> void:
+func register_tap(action: StringName, window: float, can_queue: bool, defensive := false) -> void:
 	if action != _first or _remaining <= 0.0:
 		_first = action
 		_remaining = window
@@ -33,6 +28,8 @@ func register_tap(action: StringName, window: float, can_queue: bool) -> void:
 	forget_tap()
 	if can_queue:
 		_queued = action
+		queued_step = defensive
+		queued_move = Vector2.ZERO
 
 
 ## Un toque de salto en una sola dirección usa la misma cola que el doble toque.
@@ -42,20 +39,32 @@ func begin_jump(move: Vector2) -> void:
 	_jump_elapsed = 0.0
 
 
-func finish_jump(move: Vector2, tap_limit: float, can_queue: bool) -> bool:
+func finish_jump(move: Vector2, tap_limit: float, can_queue: bool, defensive := false) -> bool:
 	var tap := _jump_elapsed >= 0.0 and _jump_elapsed <= tap_limit + 0.00001
 	_jump_elapsed = -1.0
 	if not tap or not can_queue:
 		return false
 	var direction := _jump_move if move.is_zero_approx() else move
-	if absf(direction.x) > 0.3 and absf(direction.y) < 0.3:
+	queued_move = Vector2.ZERO
+	# Al soltar, una de las dos teclas puede levantarse un poco antes que Espacio.
+	if defensive and _is_diagonal(_jump_move):
+		direction = _jump_move
+	if defensive and _is_diagonal(direction):
+		_queued = &"move_left" if direction.x < 0.0 else &"move_right"
+		queued_move = direction.sign().normalized()
+	elif absf(direction.x) > 0.3 and absf(direction.y) < 0.3:
 		_queued = &"move_left" if direction.x < 0.0 else &"move_right"
 	elif direction.y > 0.3 and absf(direction.x) < 0.3:
 		_queued = &"move_back"
 	else:
 		return false
+	queued_step = defensive
 	forget_tap()
 	return true
+
+
+func _is_diagonal(move: Vector2) -> bool:
+	return minf(absf(move.x), absf(move.y)) >= 0.3
 
 
 func forget_tap() -> void:
@@ -71,6 +80,8 @@ func cancel() -> void:
 
 func clear_queue() -> void:
 	_queued = &""
+	queued_step = false
+	queued_move = Vector2.ZERO
 
 
 func has_queued() -> bool:
@@ -79,5 +90,5 @@ func has_queued() -> bool:
 
 func take_queued() -> StringName:
 	var action := _queued
-	_queued = &""
+	clear_queue()
 	return action

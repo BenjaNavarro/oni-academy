@@ -9,7 +9,11 @@ extends SkeletonModifier3D
 ## Distancias en metros para un personaje de escala 1; se multiplican por la escala
 ## del cuerpo.
 
+const KickPose = preload("res://scripts/player/animation/kick_pose.gd")
+const StrikeFootwork = preload("res://scripts/player/animation/strike_footwork.gd")
 const BeamBalance = preload("res://scripts/player/beam_balance.gd")
+const TurnInPlace = preload("res://scripts/turn_in_place.gd")
+const StaffFootwork = preload("res://scripts/player/melee/staff_footwork.gd")
 ## En la viga, cuánto se abre la rodilla hacia afuera respecto del frente.
 const BEAM_KNEE_OUTWARD := 0.2
 
@@ -26,11 +30,25 @@ const NORMAL_RESPONSE := 12.0
 
 var _body: CharacterBody3D
 var _beam: BeamBalance
+var _turn: TurnInPlace
 var _rig: Skeleton3D
 var _hips := -1
+var _spine := -1
+var kicks: Array[KickPose] = []
+var footwork: StrikeFootwork
 var _combat_weight := 0.0
 var _lead := 1.0
 var _support_shift := 0.0
+var _staff_step: StaffFootwork
+var _guard_weight := 0.0
+## Gesto de recoger o dejar algo (m): la cadera baja y va un poco atrás; los pies
+## siguen en su sitio y las rodillas se doblan. Lo fija player.gd desde object_carry.gd.
+var pickup_dip := 0.0
+var _guard_lead := 1.0
+## Apoyo del cuerpo en una pared; ver wall_lean_pose.gd.
+var wall_lean := preload("res://scripts/player/animation/wall_lean_pose.gd").new()
+var _guard_steps := preload("res://scripts/player/animation/guard_steps.gd").new()
+var _toes: Array[int] = []
 ## [izquierda, derecha]; cada una [muslo, rodilla, tobillo].
 var _legs: Array = [[], []]
 
@@ -53,13 +71,17 @@ var _offset: Array[float] = [0.0, 0.0]
 var _normal: Array[Vector3] = [Vector3.UP, Vector3.UP]
 
 
-func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance) -> void:
+func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance, turn: TurnInPlace) -> void:
 	_body = body
 	_beam = beam
+	_turn = turn
 	_rig = rig
 	_hips = rig.find_bone("mixamorig_Hips")
+	_spine = rig.find_bone("mixamorig_Spine")
+	wall_lean.setup(rig)
 	var sides := ["Left", "Right"]
 	for i in 2:
+		_toes.append(rig.find_bone("mixamorig_" + sides[i] + "ToeBase"))
 		_legs[i] = [rig.find_bone("mixamorig_" + sides[i] + "UpLeg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Leg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Foot")]
@@ -70,15 +92,33 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance) -> void:
 
 ## Cambiar la base antes de sondear el suelo mantiene los pies sobre peldaños
 ## de distinta altura. Al patear el peso pasa al pie que sigue en el suelo.
-func combat_stance(delta: float, weight: float, lead: float, support: float) -> void:
+func combat_stance(delta: float, weight: float, lead: float, support: float,
+		step: StaffFootwork, guard_weight: float, guard_lead: float) -> void:
 	_combat_weight = move_toward(_combat_weight, weight, delta * 6.0)
 	_lead = lead
 	_support_shift = move_toward(_support_shift, support, delta * 8.0)
+	_staff_step = step
+	_guard_weight = guard_weight
+	_guard_lead = guard_lead
+
+
+func update_guard_steps(delta: float, guarding: bool, quick: bool, step_phase := 0.0, distance := 0.0) -> void:
+	var motion := Vector3.ZERO
+	if guarding:
+		# El suelo móvil puede llevar al personaje aunque esté quieto.
+		motion = _body.global_basis.inverse() * (_body.get_position_delta() - _body.get_platform_velocity() * delta)
+		motion.y = 0.0
+	_guard_steps.update(delta, motion, _guard_lead, quick, step_phase if guarding else 0.0,
+		distance / _body.global_basis.y.length())
 
 
 func reset_pose() -> void:
 	_combat_weight = 0.0
 	_support_shift = 0.0
+	_staff_step = null
+	_guard_weight = 0.0
+	_guard_steps.reset()
+	wall_lean.reset()
 	_enabled = false
 	_weight = 0.0
 	for i in 2:
@@ -100,6 +140,8 @@ func update_ground(grounded: bool) -> void:
 		supported[i] = false
 	if not _enabled or not _has_anim:
 		return
+	for kick in kicks:
+		kick.track_support(_body)
 	var s := _body.global_basis.y.length()
 	var space := _body.get_world_3d().direct_space_state
 	var base_y := _body.global_position.y
@@ -127,22 +169,70 @@ func _probe(space: PhysicsDirectSpaceState3D, at: Vector3, base_y: float, s: flo
 	return hit
 
 
+## Si ya estaba en combate, levantar un pie por vez para cambiar el apoyo.
+func _guard_ankle(i: int, ankle: Vector3, striking: bool) -> Vector3:
+	var side := -1.0 if i == 0 else 1.0
+	var target := Vector3(side * 0.19, 0.0, -side * _lead * 0.23)
+	var blend := _combat_weight
+	if _guard_weight > 0.0:
+		var rear := 0.5 * (1.0 - side * _guard_lead)
+		var t := clampf(_guard_weight / _combat_weight, 0.0, 1.0)
+		var step := smoothstep(0.5 * rear, 0.5 * rear + 0.5, t)
+		# El talón trasero queda casi en línea con el delantero. La apertura
+		# de la guardia la dan la rodilla y la punta del pie, no los tobillos.
+		var guard := Vector3(side * lerpf(0.065, 0.085, rear), 0.0, -side * _guard_lead * 0.18)
+		# El giro ya aportó la elevación del paso en ankle.y. Conservar su
+		# pivote horizontal sobre la base estrecha en vez de la pose neutra.
+		target = target.lerp(guard.rotated(Vector3.UP, _turn.foot_yaw[i]), step)
+		target.y = 0.035 * sin(PI * step)
+	elif striking and footwork.step_foot >= 0:
+		# Al entrar desde reposo, asentar primero el pie que dará el impulso.
+		var stepping := i == footwork.step_foot
+		blend = smoothstep(0.30, 0.76, blend) if stepping else smoothstep(0.0, 0.30, blend)
+		target += footwork.feet[i]
+		ankle.y += 0.04 * sin(PI * blend) * _body.global_basis.y.length()
+	var world := _body.to_global(target)
+	world.y += ankle.y - _body.global_position.y
+	return ankle.lerp(world, blend)
+
+
+func _support_kick(i: int) -> KickPose:
+	if not _enabled or _beam.active or kicks.is_empty():
+		return null
+	var kick := kicks[1 - i]
+	return kick if kick.plant > 0.0 else null
+
+
 func _process_modification_with_delta(delta: float) -> void:
 	if _body == null or _rig == null:
 		return
 	var rig_xf := _rig.global_transform
 	var to_rig := rig_xf.affine_inverse()
+	var stride := _staff_step.stride_weight if _staff_step and _enabled and not _beam.active else 0.0
+	# Si el personaje ya camina, el clip de locomoción aporta la zancada.
+	var striking := footwork != null and footwork.weight > 0.0 and _enabled and not _beam.active
+	# Con un arma de fuego no hay pose de guardia cuerpo a cuerpo, pero sí paso.
+	var evading := _guard_steps.evading and _enabled
 	for i in 2:
 		var ankle := rig_xf * _rig.get_bone_global_pose(_legs[i][2]).origin
 		if _beam.active:
+			if evading:
+				ankle += _body.global_basis * _guard_steps.feet[i]
 			ankle = _beam.foot_target(_body, ankle, i)
-		elif _combat_weight > 0.0:
-			var side := -1.0 if i == 0 else 1.0
-			var guard := _body.to_global(Vector3(side * 0.19, 0, -side * _lead * 0.23))
-			guard.y = ankle.y
-			ankle = ankle.lerp(guard, _combat_weight)
+		elif _combat_weight > 0.0 or evading:
+			if _combat_weight > 0.0:
+				ankle = _guard_ankle(i, ankle, striking)
+			ankle += _body.global_basis * _guard_steps.feet[i] * (1.0 if evading else _guard_weight)
+		if _staff_step and _enabled and not _beam.active:
+			ankle += _body.global_basis * _staff_step.feet[i]
+			if stride > 0.0:
+				ankle = ankle.lerp(_body.to_global(_staff_step.ankles[i]), stride)
+		var kick := _support_kick(i)
+		if kick:
+			ankle = _body.to_global(kick.support_ankle(2 * i - 1, _body.to_local(ankle)))
 		_anim_ankle[i] = ankle
 	_has_anim = true
+	wall_lean.advance(delta, _body, _rig)
 
 	_weight = move_toward(_weight, 1.0 if _enabled else 0.0, delta / BLEND_TIME)
 	var height_k := 1.0 - exp(-HEIGHT_RESPONSE * delta)
@@ -167,24 +257,112 @@ func _process_modification_with_delta(delta: float) -> void:
 
 	var hips := rig_xf * _rig.get_bone_global_pose(_hips)
 	hips.origin += Vector3.UP * drop
-	if not _beam.active:
-		hips.origin += _body.global_basis * Vector3(_support_shift * 0.14, -0.075, 0) * _combat_weight * w
+	if _beam.active:
+		if evading:
+			hips.origin += _body.global_basis * _guard_steps.hips * w
+	else:
+		var stance := Vector3(_support_shift * 0.14, -0.075 - 0.02 * _guard_weight, 0.035 * _guard_weight)
+		var step_weight := 1.0 if evading else _guard_weight * _combat_weight
+		hips.origin += _body.global_basis * _guard_steps.hips * step_weight * w
+		hips.origin += _body.global_basis * stance * _combat_weight * w
+		if _staff_step and _enabled:
+			hips.origin += _body.global_basis * _staff_step.hips * w
+		if pickup_dip > 0.0:
+			hips.origin += _body.global_basis * Vector3(0.0, -pickup_dip, pickup_dip * 0.15) * w
+	# La pelvis inicia el giro. El pecho se orienta por separado en melee_pose.
+	var turn := 0.0
+	if striking:
+		hips.origin += _body.global_basis * footwork.hips * w
+		# La zancada lateral ya gira la pelvis hacia el desplazamiento.
+		# Descontar ese giro si coincide con el impulso del golpe.
+		var facing := hips.basis.z.slide(Vector3.UP)
+		var base := (-_body.global_basis.z).signed_angle_to(facing, Vector3.UP)
+		turn = footwork.yaw * (1.0 - smoothstep(0.12, 1.36, signf(footwork.yaw) * base)) * w
+	if _enabled and not _beam.active:
+		for i in kicks.size():
+			var kick := kicks[i]
+			if kick.plant <= 0.0:
+				continue
+			var shift := Vector3((1 - 2 * i) * 0.12, 0.0, -kick.hip_advance)
+			if not kick.crouched:
+				shift.y = 0.96 - _body.to_local(hips.origin).y + drop / _body.global_basis.y.length()
+			hips.origin += _body.global_basis * shift * kick.plant * w
+			turn += kick.hip_yaw * kick.plant * w
+	if absf(turn) > 0.0001:
+		hips.basis = Basis(Vector3.UP, turn) * hips.basis
+	hips = wall_lean.tilt_hips(hips, _body, w)
 	_rig.set_bone_global_pose(_hips, to_rig * hips)
+	if _spine >= 0 and absf(turn) > 0.0001:
+		var spine := _rig.get_bone_global_pose(_spine)
+		spine.basis = Basis(rig_xf.basis.inverse().y.normalized(), -turn) * spine.basis
+		_rig.set_bone_global_pose(_spine, spine)
+	wall_lean.level_neck(_rig, w)
 
 	for i in 2:
 		var leg: Array = _legs[i]
 		# El objetivo se guardó antes de bajar la cadera y coincide con el sondeo.
 		var target := _anim_ankle[i] + Vector3.UP * (_offset[i] * w)
-		_solve(leg, to_rig * target)
 		# Recuperar la orientación animada del pie y sumarle la del suelo.
 		var tilt := Basis.IDENTITY
 		var angle := Vector3.UP.angle_to(_normal[i])
 		if angle > 0.001:
 			var axis := Vector3.UP.cross(_normal[i]).normalized()
 			tilt = Basis(axis, minf(angle, MAX_FOOT_TILT) * w)
+		var toe := _toes[i]
+		var ground_up := tilt * Vector3.UP
+		if _guard_weight > 0.0 and not _beam.active and toe >= 0:
+			# El clip de reposo ya abre un pie más que el otro. Medir la
+			# dirección real permite reflejar la guardia al cambiar de hombro.
+			var side := -1.0 if i == 0 else 1.0
+			var rear := 0.5 * (1.0 - side * _guard_lead)
+			var forward := (-_body.global_basis.z).slide(Vector3.UP).rotated(Vector3.UP, _turn.foot_yaw[i])
+			var toes := (foot_world[i] * _rig.get_bone_pose_position(toe)).slide(Vector3.UP)
+			var yaw := toes.signed_angle_to(forward, Vector3.UP) - side * lerpf(0.08, 0.56, rear)
+			tilt *= Basis(Vector3.UP, yaw * _guard_weight * _combat_weight * w)
+		var heel := _guard_steps.heel * _guard_weight * _combat_weight * w
+		if striking and toe >= 0 and _combat_weight > 0.0:
+			# Desplazar el tobillo lo justo para conservar el contacto al girar.
+			var ball := foot_world[i] * _rig.get_bone_pose_position(toe)
+			var pivot := Basis(Vector3.UP, footwork.pivot[i] * _combat_weight * w)
+			target += tilt * (ball - pivot * ball)
+			tilt *= pivot
+			heel += footwork.heel[i] * _combat_weight * w
+		if stride > 0.0 and toe >= 0:
+			# El clip de carrera puede tener la punta mirando al suelo.
+			# Aplanar primero la planta y pivotar sobre el metatarso trasero.
+			var ball := foot_world[i] * _rig.get_bone_pose_position(toe)
+			var flat := _body.global_basis * Vector3(0.012 * (2 * i - 1), -0.082, -0.11)
+			var level := Quaternion(ball.normalized(), flat.normalized())
+			tilt *= Basis(Quaternion.IDENTITY.slerp(level, stride * w))
+			if 2 * i - 1 == -_staff_step.stride_side:
+				heel += _staff_step.back_heel * stride * w
+		var kick := _support_kick(i)
+		if kick:
+			var planted := _body.global_basis.orthonormalized() * Basis(Vector3.UP, kick.pivot)
+			# +Y del pie sigue el metatarso, inclinado hasta la planta.
+			planted *= Basis(Vector3.RIGHT, -PI + atan2(KickPose.TOE_FORWARD, KickPose.ANKLE_HEIGHT))
+			var level := foot_world[i].orthonormalized().slerp(planted, kick.plant)
+			foot_world[i] = level.scaled(foot_world[i].get_scale())
+		var foot := tilt * foot_world[i]
+		var on_ball := heel > 0.0 and toe >= 0 and not _beam.active
+		var toe_basis := Basis.IDENTITY
+		if on_ball:
+			# Pivotar el tobillo alrededor del metatarso y dejar los dedos
+			# paralelos al suelo, también con el pie trasero abierto.
+			var ball := foot * _rig.get_bone_pose_position(toe)
+			var axis := ground_up.cross(ball).normalized()
+			var rock := Basis(axis, heel)
+			target += ball - rock * ball
+			toe_basis = to_rig.basis * foot * _rig.get_bone_pose(toe).basis
+			foot = rock * foot
+		_solve(leg, to_rig * target)
 		var pose := _rig.get_bone_global_pose(leg[2])
-		pose.basis = to_rig.basis * (tilt * foot_world[i])
+		pose.basis = to_rig.basis * foot
 		_rig.set_bone_global_pose(leg[2], pose)
+		if on_ball:
+			var toe_pose := _rig.get_bone_global_pose(toe)
+			toe_pose.basis = toe_basis
+			_rig.set_bone_global_pose(toe, toe_pose)
 
 
 ## IK de dos huesos en el espacio del rig. La rodilla conserva el lado hacia el que
@@ -210,9 +388,21 @@ func _solve(chain: Array, target: Vector3) -> void:
 		# un poco afuera, como al caminar.
 		var outward := -BEAM_KNEE_OUTWARD if chain[0] == _legs[0][0] else BEAM_KNEE_OUTWARD
 		pole = _rig.global_basis.inverse() * (-_body.global_basis.z + _body.global_basis.x * outward)
-	elif _combat_weight > 0.0:
-		var knee_dir := -_body.global_basis.z + _body.global_basis.x * (-0.32 if chain[0] == _legs[0][0] else 0.32)
-		pole = pole.lerp(_rig.global_basis.inverse() * knee_dir, _combat_weight)
+	elif _combat_weight > 0.0 or (_staff_step and _staff_step.stride_weight > 0.0):
+		var i := 0 if chain[0] == _legs[0][0] else 1
+		var side := -1.0 if i == 0 else 1.0
+		var outward := 0.32 - 0.24 * side * _guard_lead * _guard_weight
+		var knee_dir := -_body.global_basis.z + _body.global_basis.x * side * outward
+		knee_dir = knee_dir.rotated(Vector3.UP, _turn.foot_yaw[i] * _guard_weight)
+		if footwork and _enabled:
+			knee_dir = knee_dir.rotated(Vector3.UP, footwork.pivot[i] * _combat_weight)
+		var stride := _staff_step.stride_weight if _staff_step else 0.0
+		pole = pole.lerp(_rig.global_basis.inverse() * knee_dir, maxf(_combat_weight, stride))
+	var kick := _support_kick(0 if chain[0] == _legs[0][0] else 1)
+	if kick:
+		var facing := Vector3.FORWARD.rotated(Vector3.UP, kick.pivot)
+		var support := _rig.global_basis.inverse() * (_body.global_basis * facing)
+		pole = pole.normalized().lerp(support.normalized(), kick.plant)
 	var bend := pole - dir * pole.dot(dir)
 	if bend.length_squared() < 0.000001:
 		# Pierna estirada: doblar la rodilla hacia delante del tobillo.

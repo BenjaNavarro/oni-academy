@@ -93,6 +93,7 @@ func _run() -> void:
 	tap(KEY_F)
 	await frames(22)
 	check(player.held_object == item and item.position.y > 1.0, "F levanta el balón en el mapa real")
+	await frames(8)
 	check(player._carry._pose.active and player._carry._pose.influence > 0.95, "Pose de transporte")
 	key(KEY_G, true)
 	await frames(49)
@@ -132,6 +133,7 @@ func _run() -> void:
 	await _test_ledge()
 	await _test_lifecycle()
 	await _test_turns()
+	await _test_gestures()
 	stage.free()
 	await process_frame
 	print("Agarre y lanzamiento. Comprobaciones: ", checks, ". Fallos: ", failures)
@@ -166,7 +168,8 @@ func _test_ball_arm() -> void:
 	await frames(24)
 	var tucked := item.position
 	var arm := rig.to_global(rig.get_bone_global_pose(shoulder).origin)
-	check(tucked.x > arm.x and tucked.y < arm.y - 0.12 and absf(tucked.z) < 0.26,
+	# Al recoger da un paso hacia el balón: la profundidad se mide desde el cuerpo.
+	check(tucked.x > arm.x and tucked.y < arm.y - 0.12 and absf(tucked.z - player.global_position.z) < 0.26,
 		"F recoge el balón debajo del brazo derecho")
 	rig.skeleton_updated.connect(measure)
 	key(KEY_W, true)
@@ -335,8 +338,14 @@ func _test_pickup() -> void:
 	tap(KEY_F)
 	await frames(2)
 	check(not player.held_object, "Fuera de alcance")
-	item.position = Vector3(0, 0.17, -1.35)
-	var wall := box(Vector3(0, 1.5, -0.85), Vector3(4, 3, 0.1))
+	# El alcance es horizontal: a 1,5 m en el suelo ya no se recoge.
+	item.position = Vector3(0, 0.17, -1.5)
+	await frames(3)
+	tap(KEY_F)
+	await frames(2)
+	check(not player.held_object, "Hay que acercarse: a 1,5 m no lo alcanza")
+	item.position = Vector3(0, 0.17, -1.05)
+	var wall := box(Vector3(0, 1.5, -0.7), Vector3(4, 3, 0.1))
 	await frames(4)
 	tap(KEY_F)
 	await frames(2)
@@ -587,3 +596,70 @@ func _test_turns() -> void:
 		await frames(40)
 		check(player.is_on_floor() and player.position.y < 0.02 and rolling_ball.position.y > 0.1,
 			"Soltar durante la rodada no lanza al jugador ni hunde el balón")
+
+
+## Recoger del suelo agacha al personaje y la mano llega al objeto; F lo deja en el
+## suelo delante, quieto.
+func _test_gestures() -> void:
+	fixture()
+	var item := ball(Vector3(0, 0.17, -1.0))
+	await frames(8)
+	var rig: Skeleton3D = player._carry._gesture_pose._rig
+	var hand_bone := rig.find_bone("mixamorig_RightHand")
+	var feet := [rig.find_bone("mixamorig_LeftFoot"), rig.find_bone("mixamorig_RightFoot")]
+	var lowest := [INF]
+	var feet_high := [0.0]
+	var reach_gap := [INF]
+	var sample := func():
+		var hand: Vector3 = rig.to_global(rig.get_bone_global_pose(hand_bone).origin)
+		lowest[0] = minf(lowest[0], hand.y)
+		reach_gap[0] = minf(reach_gap[0], hand.distance_to(item.global_position))
+		for foot in feet:
+			feet_high[0] = maxf(feet_high[0], rig.to_global(rig.get_bone_global_pose(foot).origin).y)
+	rig.skeleton_updated.connect(sample)
+	var start_z: float = player.global_position.z
+	tap(KEY_F)
+	await frames(6)
+	check(player._carry.gesture == player._carry.Gesture.PICK and player.held_object == null, "F en el suelo empieza a agacharse antes de tomarlo")
+	var deepest := 0.0
+	for f in 30:
+		await physics_frame
+		deepest = maxf(deepest, player._foot_ik.pickup_dip)
+	rig.skeleton_updated.disconnect(sample)
+	check(player.held_object == item, "Lo toma al llegar la mano")
+	check(deepest > 0.25, "La cadera baja para recoger del suelo (%.2f m)" % deepest)
+	check(reach_gap[0] < 0.25, "La mano llega al balón (%.2f m)" % reach_gap[0])
+	check(feet_high[0] < 0.2, "Los pies siguen en el suelo (%.2f m)" % feet_high[0])
+	check(start_z - player.global_position.z > 0.2, "Da un paso hacia el objeto (%.2f m)" % (start_z - player.global_position.z))
+	await frames(20)
+	check(player._foot_ik.pickup_dip < 0.01 and player._carry._gesture_pose.amount < 0.01, "Se incorpora al terminar")
+	# Dejarlo en el suelo.
+	var front: Vector3 = player.global_position - player.global_basis.z.normalized() * 0.7
+	tap(KEY_F)
+	await frames(8)
+	check(player.held_object == item and player._carry.gesture == player._carry.Gesture.SET, "F empieza a dejarlo: lo baja antes de soltarlo")
+	await frames(40)
+	check(player.held_object == null and player._carry.gesture == player._carry.Gesture.NONE, "Lo suelta y se incorpora")
+	var flat := Vector2(item.global_position.x - front.x, item.global_position.z - front.z).length()
+	check(flat < 0.2 and item.global_position.y < 0.25, "Queda en el suelo delante (%.2f m del sitio, y=%.2f)" % [flat, item.global_position.y])
+	check(item.linear_velocity.length() < 0.3, "Queda quieto (%.2f m/s)" % item.linear_velocity.length())
+	# Guardar un objeto del inventario también tiene el gesto.
+	item.free()
+	var kit: RigidBody3D = preload("res://scripts/inventory/item_pickup.gd").create(&"medkit")
+	stage.add_child(kit)
+	kit.global_position = player.global_position - player.global_basis.z.normalized() * 0.8 + Vector3.UP * 0.1
+	await frames(20)
+	var kits: int = player.inventory.count(&"medkit")
+	tap(KEY_F)
+	await frames(4)
+	check(player.inventory.count(&"medkit") == kits and player._carry.gesture == player._carry.Gesture.PICK, "Guardar también se agacha antes")
+	await frames(30)
+	check(player.inventory.count(&"medkit") == kits + 1, "Al llegar la mano, lo guarda")
+	# Si el objeto se aleja durante el gesto, se cancela.
+	var far := ball(player.global_position - player.global_basis.z.normalized() * 1.0 + Vector3.UP * 0.17)
+	await frames(10)
+	tap(KEY_F)
+	await frames(3)
+	far.global_position += Vector3(0, 0, -4.0)
+	await frames(30)
+	check(player.held_object == null and player._carry.gesture == player._carry.Gesture.NONE, "Si el objeto se aleja, el gesto se cancela")

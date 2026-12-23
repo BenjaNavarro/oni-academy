@@ -43,6 +43,11 @@ var _melee: Melee
 ## Aceptar un clic ligeramente anticipado, sin repetir por mantener pulsado.
 const FIRE_BUFFER := 0.085
 var _fire_requested := false
+## Arrastrándose tumbado: los brazos avanzan y el arma solo se encara para usarla.
+var crawling := false
+## Segundos que el arma sigue encarada tras usarla durante el arrastre.
+const CRAWL_HOLD := 0.6
+var _crawl_hold := 0.0
 var _aim_held := false
 var _arm: SpringArm3D
 var _arm_length: float
@@ -119,6 +124,7 @@ func cancel() -> void:
 	pose.recoil = 0.0
 	pose.reload_blend = 0.0
 	pose.block = 0.0
+	pose.staff_low = 0.0
 	_arm.spring_length = _arm_length
 
 
@@ -173,6 +179,15 @@ func release(action: StringName) -> void:
 		_aim_held = false
 
 
+## Usar la pulsación desde el primer cuadro, sin depender de la mezcla visual.
+func aiming(orbit: bool) -> bool:
+	return _aim_held and equipped in GUNS and _gun_ready(orbit)
+
+
+func _gun_ready(orbit: bool) -> bool:
+	return not orbit and not _melee.is_busy and reload_left <= 0.0
+
+
 func tick(delta: float, allowed: bool, orbit: bool) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
 	_advance_switch(delta, allowed)
@@ -182,17 +197,29 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 	# Durante una maniobra el arma sigue en la mano, pero no se usa.
 	pose.loose_target = not allowed or _melee.stagger_left > 0.0
 	pose.set_drawn(true)
-	if pose.loose_target or switching:
+	var blocked := pose.loose_target
+	if pose.lying != &"":
+		_crawl_hold = maxf(0.0, _crawl_hold - delta)
+		if _aim_held or _fire_requested or cooldown > 0.0 or reload_left > 0.0 or throw_charge >= 0.0 or switching:
+			_crawl_hold = CRAWL_HOLD
+		# Tumbado las varas no golpean: van en la mano y solo se pueden lanzar.
+		pose.loose_target = blocked or equipped not in GUNS or (crawling and _crawl_hold <= 0.0)
+	if blocked or switching:
 		cancel()
 		return
-	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, 9.0 * delta)
-	if equipped not in GUNS:
+	var block_rate := 1.0 / Pose.STAFF_GUARD_TIME if equipped == &"staff" else 9.0
+	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, block_rate * delta)
+	if equipped == &"staff":
+		pose.staff_side = _melee.lead_blend
+		var low := 1.0 if _melee.guard.low else 0.0
+		pose.staff_low = low if is_zero_approx(pose.block) else move_toward(pose.staff_low, low, block_rate * delta)
+	if equipped not in GUNS and pose.lying == &"":
 		_update_rod_clearance()
 	if throw_charge >= 0.0:
 		throw_charge = minf(1.0, throw_charge + delta / THROW_CHARGE_TIME)
 		pose.aim = move_toward(pose.aim, 0.0, delta * 6.0)
 		_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
-		if _throw_released and pose.gripping():
+		if _throw_released and (pose.gripping() or (pose.lying != &"" and equipped not in GUNS)):
 			var weapon := equipped
 			var power := throw_charge
 			throw_charge = -1.0
@@ -207,7 +234,7 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 		pose.reload_blend = sin(PI * reload_left / gun.reload)
 		if reload_left == 0.0:
 			ammo[equipped] = gun.capacity
-	var ready := not orbit and not _melee.is_busy and reload_left <= 0.0
+	var ready := _gun_ready(orbit)
 	pose.aim = move_toward(pose.aim, 1.0 if _aim_held and ready else 0.0, delta * 6.0)
 	_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
 	# Primero sale el disparo, después sube el cañón.
@@ -226,7 +253,7 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 			ready = false
 	if not ready:
 		_fire_requested = false
-	elif _fire_requested and cooldown <= 0.0:
+	elif _fire_requested and cooldown <= 0.0 and (pose.lying == &"" or pose.gripping()):
 		_fire(gun)
 		_fire_requested = false
 
@@ -245,7 +272,7 @@ func finish_switch() -> void:
 func _advance_switch(delta: float, allowed: bool) -> void:
 	if not switching:
 		return
-	var instant := not allowed or _melee.stagger_left > 0.0
+	var instant := not allowed or _melee.stagger_left > 0.0 or (pose.lying != &"" and equipped not in GUNS)
 	if _pending != &"":
 		pose.draw = 0.0 if instant else move_toward(pose.draw, 0.0, delta / HOLSTER_TIME)
 		if pose.draw > 0.0:
@@ -262,7 +289,10 @@ func _advance_switch(delta: float, allowed: bool) -> void:
 ## Se consulta la pose libre para no alternar entre tocar y soltar la superficie.
 func _update_rod_clearance() -> void:
 	var grip := pose.rod_grip(_melee.strike)
-	var hit := _ray(grip.origin, grip.origin - grip.basis.z * (pose.model.rod_length + 0.08))
+	# Este sondeo precede a la flexión de piernas y al giro de hombros del rig.
+	# Anticipar el plano del suelo sin ampliar la consulta de daño.
+	var margin := 0.30 if _melee.strike.is_busy() and grip.basis.z.y > 0.0 else 0.08
+	var hit := _ray(grip.origin, grip.origin - grip.basis.z * (pose.model.rod_length + margin))
 	pose.rod_plane = Plane()
 	if not hit.is_empty() and hit.normal != Vector3.ZERO and Melee.is_hard_surface(hit.collider):
 		pose.rod_plane = _body.global_transform.affine_inverse() * Plane(hit.normal, hit.position)

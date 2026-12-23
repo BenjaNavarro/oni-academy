@@ -103,7 +103,7 @@ func _process(_delta):
 		timing_bar.value = 100.0 * (1.0 - player_ref.dash_timer / player_ref.dodge_duration)
 		timing_bar.modulate = Color(0, 0.83, 0.67) if can_chain else Color(0.3, 0.67, 0.97)
 		timing_label.text = "DOBLE A, D O S" if can_chain else "ESQUIVA"
-		if player_ref.stamina < player_ref.action_cost(player_ref.dodge_stamina_cost, &"dodge"):
+		if player_ref.stamina < player_ref.action_cost(player_ref.next_dodge_cost(), &"dodge"):
 			timing_label.text = "ESTAMINA INSUFICIENTE"
 			timing_bar.modulate = Color(1, 0.4, 0.3)
 		elif player_ref.has_queued_dodge():

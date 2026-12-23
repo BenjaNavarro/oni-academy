@@ -87,7 +87,7 @@ func _strike_and_guard() -> void:
 	var tech := Catalog.technique(Catalog.Kind.PUNCH, Catalog.Cut.STRAIGHT)
 	strike.begin(Catalog.Kind.PUNCH, Catalog.Cut.STRAIGHT, 1, tech)
 	check(strike.phase == Strike.Phase.WINDUP, "El golpe empieza preparando")
-	check(strike.feint_punch() and strike.feint and strike.phase == Strike.Phase.RECOVER, "Cancelar al preparar es un amague")
+	check(strike.try_feint() and strike.feint and strike.phase == Strike.Phase.RECOVER, "Cancelar al preparar es un amague")
 	var events := []
 	for i in 30:
 		events.append(strike.tick(1.0 / 60.0))
@@ -98,7 +98,7 @@ func _strike_and_guard() -> void:
 		events.append(strike.tick(1.0 / 60.0))
 	check(events.count(Strike.Event.STARTED_ACTIVE) == 1 and events.count(Strike.Event.FINISHED) == 1 and not strike.is_busy(), "Preparar, golpear y recuperar")
 	strike.begin(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT, 1, Catalog.technique(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT))
-	check(not strike.feint_punch(), "La patada no se amaga")
+	check(not strike.try_feint(), "La patada no se amaga")
 	strike.interrupt()
 	check(not strike.is_busy(), "Interrumpir deja el golpe libre")
 
@@ -270,11 +270,14 @@ func _guard() -> void:
 	var results := _record_hits(player)
 	mouse(true)
 	await frames(3)
+	var before_parry: float = target.stamina
 	target.movement_input.action_pressed.emit(&"block-aim")
+	check(target.stamina == before_parry, "Abrir la ventana de desvío es gratis")
 	await frames(24)
 	mouse(false)
 	await frames(6)
 	check(results == [Guard.Result.PARRIED], "Pulsar la guardia a tiempo desvía el golpe")
+	check(target.stamina == before_parry, "El desvío conserva la estamina")
 	check(target.vitality.trauma == 0.0, "El desvío no causa daño")
 	check(player._melee.stagger_left > 0.0 or player.posture.current < player.posture.max_posture, "El atacante desviado pierde postura y queda aturdido")
 	check(target._melee.riposte_left > 0.0, "El desvío abre una réplica")
@@ -325,7 +328,9 @@ func _guard() -> void:
 	# La guardia propia no deja golpear, y al soltarla se vuelve a poder.
 	fixture()
 	await frames(8)
+	player.stamina = 0.0
 	_button(MOUSE_BUTTON_RIGHT, true)
+	check(player._melee.guard.parry_left > 0.0, "Se puede desviar incluso con estamina agotada")
 	await frames(4)
 	check(player._melee.guard.active, "El clic derecho levanta la guardia")
 	_button(MOUSE_BUTTON_RIGHT, false)

@@ -86,6 +86,10 @@ func posture_recovery_multiplier() -> float:
 	return 1.0 + Catalog.POSTURE_RECOVERY_BONUS * efficiency(&"agilidad")
 
 
+func melee_speed_multiplier() -> float:
+	return 1.0 + 0.16 * efficiency(&"agilidad") + 0.20 * efficiency(&"cuerpo_a_cuerpo") + 0.06 * efficiency(&"fuerza")
+
+
 ## Factor sobre las consecuencias de una caída.
 func fall_damage_factor() -> float:
 	return 1.0 - Catalog.FALL_DAMAGE_REDUCTION * efficiency(&"acrobacias")
