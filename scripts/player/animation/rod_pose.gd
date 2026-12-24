@@ -45,7 +45,7 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 	var release := (1.0 - strike.feint_return()) * (1.0 - smoothstep(0.08, 0.94, recovery))
 	weight = armed * release
 	var drive := smoothstep(-0.22, 0.75, pull - 1.0 + sweep) * weight
-	var load := weight - drive
+	var windup_weight := weight - drive
 	# El arco lateral ya acelera en active_sweep. Evitar acelerar dos veces el pecho.
 	swing = lerpf(clampf(sweep, 0.0, 1.0), smoothstep(0.0, 0.86, sweep), 0.5) * weight
 	wind = weight - swing
@@ -55,7 +55,7 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 	hips = Vector3.ZERO
 	if strike.is_rod_thrust():
 		# La zancada y la elevación del talón las resuelve place_thrust.
-		yaw = side * ((0.16 if long else 0.42) * drive - 0.24 * load)
+		yaw = side * ((0.16 if long else 0.42) * drive - 0.24 * windup_weight)
 		_blend_from_previous(carry)
 		return
 
@@ -64,10 +64,10 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 	if travel != 0.0:
 		var bias := side * (-0.10 if long else 0.23)
 		twist = bias * weight + travel * ((0.68 if long else 0.56) * wind - 0.83 * swing)
-		yaw = travel * ((0.37 if long else 0.24) * load - (0.62 if long else 0.49) * drive)
+		yaw = travel * ((0.37 if long else 0.24) * windup_weight - (0.62 if long else 0.49) * drive)
 	else:
 		twist = side * ((0.12 if long else 0.59) * swing - (0.42 if long else 0.21) * wind)
-		yaw = side * ((0.21 if long else 0.36) * drive - 0.19 * load)
+		yaw = side * ((0.21 if long else 0.36) * drive - 0.19 * windup_weight)
 	lean = (0.005 - vertical * 0.12) * wind - (0.18 - vertical * 0.16) * swing
 	roll = travel * (0.13 * swing - 0.08 * wind) - side * vertical * 0.055 * weight
 	elbow_lift += (0.62 - 0.36 * vertical) * wind + (0.40 + 0.28 * vertical) * swing
@@ -75,10 +75,10 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 	# Flexionar antes del ascendente y recibir el peso al terminar el descendente.
 	var dip := 0.078 if vertical > 0.0 else (0.012 if vertical < 0.0 else 0.038)
 	var finish := 0.074 if vertical < 0.0 else (0.006 if vertical > 0.0 else 0.032)
-	var shift := float(step.step_side) * (drive - load)
-	hips = Vector3(shift * (0.042 if long else 0.065), -dip * load - finish * drive, 0.0)
+	var shift := float(step.step_side) * (drive - windup_weight)
+	hips = Vector3(shift * (0.042 if long else 0.065), -dip * windup_weight - finish * drive, 0.0)
 	if not long:
-		hips += step.step_direction * (0.06 * drive - 0.027 * load)
+		hips += step.step_direction * (0.06 * drive - 0.027 * windup_weight)
 	if strike.tech.crouched:
 		yaw *= 0.36
 		hips *= 0.25

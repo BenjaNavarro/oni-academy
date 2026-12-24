@@ -9,6 +9,7 @@ const Course = preload("res://scripts/obstacles/knockdown_course.gd")
 
 func _run() -> void:
 	await _direct_knockdown()
+	await _gear_follows_body()
 	await _many_hits()
 	await _pusher(4.0, true)
 	await _pusher(100.0, false)
@@ -66,6 +67,47 @@ func _direct_knockdown() -> void:
 	check(player.is_on_floor() and not player.is_prone and not player.is_crouching, "Queda de pie en el suelo")
 	check(absf(player.global_position.y) < 0.1, "A la altura del suelo (%.2f)" % player.global_position.y)
 	check(events == ["down", "up"], "Señales knocked_down y got_up (%s)" % [events])
+
+
+## El equipo del cuerpo y el escudo de la mano siguen a la pose que se dibuja, tanto
+## con el ragdoll como al incorporarse.
+func _gear_follows_body() -> void:
+	_stage()
+	await frames(10)
+	player.toggle_shield()
+	await frames(30)
+	var rig: Skeleton3D = player.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var gear = player._gear
+	var at_bone := func(piece: Node3D, bone: int) -> float:
+		return piece.global_position.distance_to((rig.global_transform * rig.get_bone_global_pose(bone)).origin)
+	var rest := {}
+	for id in gear.pieces:
+		if gear.pieces[id].visible:
+			rest[id] = 0.0
+	var item: Node3D = player._off_hand_pose.model
+	var hand := rig.find_bone("mixamorig_LeftHand" if player._off_hand_pose.side < 0 else "mixamorig_RightHand")
+	var worst := {"gear": 0.0, "hand": 0.0}
+	# Dentro de skeleton_updated los huesos tienen la pose final, la que se ve.
+	var measure := func() -> void:
+		for id in rest:
+			var d: float = at_bone.call(gear.pieces[id], gear._bones[id])
+			if player.is_knocked_down or player.is_getting_up:
+				worst.gear = maxf(worst.gear, absf(d - rest[id]))
+			else:
+				rest[id] = d
+		if player.is_knocked_down or player.is_getting_up:
+			worst.hand = maxf(worst.hand, at_bone.call(item, hand))
+	rig.skeleton_updated.connect(measure)
+	await frames(2)
+	check(rest.size() >= 4 and item.visible, "Lleva equipo encima y el escudo en la mano (%s)" % [rest.keys()])
+	player.knock_down(Vector3(3.5, 2, 0))
+	var n := 0
+	while (player.is_knocked_down or player.is_getting_up) and n < 500:
+		await physics_frame
+		n += 1
+	rig.skeleton_updated.disconnect(measure)
+	check(worst.gear < 0.02, "El equipo sigue al cuerpo derribado (se separa %.2f m)" % worst.gear)
+	check(worst.hand < 0.08, "El escudo sigue a la mano (se separa %.2f m)" % worst.hand)
 
 
 ## Golpes en varias direcciones: ninguno debe hacer explotar el ragdoll.

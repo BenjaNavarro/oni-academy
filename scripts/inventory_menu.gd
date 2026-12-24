@@ -110,6 +110,11 @@ func drop(id: StringName) -> void:
 func equip(id: StringName) -> void:
 	if Catalog.kind(id) != Catalog.Kind.WEAPON:
 		return
+	# El escudo va en la otra mano y convive con el arma.
+	if id == &"shield":
+		player.toggle_shield()
+		_rebuild.call_deferred()
+		return
 	player.equip(&"unarmed" if player.chosen_weapon() == id else id)
 	_rebuild.call_deferred()
 
@@ -257,7 +262,7 @@ func _rebuild() -> void:
 	for slot in Catalog.EQUIPMENT:
 		var id: StringName = slot[0]
 		if inventory.has(id):
-			var tag: String = "elegida" if id == chosen else WEAPON_KEYS.get(id, "")
+			var tag: String = "elegida" if id == chosen or (id == &"shield" and player.has_shield()) else WEAPON_KEYS.get(id, "")
 			_row(Zone.GEAR, id, inventory.count(id), null, tag, slot[1])
 		else:
 			_empty(Zone.GEAR, "%s · vacío" % slot[1])

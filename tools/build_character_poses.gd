@@ -350,6 +350,7 @@ func pose_ledge(kind: String, t: float, duration: float):
 
 const Traversal := preload("res://scripts/player/ledge_traversal.gd")
 const Beam := preload("res://scripts/player/beam_balance.gd")
+const Climb := preload("res://scripts/player/ladder_climb.gd")
 
 func reset_traversal_pose() -> void:
 	for i in range(skeleton.get_bone_count()):
@@ -365,6 +366,166 @@ func palm(side: String, fingers: Vector3, weight := 1.0) -> void:
 	var z := Vector3.DOWN.slide(y).normalized()
 	var hand := side + "Hand"
 	set_world_rotation(hand, world_rotation(hand).slerp(Basis(y.cross(z), y, z).get_rotation_quaternion(), weight))
+
+func ladder_fingers(hand: String, grip: float, tension: float) -> void:
+	for finger in ["Index", "Middle", "Ring", "Pinky"]:
+		for joint in range(1, 4):
+			var bone := skeleton.find_bone("mixamorig_" + hand + finger + str(joint))
+			if bone < 0:
+				continue
+			var curl: float = [0.34, 0.62, 0.47][joint - 1]
+			var rest := skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()
+			var flex := rest * Quaternion(Vector3.RIGHT, curl * tension)
+			skeleton.set_bone_pose_rotation(bone, skeleton.get_bone_pose_rotation(bone).slerp(flex, grip))
+
+## El reloj retrocede al deslizarse. Las palmas envuelven los cantos exteriores,
+## las puntas rozan el frente de los largueros y las rodillas absorben la llegada.
+func pose_ladder_slide(t: float) -> void:
+	reset_traversal_pose()
+	var height := Climb.root_at(t).y
+	var available := Climb.Ladder.HEIGHT - height
+	var top := 1.0 - smoothstep(0.58, 1.42, available)
+	var airborne := smoothstep(Climb.CLEARANCE, 0.50, height)
+	var grip := smoothstep(0.055, Climb.GRIP * 0.84, t)
+	var settle := smoothstep(0.0, Climb.GRIP, t)
+	var rail_front := Climb.DISTANCE - Climb.Ladder.RAIL_SIZE.z * 0.5
+	var outer := Climb.Ladder.RAIL_X + Climb.Ladder.RAIL_SIZE.x * 0.5
+	var hips := Vector3(0.0, 0.81 + 0.085 * airborne - 0.25 * top, 0.098 + 0.105 * top)
+	move_hips(world_pos("Hips").lerp(hips, settle))
+	var lean := 14.0 + 21.0 * top + 9.0 * (1.0 - airborne)
+	rotate_world("Spine", lean * 0.62 * settle)
+	rotate_world("Spine1", lean * 0.38 * settle)
+	rotate_world("Neck", (8.0 - 0.48 * lean) * settle)
+	rotate_world("Head", 5.0 * settle)
+	for side in ["Left", "Right"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var hand: String = side + "Hand"
+		var foot: String = side + "Foot"
+		# No buscar el larguero por encima de la plataforma.
+		var hand_y := minf(1.31 + s * 0.045 - 0.12 * (1.0 - airborne), available - 0.045)
+		var wrist := Vector3(s * (outer - 0.006), hand_y, rail_front - 0.044)
+		wrist = base_positions[hand].lerp(wrist, grip)
+		rotate_world_axis(side + "Shoulder", Vector3.BACK, -s * top * 12.0 * grip)
+		solve_limb(side + "Arm", side + "ForeArm", hand, wrist, Vector3(s * 0.7, -0.8, -0.72))
+		var fingers := Vector3(s * 0.26, 0.08, 1.0).normalized()
+		var inward := Vector3(-s, 0.0, 0.0).slide(fingers).normalized()
+		var grasp := Basis(fingers.cross(inward), fingers, inward).get_rotation_quaternion()
+		set_world_rotation(hand, world_rotation(hand).slerp(grasp, grip))
+		ladder_fingers(hand, grip, 0.70)
+
+		var ankle := Vector3(s * (Climb.Ladder.RAIL_X - 0.045), 0.091 - Climb.CLEARANCE,
+			rail_front - 0.205)
+		ankle.y += airborne * (0.105 + 0.026 * s)
+		ankle.x *= lerpf(0.65, 1.0, airborne)
+		ankle.z -= 0.11 * (1.0 - airborne)
+		var plant := smoothstep(0.0, Climb.GRIP * 0.75, t)
+		ankle = base_positions[foot].lerp(ankle, plant)
+		ankle.y += 0.045 * sin(PI * plant)
+		solve_limb(side + "UpLeg", side + "Leg", foot, ankle, Vector3(s * 0.82, 0.0, 1.0))
+		var toe := Vector3(0.18 * s, -0.62 + 0.20 * airborne, 0.80).normalized()
+		var align := Quaternion(base_rotations[foot] * Vector3.UP, toe)
+		set_world_rotation(foot, Quaternion.IDENTITY.slerp(align, plant) * base_rotations[foot])
+	ladder_blend_to_idle(smoothstep(0.0, 0.13, t))
+
+## En el espacio del modelo +Z es hacia la escalera y +X es la izquierda.
+## La mano y el pie opuestos avanzan dos travesaños mientras el otro par
+## permanece fijo. El mismo recorrido, leído al revés, sirve para el descenso.
+func pose_ladder(t: float) -> void:
+	reset_traversal_pose()
+	var rise := Climb.Ladder.SPACING
+	var steps := clampf((t - Climb.GRIP) / Climb.STEP, 0.0, Climb.LAST_STEP)
+	var k := floori(steps)
+	var u := steps - k
+	var lead := 1.0 if k % 2 == 0 else -1.0
+	var enter := smoothstep(0.0, Climb.GRIP, t)
+	var p := clampf((t - Climb.PULL) / (Climb.FINISH - Climb.PULL), 0.0, 1.0)
+	var stand := smoothstep(0.64, 1.0, p)
+	var hold := enter * (1.0 - stand)
+	var reach := cos(PI * steps)
+	var sway := -0.043 * sin(PI * steps)
+	var brace := smoothstep(Climb.LAST_STEP - 3.0, Climb.LAST_STEP, steps)
+	var crouch := smoothstep(Climb.LAST_STEP - 1.0, Climb.LAST_STEP, steps)
+	var root := Climb.root_at(t)
+	# Descontar el desplazamiento del cilindro para mantener los apoyos en el mundo.
+	var origin := Vector3(0.0, root.y - Climb.Ladder.HEIGHT, -root.z)
+	var idle_hips := world_pos("Hips")
+	var hip := Vector3(sway, 0.934 + 0.023 * sin(PI * u) ** 2 - 0.052 * brace - 0.165 * crouch,
+		0.20 + 0.026 * sin(PI * u) ** 2)
+	var pitch := 14.0 + 10.0 * brace + 11.0 * crouch
+	if p > 0.0:
+		var start := Vector3(0, -2.0 * rise + Climb.CLEARANCE, -Climb.DISTANCE)
+		hip = pose_track([0.0, 0.22, 0.44, 0.66, 0.86, 1.0], [
+			start + hip, Vector3(0.032, 0.254, -0.31), Vector3(0.022, 0.46, -0.11),
+			Vector3(-0.044, 0.64, 0.24), Vector3(-0.03, 0.87, 0.60), origin + idle_hips
+		], p) - origin
+		pitch += 18.0 * sin(PI * smoothstep(0.0, 0.81, p))
+	move_hips(idle_hips.lerp(hip, enter))
+	rotate_world_axis("Hips", Vector3.UP, 6.0 * reach * hold)
+	rotate_world("Spine", pitch * 0.64 * hold)
+	rotate_world("Spine1", pitch * 0.36 * hold)
+	rotate_world_axis("Spine2", Vector3.UP, -12.0 * reach * hold)
+	rotate_world_axis("Spine1", Vector3.BACK, 5.5 * reach * hold)
+	rotate_world("Neck", -(pitch * 0.7 + 12.0 * (1.0 - brace)) * hold)
+	rotate_world("Head", -6.0 * hold)
+	for side in ["Left", "Right"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var foot: String = side + "Foot"
+		var hand: String = side + "Hand"
+		var stepping := s == lead
+		var stride := smoothstep(0.02, 0.98, u) if stepping else 0.0
+		var lift := sin(PI * stride)
+		var support := k + (2.0 * stride if stepping else 1.0)
+		var ankle := Vector3(s * (0.145 + 0.026 * lift), (support - steps) * rise + 0.091 - Climb.CLEARANCE,
+			Climb.DISTANCE - 0.112 - 0.15 * lift)
+		# El pie inferior parte del piso, un poco por detrás del primero.
+		ankle.z -= 0.25 * (1.0 - smoothstep(0.0, 0.8, support))
+		var foot_weight := smoothstep(0.12, Climb.GRIP, t)
+		ankle = base_positions[foot].lerp(ankle, foot_weight)
+		ankle.y += 0.055 * sin(PI * foot_weight)
+		var grab := smoothstep(0.0, 0.88, u)
+		var low := mini(k + 5, Climb.Ladder.RUNGS)
+		var high := mini(k + 7, Climb.Ladder.RUNGS)
+		var bar := minf(k + 6, Climb.Ladder.RUNGS) if stepping else lerpf(low, high, grab)
+		var arc := 0.0 if stepping or low == high else sin(PI * grab)
+		var wrist := Vector3(s * (0.227 + 0.034 * arc), (bar - steps) * rise + 0.020 - Climb.CLEARANCE,
+			Climb.DISTANCE - 0.058 - 0.102 * arc)
+		var grip := smoothstep(0.0 if s > 0 else 0.05, 0.36 if s > 0 else Climb.GRIP, t)
+		wrist = base_positions[hand].lerp(wrist, grip)
+		wrist.x += 0.13 * s * sin(PI * grip)
+		if p > 0.0:
+			# La derecha pisa la plataforma, la izquierda impulsa y luego la sigue.
+			var planted := Vector3(s * 0.145, 0.091 - (1.0 if s > 0 else 2.0) * rise, -0.112)
+			var finish: Vector3 = base_positions[foot] + Vector3(0, Climb.CLEARANCE, Climb.LANDING)
+			if s < 0:
+				ankle = pose_track([0.0, 0.16, 0.31, 0.48, 0.68, 0.84, 1.0], [planted,
+					Vector3(-0.16, -0.27, -0.23), Vector3(-0.17, 0.16, -0.15), Vector3(-0.15, 0.12, 0.32),
+					Vector3(-0.15, 0.105, 0.32), Vector3(-0.12, 0.19, 0.57), finish], p) - origin
+			else:
+				ankle = pose_track([0.0, 0.36, 0.46, 0.57, 0.72, 0.86, 1.0], [planted, planted,
+					Vector3(0.16, -0.13, -0.21), Vector3(0.16, 0.18, -0.13), Vector3(0.19, 0.18, 0.41), finish, finish], p) - origin
+			grip = 1.0 - smoothstep(0.12 if s < 0 else 0.20, 0.58 if s < 0 else 0.70, p)
+			wrist = Vector3(s * 0.227, 0.020, -0.058) - origin
+			wrist = (base_positions[hand] + hip - idle_hips).lerp(wrist, grip)
+			wrist += Vector3(s * 0.13, 0.13, 0.13) * sin(PI * grip)
+		var knee := Vector3(s * (0.88 + 0.6 * brace), 0.0, 0.76).lerp(Vector3.BACK, smoothstep(0.25, 0.91, p))
+		solve_limb(side + "UpLeg", side + "Leg", foot, ankle, knee)
+		var flat := Vector3(0.06 * s, -0.62, 0.78).normalized()
+		var align := Quaternion(base_rotations[foot] * Vector3.UP, flat)
+		set_world_rotation(foot, Quaternion.IDENTITY.slerp(align, foot_weight * (1.0 - stand)) * base_rotations[foot])
+		rotate_world(foot, 12.0 * lift)
+		rotate_world_axis(side + "Shoulder", Vector3.BACK, s * grip * (11.0 - 23.0 * brace))
+		var elbow := Vector3(s * 0.62, -0.55, -1.0)
+		solve_limb(side + "Arm", side + "ForeArm", hand, wrist, elbow)
+		palm(side, Vector3(0.0, -0.08, 1.0), grip)
+		ladder_fingers(hand, grip, 1.0 - 0.78 * arc)
+	ladder_blend_to_idle(smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.88, 1.0, p)))
+
+func ladder_blend_to_idle(blend: float) -> void:
+	# En los extremos recuperar el reposo exacto, sin cambiar de golpe los codos.
+	if blend < 1.0:
+		for i in skeleton.get_bone_count():
+			var initial: Quaternion = base_pose[i].basis.get_rotation_quaternion()
+			skeleton.set_bone_pose_rotation(i, initial.slerp(skeleton.get_bone_pose_rotation(i), blend))
 
 func pose_beam(walk: bool, p: float) -> void:
 	reset_traversal_pose()
@@ -1041,6 +1202,53 @@ func pose_prone_spring_up(t: float, duration: float) -> void:
 		}
 	_pose_from_prone_keys(keys, clampf(t / duration, 0.0, 1.0))
 
+# Levantarse desde boca arriba tras un derribo. La cabeza apunta a -Z y los pies a +Z, así que
+# termina de pie mirando hacia donde quedaron los pies: se sienta, apoya una mano atrás, recoge
+# las piernas, pasa el peso a los pies y sube.
+const SUPINE_UP_TIMES: Array[float] = [0.0, 0.22, 0.45, 0.68, 1.0]
+# Avance de la cadera tumbada respecto de donde queda de pie. player.gd usa el mismo valor.
+const SUPINE_UP_HIPS_Z := -0.32
+
+func pose_supine_get_up(t: float, duration: float) -> void:
+	_reset_to_base()
+	var stand_y := world_pos("Hips").y
+	var keys := {
+		"times": SUPINE_UP_TIMES,
+		"hips_y": [LYING_SUPINE_HIP_CLEARANCE, 0.17, 0.24, stand_y - 0.46, stand_y],
+		"hips_z": [SUPINE_UP_HIPS_Z, -0.32, -0.20, -0.05, 0.0],
+		"pitch": [-86.0, -38.0, 2.0, 34.0, 0.0],
+		"spine": [-4.0, 18.0, 26.0, 14.0, 0.0],
+		"spine1": [0.0, 10.0, 14.0, 8.0, 0.0],
+		"neck": [14.0, 6.0, -10.0, -20.0, 0.0],
+		"head": [6.0, 4.0, -6.0, -10.0, 0.0],
+	}
+	for side in ["Left", "Right"]:
+		var s := 1.0 if side == "Left" else -1.0
+		var lead: bool = side == "Left"
+		var foot_floor: float = base_positions[side + "Foot"].y
+		var stand_pole := Vector3(s * 0.35, -1.0, -0.3).normalized()
+		var back_pole := Vector3(s * 0.45, 0.1, -1.0).normalized()
+		keys[side] = {
+			# Piernas estiradas; el pie izquierdo se recoge primero y el derecho lo sigue.
+			"foot": [Vector3(s * 0.17, 0.09, 0.52),
+				Vector3(s * 0.18, foot_floor, 0.20) if lead else Vector3(s * 0.19, 0.09, 0.46),
+				Vector3(s * 0.19, foot_floor, 0.06) if lead else Vector3(s * 0.19, foot_floor, 0.16),
+				Vector3(s * 0.17, foot_floor, 0.05), base_positions[side + "Foot"]],
+			"knee_down": [0.0, 0.0, 0.0, 0.0, 0.0],
+			"knee_pole": [Vector3(s * 0.1, 1.0, 0.0), Vector3(s * 0.25, 1.0, 0.1), Vector3(s * 0.3, 0.8, 0.6),
+				Vector3(s * 0.2, 0.2, 1.0), Vector3(0.0, 0.0, 1.0)],
+			# Boca arriba los dedos miran al techo; al recogerse, la planta se apoya.
+			"foot_pitch": [-72.0, -8.0 if lead else -55.0, 0.0, 0.0, 0.0],
+			# Brazos abiertos en el piso, manos atrás para sentarse; la derecha sostiene mientras
+			# la izquierda va al frente y ambas acompañan la subida.
+			"hand": [Vector3(s * 0.46, 0.05, -0.50), Vector3(s * 0.34, 0.05, -0.62),
+				Vector3(s * 0.22, 0.52, 0.30) if lead else Vector3(s * 0.36, 0.05, -0.50),
+				Vector3(s * 0.25, 0.66, 0.42), base_positions[side + "Hand"]],
+			"arm_pole": [Vector3(s, 0.4, 0.0), back_pole, stand_pole if lead else back_pole, stand_pole, stand_pole],
+			"palm": [1.0, 1.0, 0.0 if lead else 1.0, 0.0, 0.0],
+		}
+	_pose_from_prone_keys(keys, clampf(t / duration, 0.0, 1.0))
+
 func _reset_to_base() -> void:
 	for i in range(skeleton.get_bone_count()):
 		skeleton.set_bone_pose_position(i, base_pose[i].origin)
@@ -1065,7 +1273,8 @@ func _pose_from_prone_keys(keys: Dictionary, p: float) -> void:
 		var foot: Vector3 = _key_spline(times, k["foot"], p)
 		foot.y = maxf(foot.y, 0.07)
 		var down_weight := clampf(_key_spline(times, k["knee_down"], p), 0.0, 1.0)
-		legs[side] = {"foot": foot, "pole": Vector3.BACK.lerp(Vector3.DOWN, down_weight).normalized(), "pitch": _key_spline(times, k["foot_pitch"], p)}
+		var pole: Vector3 = _key_spline(times, k["knee_pole"], p) if k.has("knee_pole") else Vector3.BACK.lerp(Vector3.DOWN, down_weight)
+		legs[side] = {"foot": foot, "pole": pole.normalized(), "pitch": _key_spline(times, k["foot_pitch"], p)}
 	# La rodilla no atraviesa el piso: si baja de GET_UP_KNEE_FLOOR, sube la cadera y vuelve a resolver.
 	for _pass in 4:
 		_solve_get_up_legs(legs)
@@ -1100,8 +1309,17 @@ func _solve_get_up_legs(legs: Dictionary) -> void:
 			foot.y += GET_UP_TOE_FLOOR - toe_y
 
 func pose(kind: String, t: float, duration: float):
+	if kind == "ladder_slide":
+		pose_ladder_slide(t)
+		return
+	if kind == "ladder_climb":
+		pose_ladder(t)
+		return
 	if kind.begins_with("prone_get_up"):
 		pose_prone_get_up(t, duration, kind.ends_with("_crouch"))
+		return
+	if kind == "supine_get_up":
+		pose_supine_get_up(t, duration)
 		return
 	if kind == "prone_spring_up":
 		pose_prone_spring_up(t, duration)
@@ -1460,6 +1678,7 @@ func build():
 	var running_backwards_only := args.has("--running-backwards-only")
 	var diagonal_only := args.has("--diagonal-only")
 	var ledge_only := args.has("--ledge-only")
+	var ladder_only := args.has("--ladder-only")
 	var boxes_only := args.has("--boxes-only")
 	var traversal_only := args.has("--traversal-only")
 	var wall_run_only := args.has("--wall-run-only")
@@ -1467,7 +1686,9 @@ func build():
 	var hard_landing_only := args.has("--hard-landing-only")
 	var get_up_only := args.has("--get-up-only")
 	var kinds: Array[String]
-	if boxes_only:
+	if ladder_only:
+		kinds = ["ladder_climb", "ladder_slide"]
+	elif boxes_only:
 		kinds = ["vault_box_step", "vault_box_hurdle", "vault_box_mid", "vault_box_low", "vault_box_fence"]
 	elif traversal_only:
 		kinds = ["vault_hurdle", "vault_low", "vault_fence", "vault_hang", "beam_idle", "beam_walk", "beam_crouch_idle", "beam_crouch_walk"]
@@ -1478,7 +1699,7 @@ func build():
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
 	elif get_up_only:
-		kinds = ["prone_get_up", "prone_get_up_crouch", "prone_get_down", "prone_get_down_crouch", "prone_spring_up"]
+		kinds = ["prone_get_up", "prone_get_up_crouch", "prone_get_down", "prone_get_down_crouch", "prone_spring_up", "supine_get_up"]
 	elif wall_run_only:
 		kinds = ["wall_run_left", "wall_run_right"]
 	elif wall_jump_only:
@@ -1524,14 +1745,16 @@ func build():
 		var shimmy := kind.begins_with("ledge_shimmy_")
 		var wall_jump := kind.begins_with("wall_jump_")
 		var air_flip := AIR_FLIP_AXES.has(kind)
-		if boxes_only:
+		if ladder_only:
+			clip.length = Climb.PULL if kind == "ladder_slide" else Climb.FINISH
+		elif boxes_only:
 			clip.length = {"vault_box_step": 0.68, "vault_box_hurdle": 0.74, "vault_box_mid": 0.80, "vault_box_low": 0.86, "vault_box_fence": 0.96}[kind]
 		elif traversal_only:
 			clip.length = {"vault_hurdle": 0.70, "vault_low": 0.78, "vault_fence": 0.88, "vault_hang": 1.18, "beam_idle": 2.65, "beam_walk": 1.0, "beam_crouch_idle": 2.65, "beam_crouch_walk": 1.0}[kind]
 		elif dodge_only:
 			clip.length = 0.30
 		elif get_up_only:
-			clip.length = 0.8 if kind.ends_with("_crouch") or kind == "prone_spring_up" else 1.0
+			clip.length = 0.8 if kind.ends_with("_crouch") or kind == "prone_spring_up" else (1.4 if kind == "supine_get_up" else 1.0)
 		elif kind == "hard_landing" or kind.begins_with("roll_"):
 			clip.length = 0.8
 		elif kind == "crouch_kneel":
@@ -1556,13 +1779,13 @@ func build():
 			clip.length = player.get_animation("walking").length
 		else:
 			clip.length = {"crouched": 2.4, "crouch_walk": 1.1, "slide": 0.9, "prone": 1.0, "prone_crawl": 1.35, "prone_side_left": 2.4, "prone_side_right": 2.4, "prone_supine": 2.4, "jump": 0.32, "fall": 1.2, "crouch_jump": 0.32, "crouch_fall": 1.2, "running_jump_left": 0.50, "running_jump_right": 0.50, "dash": 0.20, "jedi_sprint": 0.65, "walking_backwards": 1.05, "crouch_walk_backwards": 1.1, "crouch_strafe_left": 1.15, "crouch_strafe_right": 1.15, "jump_charge": 1.0, "jump_charge_walk_backwards": 1.05, "jump_charge_strafe_left": 0.66 * TURNED_WALK_STRETCH, "jump_charge_strafe_right": 0.66 * TURNED_WALK_STRETCH, "crouch_run_no_slide": 1.0, "ledge_grab": 0.35, "ledge_hang": 2.0, "ledge_climb": 1.1, "ledge_reach": 0.32}[kind]
-		clip.loop_mode = Animation.LOOP_NONE if kind.begins_with("vault_") or get_up_only or dodge_only or wall_jump or air_flip or kind.begins_with("roll_") or kind in ["hard_landing", "jump", "crouch_jump", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
+		clip.loop_mode = Animation.LOOP_NONE if ladder_only or kind.begins_with("vault_") or get_up_only or dodge_only or wall_jump or air_flip or kind.begins_with("roll_") or kind in ["hard_landing", "jump", "crouch_jump", "running_jump_left", "running_jump_right", "dash", "jump_charge", "slide", "ledge_grab", "ledge_climb", "ledge_reach"] else Animation.LOOP_LINEAR
 		for track in range(clip.get_track_count()):
 			clip.track_set_imported(track, false)
 			while clip.track_get_key_count(track) > 0:
 				clip.track_remove_key(track, 0)
 		var steps := int(ceil(clip.length * (48.0 if diagonal_only or wall_jump or air_flip or kind in ["roll_forward", "hard_landing", "jedi_sprint", "ledge_reach"] else 24.0)))
-		if boxes_only or traversal_only or dodge_only or get_up_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
+		if ladder_only or boxes_only or traversal_only or dodge_only or get_up_only or wall_run_only or shimmy or lying_crawl or kind in ["roll_left", "roll_right", "roll_back"]:
 			steps = roundi(clip.length * 60.0)
 		for frame in range(steps + 1):
 			var t := clip.length * float(frame) / steps
@@ -1578,14 +1801,16 @@ func build():
 							Animation.TYPE_ROTATION_3D: value = skeleton.get_bone_pose_rotation(bone)
 							Animation.TYPE_SCALE_3D: value = skeleton.get_bone_pose_scale(bone)
 				clip.track_insert_key(track, t, value)
-		if boxes_only or traversal_only or diagonal_only or roll_only or dodge_only or get_up_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
+		if ladder_only or boxes_only or traversal_only or diagonal_only or roll_only or dodge_only or get_up_only or wall_run_only or shimmy or kind == "crouch_kneel" or kind.begins_with("prone_s"):
 			clip.optimize()
 		library.add_animation(kind, clip)
 		pose(kind, clip.length * 0.4, clip.length)
 		print(kind, " head_top=", world_pos("HeadTop_End"), " foot=", world_pos("LeftFoot"))
 	# Optional output argument lets us preview a new bake before replacing the library.
 	var output := "res://assets/animations/character_poses.tres"
-	if boxes_only:
+	if ladder_only:
+		output = "res://assets/animations/ladder_poses.tres"
+	elif boxes_only:
 		output = "res://assets/animations/box_poses.tres"
 	elif traversal_only:
 		output = "res://assets/animations/traversal_poses.tres"
@@ -1621,7 +1846,7 @@ func build():
 		output = "res://assets/animations/roll_poses.tres"
 	elif crouch_only:
 		output = "res://assets/animations/crouch_poses.tres"
-	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--traversal-only", "--boxes-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only", "--get-up-only"]:
+	if not args.is_empty() and args[0] not in ["--prone-only", "--slide-only", "--roll-only", "--dodge-only", "--crouch-only", "--jedi-only", "--crouch-air-only", "--jump-charge-only", "--running-jump-only", "--running-backwards-only", "--diagonal-only", "--ledge-only", "--ladder-only", "--traversal-only", "--boxes-only", "--wall-jump-only", "--wall-run-only", "--hard-landing-only", "--get-up-only"]:
 		output = args[0]
 	var err := ResourceSaver.save(library, output)
 	print("SAVE ", err)

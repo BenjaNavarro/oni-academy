@@ -45,13 +45,13 @@ func update(delta: float, strike: Strike, lead: int) -> void:
 	var turn := smoothstep(-0.26, 0.66 if hook else 0.60, active + arm - 1.0)
 	var armed := smoothstep(0.0, 0.82, arm)
 	var release := (1.0 - strike.feint_return()) * (1.0 - smoothstep(0.04, 0.90, recover))
-	var load := armed * (1.0 - turn) * release
+	var windup_weight := armed * (1.0 - turn) * release
 	var drive := turn * release
 	var carry := (1.0 - armed) * release
-	weight = load + drive
+	weight = windup_weight + drive
 	var angle := 0.76 if hook else (0.33 if jab else 0.58)
 	var wind := 0.27 if hook else (0.08 if jab else 0.18)
-	yaw = side * (angle * drive - wind * load)
+	yaw = side * (angle * drive - wind * windup_weight)
 	var back := -side if jab else side
 	var across := -side if hook else float(_lead)
 	var dip := 0.095 if up else (0.015 if down else 0.042)
@@ -59,7 +59,7 @@ func update(delta: float, strike: Strike, lead: int) -> void:
 	var advance := 0.045 if hook else (0.065 if up else 0.078)
 	if strike.cut == Catalog.Cut.THRUST:
 		advance = 0.105
-	hips = Vector3(back * 0.048, -dip, 0.028) * load
+	hips = Vector3(back * 0.048, -dip, 0.028) * windup_weight
 	hips += Vector3(across * (0.073 if hook else 0.045), finish, -advance) * drive
 	if strike.tech.crouched:
 		hips *= 0.28

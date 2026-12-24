@@ -12,6 +12,8 @@ const GAUZE := Color("eeeae0")
 const MED_RED := Color("c23b3b")
 const AMMO_GREEN := Color("3f4a33")
 const AMMO_DARK := Color("2b2f36")
+const STEEL_BLUE := Color("4a5a70")
+const STEEL_DARK := Color("2a3442")
 ## Ángulo de la tapa de la mochila abierta.
 const FLAP_OPEN := deg_to_rad(105.0)
 
@@ -26,6 +28,8 @@ static func build(id: StringName) -> Node3D:
 			return model
 		&"backpack":
 			return backpack()
+		&"shield":
+			return shield()
 		&"bandage":
 			var roll := Node3D.new()
 			tube(roll, 0.035, 0.075, GAUZE, Vector3.ZERO, Vector3.RIGHT)
@@ -54,6 +58,32 @@ static func build(id: StringName) -> Node3D:
 	var unknown := Node3D.new()
 	box(unknown, Vector3.ONE * 0.12, Color.MAGENTA, Vector3.ZERO)
 	return unknown
+
+
+## Escudo de acero. Origen en la empuñadura, +Y hacia arriba y -Z hacia fuera (el
+## frente). Ancho 0,52 m y alto 0,90 m, con la punta abajo.
+static func shield() -> Node3D:
+	var model := Node3D.new()
+	# [ancho, alto, centro vertical] de cada franja, de arriba abajo.
+	var rows := [[0.42, 0.07, 0.425], [0.52, 0.47, 0.155], [0.46, 0.09, -0.125],
+		[0.36, 0.08, -0.21], [0.24, 0.08, -0.29], [0.12, 0.08, -0.37]]
+	for row in rows:
+		box(model, Vector3(row[0], row[1], 0.032), STEEL_BLUE, Vector3(0, row[2], -0.07))
+		# Cantos de latón a los lados de cada franja.
+		for side in [-1.0, 1.0]:
+			box(model, Vector3(0.022, row[1], 0.044), WeaponModel.BRASS, Vector3(side * (row[0] * 0.5 - 0.008), row[2], -0.07))
+	box(model, Vector3(0.42, 0.022, 0.044), WeaponModel.BRASS, Vector3(0, 0.455, -0.07))
+	box(model, Vector3(0.12, 0.022, 0.044), WeaponModel.BRASS, Vector3(0, -0.405, -0.07))
+	box(model, Vector3(0.05, 0.62, 0.008), STEEL_DARK, Vector3(0, 0.07, -0.09))
+	tube(model, 0.095, 0.03, WeaponModel.BRASS, Vector3(0, 0.08, -0.098), Vector3.BACK)
+	tube(model, 0.05, 0.05, STEEL_DARK, Vector3(0, 0.08, -0.108), Vector3.BACK)
+	box(model, Vector3(0.3, 0.012, 0.006), WeaponModel.MINT, Vector3(0, 0.3, -0.089))
+	# Correas y empuñadura por detrás.
+	box(model, Vector3(0.032, 0.16, 0.028), LEATHER, Vector3(0, 0, -0.012))
+	for y in [-0.075, 0.075]:
+		box(model, Vector3(0.036, 0.024, 0.05), LEATHER, Vector3(0, y, -0.035))
+	box(model, Vector3(0.3, 0.045, 0.012), LEATHER, Vector3(0, 0.15, -0.048))
+	return model
 
 
 ## Mochila de lona. Origen en el centro, +Z hacia arriba y +Y hacia fuera de la

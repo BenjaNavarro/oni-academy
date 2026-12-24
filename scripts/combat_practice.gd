@@ -43,6 +43,8 @@ var mode := Mode.OFF
 var partner
 var _input_source: PartnerInput
 var _advance := false
+## Y: el rival lleva escudo.
+var rival_shield := false
 var _timer := 0.0
 var _trajectory := ""
 var _feedback := Label.new()
@@ -68,6 +70,25 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and not _player.inventory_open:
 		if event.physical_keycode == KEY_T or event.keycode == KEY_T:
 			_advance = true
+		elif mode != Mode.OFF and (event.physical_keycode == KEY_Y or event.keycode == KEY_Y):
+			set_rival_shield(not rival_shield)
+
+
+func set_rival_shield(value: bool) -> void:
+	rival_shield = value
+	if partner:
+		_equip_rival()
+	_feedback.text = "%s    ·    Rival %s escudo" % [TITLES[mode], "con" if value else "sin"]
+	_feedback_left = 1.2
+
+
+func _equip_rival() -> void:
+	if rival_shield:
+		partner.inventory.add(&"shield", 1)
+		if not partner.has_shield():
+			partner.toggle_shield()
+	elif partner.has_shield():
+		partner.inventory.remove(&"shield", 1)
 
 
 func _physics_process(delta: float) -> void:
@@ -78,7 +99,8 @@ func _physics_process(delta: float) -> void:
 		return
 	_feedback_left -= delta
 	if _feedback_left <= 0.0:
-		_feedback.text = TITLES[mode] + "    ·    T  " + ["", "Guardia", "Duelo", "Salir"][mode]
+		_feedback.text = TITLES[mode] + "    ·    T  " + ["", "Guardia", "Duelo", "Salir"][mode] \
+			+ "    ·    Y  " + ("Quitar escudo" if rival_shield else "Rival con escudo")
 	_input_source.move = Vector2.ZERO
 	if not partner._melee.strike.is_busy():
 		_input_source.release_attack()
@@ -111,6 +133,11 @@ func _physics_process(delta: float) -> void:
 		var lateral: float = toward.dot(partner.global_basis.x.normalized())
 		var high_guard: bool = _player._melee.guard.active and not _player._melee.guard.low
 		var kick := distance > 1.27 or high_guard
+		# Con escudo, de cerca intenta abrir la guardia empujando.
+		if partner.has_shield() and _player._melee.guard.active and distance <= 1.27:
+			_input_source.attack(&"function", Vector2.ZERO)
+			_timer = 1.6
+			return
 		var direction := Vector2.ZERO
 		if absf(lateral) > 0.25:
 			direction.x = signf(lateral)
@@ -176,6 +203,7 @@ func _spawn() -> bool:
 	partner.set_process_input(false)
 	partner.get_node("BhopDebugger").set_process_input(false)
 	_player.player_camera.make_current()
+	_equip_rival()
 	return true
 
 
@@ -183,6 +211,8 @@ func _show_direction(kind: int, cut: int) -> void:
 	if mode == Mode.OFF:
 		return
 	_trajectory = TRAJECTORIES[cut]
+	if kind == Catalog.Kind.BASH:
+		_trajectory = "Carga con escudo" if cut == Catalog.Cut.THRUST else "Golpe de escudo"
 	if kind == Catalog.Kind.KICK and cut == Catalog.Cut.DOWN:
 		_trajectory = "Barrido" if _player._melee.strike.tech.crouched else "Patada baja"
 	_feedback.text = "%s    ·    %s" % [TITLES[mode], _trajectory]
@@ -199,6 +229,8 @@ func _report(target: Node3D, result: int) -> void:
 	if target != partner:
 		return
 	var outcome := ["Impacto", "Bloqueo", "Desvío"][result] as String
+	if outcome == "Bloqueo" and partner.has_shield():
+		outcome = "Bloqueo con escudo"
 	if partner.is_knocked_down:
 		outcome = "Derribo"
 	_feedback.text = "%s    ·    %s    ·    %s" % [TITLES[mode], _trajectory, outcome]

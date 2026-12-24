@@ -37,6 +37,8 @@ var _lean := 0.0
 var _roll := 0.0
 var _hit := Vector3.ZERO
 var _low_guard := 0.0
+## Bloquea con escudo: la mano principal no sube al rostro.
+var _shield := false
 ## Los pies acompañan la entrada y salida del bloqueo de los antebrazos.
 var standing_guard: float:
 	get:
@@ -101,6 +103,7 @@ func reset_pose() -> void:
 	_lean = 0.0
 	_roll = 0.0
 	_low_guard = 0.0
+	_shield = false
 	_hit = Vector3.ZERO
 	for i in 2:
 		_arm_weight[i] = 0.0
@@ -117,6 +120,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
 	_hit = melee.reaction
+	_shield = melee.shield
 	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 else 0.0, delta * 12.0)
 	if _stance > 0.001:
 		_idle_phase = fmod(_idle_phase + delta * 4.2, TAU)
@@ -125,6 +129,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	var busy: bool = strike.is_busy()
 	var punching: bool = busy and strike.kind == Catalog.Kind.PUNCH
 	var kicking: bool = busy and strike.kind == Catalog.Kind.KICK
+	var bashing: bool = busy and strike.kind == Catalog.Kind.BASH
 	var baton_swing: bool = busy and strike.kind == Catalog.Kind.BATON
 	var thrust := strike.is_rod_thrust()
 	# Dos preparaciones pueden sucederse sin pasar por la guardia. Capturar
@@ -165,7 +170,9 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 
 	punch.update(delta, strike, melee.lead_side)
 	rod.update(delta, strike, melee.staff_step)
-	footwork = rod if rod.weight > punch.weight else punch
+	footwork = punch
+	if rod.weight > punch.weight:
+		footwork = rod
 	for i in 2:
 		kicks[i].update(delta, strike, kicking and strike.side == 2 * i - 1)
 	var kick := kicks[1 if strike.side > 0 else 0]
@@ -236,6 +243,12 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 			# El hombro contrario protege la cara al girar la cadera.
 			var counter := 0.32 if kick.circular else 0.20
 			twist_target = side * (0.14 * wind - counter * extension) - TWIST * _lead * _stance * kick.weight
+		elif bashing:
+			# Cargar el hombro del escudo y empujar con todo el peso.
+			twist_target = side * (0.62 * extension - 0.34 * wind) - TWIST * _lead * _stance * (wind + extension)
+			lean = 0.07 * wind - 0.27 * extension
+			roll = side * (0.05 * wind - 0.08 * extension)
+			_load_shift += side * (0.30 * extension - 0.20 * wind)
 		elif thrust:
 			# Recoger el hombro del arma y dejar que inicie el empuje antes
 			# de extender el brazo. A dos manos el otro hombro sigue ayudando.
@@ -262,6 +275,11 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		lean = -0.085 * staff_guard
 		roll = -_lead * 0.04 * staff_guard
 		_load_shift = _lead * 0.18 * staff_guard
+	elif _shield and _block > 0.0:
+		# El hombro del escudo pasa adelante y el cuerpo se recoge detrás.
+		twist_target = -_lead * (_stance * TWIST + 0.34) * _block
+		lean = -0.09 * _block
+		_load_shift = -_lead * 0.12 * _block
 	if _parry > 0.01:
 		twist_target += _lead * 0.22 * _parry
 		lean += 0.10 * _parry
@@ -294,6 +312,8 @@ func _guard_goal(side: int) -> Vector3:
 	guard.y += bob
 	guard.z += cos(_idle_phase) * 0.008 * (1.0 - _block) * _stance
 	var blocking := Vector3(s * 0.115, 0.20 - _low_guard * 0.33, 0.23)
+	if _shield:
+		blocking = Vector3(s * 0.21, -0.06, 0.17)
 	guard = guard.lerp(blocking, _block)
 	# Al desviar, los antebrazos barren hacia afuera y arriba.
 	guard += Vector3(s * 0.28, 0.09, 0.08) * _parry

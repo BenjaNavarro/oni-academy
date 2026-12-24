@@ -188,10 +188,14 @@ func _gun_ready(orbit: bool) -> bool:
 	return not orbit and not _melee.is_busy and reload_left <= 0.0
 
 
-func tick(delta: float, allowed: bool, orbit: bool) -> void:
+func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
 	_advance_switch(delta, allowed)
 	if equipped == &"unarmed":
+		return
+	if stowed:
+		cancel()
+		pose.set_drawn(false)
 		return
 	pose.side = _melee.lead_side
 	# Durante una maniobra el arma sigue en la mano, pero no se usa.
@@ -208,7 +212,9 @@ func tick(delta: float, allowed: bool, orbit: bool) -> void:
 		cancel()
 		return
 	var block_rate := 1.0 / Pose.STAFF_GUARD_TIME if equipped == &"staff" else 9.0
-	pose.block = move_toward(pose.block, 1.0 if _melee.guard.active else 0.0, block_rate * delta)
+	# Con escudo bloquea el otro brazo: el arma se queda en su sitio.
+	var blocking := _melee.guard.active and not _melee.shield
+	pose.block = move_toward(pose.block, 1.0 if blocking else 0.0, block_rate * delta)
 	if equipped == &"staff":
 		pose.staff_side = _melee.lead_blend
 		var low := 1.0 if _melee.guard.low else 0.0
@@ -340,7 +346,10 @@ func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary,
 		point = hit.position
 		var target: Node3D = hit.collider
 		if target.has_method(&"receive_shot"):
-			target.receive_shot(muzzle.direction_to(point), point, gun.damage, gun.impulse)
+			# Un escudo detiene la bala antes del cuerpo.
+			var stopped: Variant = target.call(&"receive_shot", muzzle.direction_to(point), point, gun.damage, gun.impulse)
+			if stopped != null:
+				point = stopped
 		elif target.has_method(&"take_damage"):
 			target.take_damage(0.0, gun.damage)
 		if target is RigidBody3D:

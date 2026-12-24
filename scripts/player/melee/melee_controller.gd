@@ -5,6 +5,10 @@ extends RefCounted
 ## - attack: puñetazo o vara direccional. Soltar durante la preparación amaga.
 ## - kick: patada direccional, con las mismas direcciones que el puñetazo.
 ## - block-aim: guardia. Al pulsarla desvía (parry); mantenida, bloquea.
+## - shield_bash: con escudo, golpe con él; en carrera, carga.
+##
+## Con escudo (`shield`) el bloqueo cuesta menos, no deja pasar daño, detiene las
+## balas y rechaza más al atacante. Las patadas y la vara larga lo castigan más.
 ##
 ## Player decide cuándo el personaje puede actuar y pone los costos; las reglas del
 ## combate viven aquí y solo hablan con él mediante `Context`.
@@ -25,6 +29,8 @@ signal feinted
 signal hit_landed(target: Node3D, result: int)
 signal parried
 signal staggered
+## El escudo detuvo un golpe o una bala.
+signal shield_blocked
 
 ## Tiempo que se mantiene la guardia visible tras actuar.
 const COMBAT_LINGER := 2.0
@@ -41,6 +47,19 @@ const BLOCK_TRAUMA := 0.2
 const BLOCK_POSTURE := 0.6
 const BLOCK_STAMINA := 0.25
 const BLOCK_RECOIL := 0.12
+## Bloqueo con escudo: fracción de la postura del golpe que cuesta en estamina y postura.
+const SHIELD_BLOCK_STAMINA := 0.16
+const SHIELD_BLOCK_POSTURE := 0.3
+## Patadas y vara larga empujan el escudo: cuestan más postura.
+const SHIELD_HEAVY_POSTURE := 0.65
+const SHIELD_PUSHBACK := 0.3
+const SHIELD_RECOIL := 0.26
+## Bala detenida: estamina y postura por punto de impulso del arma.
+const SHIELD_SHOT_STAMINA := 2.2
+const SHIELD_SHOT_POSTURE := 1.5
+## Altura (m) del borde inferior del escudo sobre los pies, de pie y agachado.
+const SHIELD_BOTTOM := 0.66
+const SHIELD_BOTTOM_LOW := 0.14
 ## Fracción de la velocidad permitida mientras se combate.
 const SPEED_GUARD := 0.55
 const SPEED_WINDUP := 0.78
@@ -98,6 +117,13 @@ var readiness := 0.0
 var strike := Strike.new()
 var staff_step := StaffFootwork.new()
 var guard := Guard.new()
+## Lleva un escudo en la mano secundaria.
+var shield := false:
+	set(value):
+		shield = value
+		guard.shield = value
+## Sacudida del escudo al detener algo (1 → 0), para la pose.
+var shield_impact := 0.0
 var stagger_left := 0.0
 var riposte_left := 0.0
 var lunge_left := 0.0
@@ -155,6 +181,9 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 			_request(kind, move, running)
 		&"kick":
 			_request(Catalog.Kind.KICK, move, running)
+		&"shield_bash":
+			if shield:
+				_request(Catalog.Kind.BASH, move, running)
 		_:
 			return false
 	return true
@@ -219,6 +248,11 @@ func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false) -> v
 	if _combat_time <= 0.0:
 		_alternate = 0
 	var side := lead_side if rod else Catalog.limb_side(kind, cut, lead_side, _alternate)
+	# El brazo del escudo es el contrario: solo él golpea con el escudo y no da puñetazos.
+	if kind == Catalog.Kind.BASH:
+		side = -lead_side
+	elif shield and kind == Catalog.Kind.PUNCH:
+		side = lead_side
 	tech["riposte"] = riposte_left > 0.0
 	riposte_left = 0.0
 	_air_used = aerial
@@ -249,6 +283,10 @@ func tick(delta: float) -> void:
 		cancel_strike()
 	stagger_left = maxf(0.0, stagger_left - delta)
 	riposte_left = maxf(0.0, riposte_left - delta)
+	shield_impact = maxf(0.0, shield_impact - delta * 5.0)
+	# Sin el escudo en la mano el golpe con él no puede continuar.
+	if not shield and strike.is_busy() and strike.kind == Catalog.Kind.BASH:
+		cancel_strike()
 	_combat_time = maxf(0.0, _combat_time - delta)
 	_buffer_left = maxf(0.0, _buffer_left - delta)
 	guard.tick(delta, _free and not is_busy)
@@ -342,6 +380,7 @@ func cancel() -> void:
 	guard.break_guard()
 	stagger_left = 0.0
 	riposte_left = 0.0
+	shield_impact = 0.0
 	reaction = Vector3.ZERO
 	readiness = 0.0
 	_combat_time = 0.0
@@ -378,7 +417,8 @@ func _contact(progress: float) -> void:
 	var body := _ctx.body
 	var unit := body.global_basis.y.length()
 	var forward := _forward()
-	var heavy: bool = strike.cut == Catalog.Cut.THRUST or strike.kind == Catalog.Kind.STAFF or strike.tech.aerial
+	var heavy: bool = strike.cut == Catalog.Cut.THRUST or strike.tech.aerial \
+		or strike.kind in [Catalog.Kind.STAFF, Catalog.Kind.BASH]
 	var reach := float(strike.tech["reach"]) * unit
 	var radius := float(strike.tech["radius"]) * unit
 	var query := PhysicsShapeQueryParameters3D.new()
@@ -548,7 +588,9 @@ func receive(hit: Hit) -> int:
 			riposte_left = RIPOSTE_TIME
 			(hit.source as RefCounted).call(&"on_parried")
 		Guard.Result.BLOCKED:
-			if _ctx.spend_stamina.call(hit.posture * BLOCK_STAMINA, &"melee_block"):
+			if shield:
+				result = _block_with_shield(hit)
+			elif _ctx.spend_stamina.call(hit.posture * BLOCK_STAMINA, &"melee_block"):
 				_ctx.take_damage.call(hit.trauma * BLOCK_TRAUMA)
 				_lose_posture(hit.posture * BLOCK_POSTURE)
 				react(hit.direction, 0.28, hit.side)
@@ -561,6 +603,43 @@ func receive(hit: Hit) -> int:
 		_:
 			_take_hit(hit)
 	return result
+
+
+## El escudo absorbe todo el daño: cuesta estamina y algo de postura, empuja un poco
+## hacia atrás y devuelve el arma del atacante.
+func _block_with_shield(hit: Hit) -> int:
+	if not _ctx.spend_stamina.call(hit.posture * SHIELD_BLOCK_STAMINA, &"melee_block"):
+		guard.break_guard()
+		_take_hit(hit)
+		return Guard.Result.HIT
+	var heavy := hit.kind in [Catalog.Kind.KICK, Catalog.Kind.STAFF]
+	_lose_posture(hit.posture * (SHIELD_HEAVY_POSTURE if heavy else SHIELD_BLOCK_POSTURE))
+	_shield_jolt(hit.direction, 0.14, hit.side)
+	_ctx.body.velocity += hit.direction * hit.knockback * SHIELD_PUSHBACK
+	(hit.source as RefCounted).call(&"on_blocked", SHIELD_RECOIL)
+	return Guard.Result.BLOCKED
+
+
+## Una bala que llega de frente contra el escudo levantado. `direction` es la de vuelo y
+## `height`, la del impacto sobre los pies. Devuelve verdadero si el escudo la detiene.
+func block_shot(direction: Vector3, height: float, impulse: float) -> bool:
+	if not shield or not guard.active or height < (SHIELD_BOTTOM_LOW if guard.low else SHIELD_BOTTOM):
+		return false
+	var toward := Vector3(-direction.x, 0.0, -direction.z)
+	if toward.length_squared() < 0.0001 or not guard.covers(_forward(), toward.normalized()):
+		return false
+	if not _ctx.spend_stamina.call(impulse * SHIELD_SHOT_STAMINA, &"melee_block"):
+		guard.break_guard()
+		return false
+	_shield_jolt(direction, 0.1, -lead_side)
+	_lose_posture(impulse * SHIELD_SHOT_POSTURE)
+	return true
+
+
+func _shield_jolt(direction: Vector3, force: float, side: int) -> void:
+	react(direction, force, side)
+	shield_impact = 1.0
+	shield_blocked.emit()
 
 
 func _take_hit(hit: Hit) -> void:
@@ -597,6 +676,6 @@ func on_parried() -> void:
 
 
 ## El atacante fue bloqueado: rebota y tarda más en recuperarse.
-func on_blocked() -> void:
+func on_blocked(recoil := BLOCK_RECOIL) -> void:
 	strike.blocked = true
-	strike.add_recovery(BLOCK_RECOIL)
+	strike.add_recovery(recoil)

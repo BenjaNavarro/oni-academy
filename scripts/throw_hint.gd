@@ -4,8 +4,10 @@ extends Control
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const PushAction = preload("res://scripts/player/push_action.gd")
+const Ladder = preload("res://scripts/obstacles/hand_ladder.gd")
 
 @onready var player = $"../../Player"
+@onready var ladder := get_node_or_null("../../Map/HandLadder") as Ladder
 
 
 var _last_slot: StringName = &"unarmed"
@@ -32,6 +34,15 @@ func _draw() -> void:
 	var accent := Color("7ff3de")
 	var label := ""
 	var weapons = player._weapons
+	if player.is_on_ladder:
+		_draw_label("W/S   Subir y bajar   ·   Shift + W   Subir rápido   ·   Shift + S   Deslizarse   ·   E   Soltarse", font, ink, accent)
+		return
+	if is_instance_valid(ladder) and player.can_grab_ladder():
+		var entry := ladder.entry_for(player)
+		if entry != Ladder.Entry.NONE:
+			label = "E   Bajar por la escalera" if entry == Ladder.Entry.PLATFORM else "E   Agarrarse a la escalera"
+			_draw_label(label, font, ink, accent)
+			return
 	if telekinesis_sight():
 		_draw_sight(ink)
 	if player._tk.held:
@@ -176,7 +187,10 @@ func _draw_hands() -> void:
 		off_text += "  ×%d" % player.inventory.count(hand.item)
 	elif hand.item == OffHand.TELEKINESIS and player._tk.held:
 		off_text += "  · sosteniendo"
-	var lines := ["Mano secundaria  ·  %s" % off_text, "Mano principal  ·  %s" % main_text, "Rueda ↑ secundaria  ·  ↓ principal  ·  F usar"]
+	var keys := "Rueda ↑ secundaria  ·  ↓ principal  ·  F usar"
+	if hand.item == &"shield":
+		keys = "Clic derecho bloquear  ·  F golpear  ·  Rueda ↑↓"
+	var lines := ["Mano secundaria  ·  %s" % off_text, "Mano principal  ·  %s" % main_text, keys]
 	var width := 0.0
 	for line in lines:
 		width = maxf(width, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)

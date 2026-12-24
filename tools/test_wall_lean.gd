@@ -99,7 +99,7 @@ func _back() -> void:
 	check(_bone("Spine2").x < before - 0.04, "La espalda se inclina: %.3f m" % (before - _bone("Spine2").x))
 	check(nearest[0] > -0.01, "La mochila no atraviesa la pared: %s" % [nearest])
 	print("espalda con equipo: ", snappedf(_tilt(), 0.1), "°, hueco ", nearest)
-	for id in [&"backpack", &"staff", &"rifle"]:
+	for id in [&"backpack", &"staff", &"rifle", &"shield"]:
 		player.inventory.remove(id)
 	await frames(60)
 	check(player.is_wall_leaning and _bone("Spine2").x < before - 0.15, "Sin mochila se recuesta más")

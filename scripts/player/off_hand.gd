@@ -8,10 +8,11 @@ const Inventory = preload("res://scripts/inventory/inventory.gd")
 const FREE := &"free"
 const TELEKINESIS := &"telekinesis"
 ## Orden de la rueda hacia arriba.
-const CHOICES: Array[StringName] = [FREE, &"pistol", &"medkit", &"bandage", TELEKINESIS]
+const CHOICES: Array[StringName] = [FREE, &"pistol", &"shield", &"medkit", &"bandage", TELEKINESIS]
 const NAMES := {
 	FREE: "Mano libre",
 	&"pistol": "Pistola",
+	&"shield": "Escudo",
 	&"medkit": "Botiquín",
 	&"bandage": "Venda",
 	TELEKINESIS: "Telequinesis",

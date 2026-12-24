@@ -58,8 +58,8 @@ func _player() -> void:
 	await frames(10)
 	var inv = player.inventory
 	var w = player._weapons
-	check(inv.items().size() == 5 and inv.has(&"backpack"), "El jugador empieza con las cuatro armas de prueba y la mochila")
-	check(near(inv.total_weight(), 8.5), "Peso inicial de las armas y la mochila")
+	check(inv.items().size() == 6 and inv.has(&"backpack"), "El jugador empieza con las armas de prueba, el escudo y la mochila")
+	check(near(inv.total_weight(), 12.0), "Peso inicial de las armas, el escudo y la mochila")
 	check(near(inv.total_capacity(), inv.capacity + 15.0), "La mochila suma capacidad")
 	check(near(inv.capacity, player.carry_capacity * player.stats.carry_capacity_multiplier()), "La capacidad sale del Player y la Fuerza")
 
@@ -163,7 +163,7 @@ func _gear() -> void:
 				ids.append(String(id))
 		ids.sort()
 		return ids
-	check(shown.call() == ["backpack", "baton", "pistol", "rifle", "staff"], "Sin arma en la mano, todo se ve sobre el cuerpo")
+	check(shown.call() == ["backpack", "baton", "pistol", "rifle", "shield", "staff"], "Sin arma en la mano, todo se ve sobre el cuerpo")
 	var hips: Vector3 = player.to_local(player.get_node("visuals/mixamo_base/Armature/Skeleton3D").global_transform
 		* player.get_node("visuals/mixamo_base/Armature/Skeleton3D").get_bone_global_pose(
 		player.get_node("visuals/mixamo_base/Armature/Skeleton3D").find_bone("mixamorig_Hips")).origin)
@@ -258,7 +258,7 @@ func _panel() -> void:
 	menu.drop(&"staff")
 	await frames(2)
 	check(not inv.has(&"staff") and get_tree_items().any(func(item) -> bool: return item.item_id == &"staff"), "Soltar la vara larga la deja en el suelo")
-	check(_rows(menu, menu.Zone.GEAR).size() == 4, "La ranura vacía sigue en EQUIPO")
+	check(_rows(menu, menu.Zone.GEAR).size() == 5, "La ranura vacía sigue en EQUIPO")
 
 	# Cerrar: vuelve el arma elegida, se levanta y la mochila vuelve a la espalda.
 	tap(KEY_TAB)

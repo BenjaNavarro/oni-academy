@@ -8,6 +8,10 @@ static var _clips := {}
 
 
 static func contact(body: Node3D, kind: int, result: int, heavy: bool) -> void:
+	# Lo que un escudo detiene suena a metal (ver shield()).
+	if result == Guard.Result.BLOCKED and body.has_method(&"has_shield") and body.has_shield():
+		shield(body)
+		return
 	var sound := Sound.WOOD
 	if result == Guard.Result.PARRIED:
 		sound = Sound.PARRY
@@ -15,13 +19,18 @@ static func contact(body: Node3D, kind: int, result: int, heavy: bool) -> void:
 		sound = Sound.BLOCK
 	elif kind == Catalog.Kind.PUNCH:
 		sound = Sound.PUNCH
-	elif kind == Catalog.Kind.KICK:
+	elif kind in [Catalog.Kind.KICK, Catalog.Kind.BASH]:
 		sound = Sound.KICK
 	_play(body, sound, 0.85 if heavy else 1.0, body.global_position + Vector3.UP)
 
 
 static func swing(body: Node3D, kind: int) -> void:
 	_play(body, Sound.SWING, 1.2 if kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON] else 0.86, body.global_position + Vector3.UP)
+
+
+## Golpe o bala contra un escudo.
+static func shield(body: Node3D) -> void:
+	_play(body, Sound.REBOUND, 0.62, body.global_position + Vector3.UP * 1.2)
 
 
 static func rebound(body: Node3D, point: Vector3, kind: int) -> void:

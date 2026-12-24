@@ -77,7 +77,11 @@ func _trial(height: float, mode: String, expect_roll: bool) -> void:
 				_crouch(true)
 				_crouch(false)
 			tapped = true
-	_check(landed, mode + " · no hubo aterrizaje")
+	# Un escalón menor que `slope_floor_snap` se baja pegado al suelo, sin despegar.
+	if mode == "escalón":
+		_check(not airborne and player.is_on_floor() and player.position.y < 0.02, mode + " · debe bajar sin despegar")
+	else:
+		_check(landed, mode + " · no hubo aterrizaje")
 	_check(player.is_rolling == expect_roll, mode + " · rodada inesperada o ausente")
 	if height < 1.0 and mode != "mismo nivel":
 		_check(not player.is_hard_landing, mode + " · una caja baja no debe aturdir")

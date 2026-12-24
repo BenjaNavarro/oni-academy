@@ -3,6 +3,7 @@ extends RefCounted
 ## La física y sus prioridades siguen coordinadas por Player.
 
 const JUMP_CHARGE_RATE = preload("res://scripts/player/jump_action.gd").CHARGE_RATE
+const MotionMatching = preload("res://scripts/player/animation/motion_matching.gd")
 # Punto del ciclo en que el pie izquierdo está más adelantado, medido en estos clips.
 const GAIT_PHASE_OFFSETS := {
 	"walking": 0.2416667, "walking_backwards": 0.2416667,
@@ -16,9 +17,13 @@ const GAIT_PHASE_OFFSETS := {
 	"crouch_strafe_left": 0.0, "crouch_strafe_right": 0.5,
 }
 const BEAM_WALKS := ["beam_walk", "beam_crouch_walk"]
+const LADDER_CLIPS := ["ladder_climb", "ladder_slide"]
 const REVERSED_GAITS := ["walking_backwards", "running_backwards", "jump_charge_walk_backwards", "jump_charge_run_backwards", "crouch_walk_backwards", "crouch_run_backwards", "crouch_strafe_right"]
 
 class Frame extends RefCounted:
+	var motion_settings: MotionMatching.Locomotion.Settings
+	var motion_direction: Vector2
+	var motion_speed: float
 	var speed_base: float
 	var speed_run: float
 	var crouch_speed: float
@@ -59,6 +64,8 @@ class Frame extends RefCounted:
 	var max_jump_charge: float
 	var is_charging: bool
 	var is_ledge_hanging: bool
+	var ladder_time := -1.0
+	var ladder_sliding := false
 	var _ledge_reach_remaining: float
 	var ledge_grabbing: bool
 	var shimmy_rate: float
@@ -76,6 +83,9 @@ class Frame extends RefCounted:
 	var is_hard_landing: bool
 	var prone_transition_clip: String
 	var prone_transition_duration: float
+	## Levantarse tras un derribo: el personaje marca el avance del clip.
+	var get_up_clip: String
+	var get_up_progress: float
 	var vertical_speed: float
 	var _jedi_bound_started: bool
 	var _jedi_bound_start_phase: float
@@ -88,6 +98,8 @@ class Frame extends RefCounted:
 	var landing_time: float
 
 var _prone_turn := preload("res://scripts/player/animation/prone_turn.gd").new()
+var motion := MotionMatching.new()
+var _local_velocity := Vector2.ZERO
 var animation_player: AnimationPlayer
 var active_model_animation: String = ""
 var anim_speed_scale: float = 1.0
@@ -108,12 +120,14 @@ const CHAIN_GROUND_TIME := 0.3
 func setup(animations: AnimationPlayer, rig: Skeleton3D) -> void:
 	animation_player = animations
 	_prone_turn.setup(animations, rig)
+	motion.setup(animations, rig)
 
 func update_direction(velocity: Vector3, basis: Basis, h_speed: float) -> void:
 	# Dirección local del desplazamiento, también válida con la cámara girada.
-	var backwards_ratio: float = velocity.dot(basis.z.normalized()) / maxf(h_speed, 0.001)
+	_local_velocity = Vector2(velocity.dot(basis.x.normalized()), velocity.dot(basis.z.normalized()))
+	var backwards_ratio: float = _local_velocity.y / maxf(h_speed, 0.001)
 	_moving_backwards = h_speed > 0.1 and backwards_ratio > (0.12 if _moving_backwards else 0.28)
-	var side_ratio: float = velocity.dot(basis.x.normalized()) / maxf(h_speed, 0.001)
+	var side_ratio: float = _local_velocity.x / maxf(h_speed, 0.001)
 	# Dos umbrales por transición evitan alternar poses cerca de los límites.
 	if h_speed > 0.1 and absf(side_ratio) > (0.75 if _strafe_direction != 0 else 0.82):
 		_strafe_direction = 1 if side_ratio > 0.0 else -1
@@ -137,6 +151,19 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
 		animation_name += "_diagonal_left" if _diagonal_direction < 0 else "_diagonal_right"
 	var previous_clip := _active_base_clip()
+	if f.motion_settings and clip_name in MotionMatching.BASE_CLIPS:
+		var entering := not motion.active
+		var blend := _animation_blend_time(f, previous_clip, clip_name) if entering else 0.0
+		if motion.update(delta, _local_velocity, f.motion_direction, f.motion_speed, f.motion_settings, blend):
+			if entering:
+				_prone_turn.begin(previous_clip, clip_name)
+				kneel_blend_left = blend if previous_clip == "crouch_kneel" else 0.0
+			# Los demás módulos consultan el estado lógico (p. ej. runtime/idle).
+			# El AnimationPlayer reproduce la toma y el tiempo elegidos por C++.
+			active_model_animation = animation_name
+			anim_speed_scale = animation_player.speed_scale
+			_stride_cycles_per_second = 0.0
+			return
 	_play_clip(f, clip_name, animation_name, previous_clip)
 	_update_playback(f, clip_name, animation_name, previous_clip, h_speed, delta)
 
@@ -144,8 +171,12 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	var clip_name := "idle"
 	# La pendiente cambia la velocidad real, pero caminar/correr se decide por la velocidad sin ese efecto.
 	var gait_speed := h_speed / maxf(f.slope_multiplier, 0.1)
-	if f.is_hard_landing:
+	if not f.get_up_clip.is_empty() and animation_player.has_animation("runtime/" + f.get_up_clip):
+		clip_name = f.get_up_clip
+	elif f.is_hard_landing:
 		clip_name = "hard_landing"
+	elif f.ladder_time >= 0.0:
+		clip_name = "ladder_slide" if f.ladder_sliding else "ladder_climb"
 	elif not f.prone_transition_clip.is_empty() and animation_player.has_animation("runtime/" + f.prone_transition_clip):
 		clip_name = f.prone_transition_clip
 	elif not f.vault_clip.is_empty():
@@ -214,7 +245,10 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	return clip_name
 
 func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_clip: String) -> void:
-	if active_model_animation != animation_name:
+	var from_motion := motion.active
+	if from_motion:
+		motion.leave()
+	if from_motion or active_model_animation != animation_name:
 		var next_time := -1.0
 		if clip_name == "jump_charge":
 			# También permite retomar la pose si se dejó de agachar a media carga.
@@ -226,7 +260,7 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		elif clip_name in BEAM_WALKS and previous_clip in BEAM_WALKS:
 			# Agacharse o levantarse a medio paso conserva el pie de apoyo.
 			next_time = animation_player.current_animation_position
-		elif GAIT_PHASE_OFFSETS.has(previous_clip) and GAIT_PHASE_OFFSETS.has(clip_name):
+		elif not from_motion and GAIT_PHASE_OFFSETS.has(previous_clip) and GAIT_PHASE_OFFSETS.has(clip_name):
 			var old_length := animation_player.get_animation(active_model_animation).length
 			var phase := animation_player.current_animation_position / old_length
 			if previous_clip in REVERSED_GAITS:
@@ -244,13 +278,20 @@ func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_cl
 		var entering := clip_name == "crouch_kneel"
 		var leaving := previous_clip == "crouch_kneel" and (clip_name == "idle" or GAIT_PHASE_OFFSETS.has(clip_name))
 		kneel_blend_left = blend if entering or leaving else 0.0
-		animation_player.play(animation_name, blend)
+		# En la escalera el paso de física fija la pose incluso al parar y bajar.
+		animation_player.play(animation_name, blend, 0.0 if clip_name in LADDER_CLIPS else 1.0)
 		if next_time >= 0.0:
 			# Sin aplicar la pose de golpe: se conserva la mezcla con el clip saliente.
 			animation_player.seek(next_time, false)
 		active_model_animation = animation_name
 
 func _update_playback(f: Frame, clip_name: String, animation_name: String, previous_clip: String, h_speed: float, delta: float) -> void:
+	if clip_name in LADDER_CLIPS:
+		_stride_cycles_per_second = 0.0
+		anim_speed_scale = 0.0
+		animation_player.speed_scale = 1.0
+		animation_player.seek(f.ladder_time, true)
+		return
 	if clip_name.begins_with("prone") and clip_name.ends_with("_crawl"):
 		# El ciclo sigue la velocidad real y se recorre al revés al retroceder.
 		anim_speed_scale = clampf(h_speed / maxf(f.prone_speed, 0.1), 0.5, 1.8)
@@ -274,6 +315,13 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		anim_speed_scale = animation_player.get_animation(animation_name).length / (2.0 * f.wall_run_step_time)
 		animation_player.speed_scale = anim_speed_scale
 		animation_player.seek(f.wall_run_phase * animation_player.get_animation(animation_name).length, false)
+		_stride_cycles_per_second = 0.0
+		return
+	if not f.get_up_clip.is_empty():
+		var clip := animation_player.get_animation(animation_name)
+		anim_speed_scale = 0.0
+		animation_player.speed_scale = 0.0
+		animation_player.seek(f.get_up_progress * clip.length, false)
 		_stride_cycles_per_second = 0.0
 		return
 	if clip_name.begins_with("prone_get_") or clip_name == "prone_spring_up":
@@ -392,6 +440,12 @@ func _locomotion_clip_for_speed(f: Frame, h_speed: float, charging: bool) -> Str
 	return ("jump_charge_" + base_clip) if charging else base_clip
 
 func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -> float:
+	if previous_clip == "idle" and next_clip == "ladder_climb":
+		return 0.04
+	if next_clip in LADDER_CLIPS and previous_clip in LADDER_CLIPS:
+		return 0.16
+	if next_clip in LADDER_CLIPS or previous_clip in LADDER_CLIPS:
+		return 0.12
 	if next_clip.begins_with("vault_"):
 		return 0.07
 	if next_clip.begins_with("beam_"):
@@ -416,6 +470,11 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	if previous_clip == "ledge_climb":
 		# El último cuadro de la subida es la pose inicial de idle en el destino.
 		return 0.0
+	if not f.get_up_clip.is_empty():
+		# Desde el ragdoll: la mezcla la hace RagdollController.
+		return 0.0
+	if previous_clip == "supine_get_up":
+		return 0.14
 	if (next_clip.begins_with("prone_get_up") or next_clip == "prone_spring_up") and previous_clip in ["prone", "prone_crawl"]:
 		# El primer cuadro es la pose boca abajo.
 		return 0.06
@@ -485,6 +544,8 @@ func _next_step_jump_clip() -> String:
 ## En carrera, elegir el pie que estará adelantado al extender el arma.
 ## Leer la fase sin consumir la alternancia de saltos.
 func stride_lead(seconds: float, fallback: int) -> int:
+	if motion.active:
+		return motion.leading_foot(seconds, fallback)
 	var clip := _active_base_clip()
 	if not animation_player or clip not in ["walking", "running", "jedi_sprint"]:
 		return fallback
@@ -502,6 +563,8 @@ func next_takeoff() -> String:
 	var clip_name := _active_base_clip()
 	if last_takeoff != "" and _ground_time < CHAIN_GROUND_TIME:
 		side = "left" if last_takeoff == "right" else "right"
+	elif motion.active and clip_name == "running":
+		side = "left" if motion.leading_foot(0.0, -1) == 1 else "right"
 	elif animation_player and clip_name in ["running", "jump_charge_run", "jedi_sprint"]:
 		var length := animation_player.get_animation(active_model_animation).length
 		var phase := fposmod(animation_player.current_animation_position / maxf(length, 0.001) - float(GAIT_PHASE_OFFSETS[clip_name]), 1.0)

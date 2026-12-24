@@ -34,6 +34,8 @@ const ITEMS := {
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
 	&"baton": {"name": "Vara corta", "weight": 0.6, "balance": 0.32, "kind": Kind.WEAPON, "stack": 1},
 	&"staff": {"name": "Vara larga", "weight": 1.8, "balance": 0.60, "kind": Kind.WEAPON, "stack": 1},
+	# Va en la mano secundaria (ver off_hand.gd).
+	&"shield": {"name": "Escudo", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
 	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},
 	# Suministros: por ahora solo ocupan peso.
 	&"bandage": {"name": "Venda", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 20},
@@ -52,6 +54,7 @@ const EQUIPMENT := [
 	[&"staff", "Arma larga"],
 	[&"pistol", "Pistola"],
 	[&"baton", "Cuerpo a cuerpo"],
+	[&"shield", "Escudo"],
 ]
 
 

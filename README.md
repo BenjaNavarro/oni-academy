@@ -8,12 +8,50 @@ Las mecánicas actuales incluyen:
 - Saltos normales y cargados, bunny hop y gestión de estamina.
 - Esquivas hacia delante, a los lados y hacia atrás, rodadas y deslizamiento.
 - Posturas de pie, agachado y tumbado, giros aéreos y zambullida.
+- Tropiezo al correr contra obstáculos bajos, con rodada de recuperación y caída a alta velocidad.
 - Wall run por pasos, saltos de pared, agarre y subida de cornisas.
 - Cámara con órbita y efectos de movimiento, y un panel de depuración que se muestra u oculta con **F3**.
 
 El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
 
 La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
+
+## Tropiezo
+
+Correr contra algo que llega entre 8 y 50 cm sobre los pies engancha el pie: el personaje pasa por encima trastabillando, pierde postura y durante un momento no puede girar, saltar ni atacar. **C** al volver a apoyar lo convierte en una rodada, que salva parte del equilibrio. Caminando o agachado no se tropieza, y un salto apurado todavía libra el obstáculo.
+
+Se cae (ragdoll) desde 7,5 m/s, sin postura o al engancharse otra vez antes de recuperarse. Los límites se ajustan en los grupos **Tropiezo** y **Empujones** del inspector.
+
+### Empujones, choques y tackles
+
+El mismo desequilibrio responde a los golpes: el torso se encorva hacia donde lo empujan, los brazos manotean y la mano se apoya en la pared que tenga cerca. Se puede seguir avanzando un poco mientras tanto.
+
+- **Paredes y obstáculos móviles:** los lentos hacen trastabillar; los rápidos derriban. Rebotar de un lado a otro agota la postura y termina en caída.
+- **Choques:** chocar corriendo hace rebotar; desde 11 m/s se cae.
+- **Tackle:** derriba al rival, salvo que esté en guardia y de frente.
+
+En el mapa, el **pasillo de paredes** está al oeste de la pista de derribos. En el mapa, la pista de tropiezos está entre el recorrido principal y la pista de derribos, con vallas de 15 a 45 cm. Comprobación: `godot --headless --fixed-fps 60 --script tools/test_stumble.gd`.
+
+## Motion Matching de locomoción
+
+Con **F5**, camina con **WASD**, corre con **Shift** y cambia de dirección sin soltar Shift. Para comparar, desmarca **Motion Matching Enabled** en el nodo Player. El interruptor también funciona en el inspector remoto durante la partida. Las acciones especiales y la guardia conservan sus propias animaciones.
+
+El controlador sigue moviendo el cuerpo. [Motion Matching](scripts/player/animation/motion_matching.gd) predice el desplazamiento a 0,2, 0,4 y 0,6 segundos y consulta la [búsqueda en C++](native/motion_matching/search.hpp) hasta 15 veces por segundo en marcha, con consultas inmediatas al cambiar el objetivo. Compara la trayectoria, la orientación, la velocidad y la postura de los pies. Continuar la toma actual tiene preferencia si el cambio apenas mejora el resultado. La toma de transiciones (`TR1`) lleva una penalización de 0,4 frente a la marcha estable: entra sobre todo al invertir la dirección. La animación se reproduce entre consultas. En el AnimationPlayer se ve la toma real (`neutral/FW`, por ejemplo). El estado lógico del jugador mantiene los nombres de siempre.
+
+Las velocidades del jugador son mayores que las grabadas. El importador amplía la zancada y el reproductor limita el ritmo de la captura. El [ajuste de los apoyos](scripts/player/animation/motion_contacts.gd) orienta el paso en diagonal y mantiene el pie apoyado mientras la IK se adapta al suelo. El ancla del pie apoyado vale también mientras el cuerpo acelera o pasa por velocidad cero al invertir, y el pie que cambia de sitio deprisa se levanta un poco más. Al frenar, los pies se quedan donde pisaron y pasan al reposo con un paso corto cada uno. La toma de carrera lateral se grabó con los brazos estirados, así que ahí [los brazos](scripts/player/animation/motion_arms.gd) vienen del clip de correr del juego, al ritmo de las piernas. Al arrancar corriendo y en giros de 90° caminando todavía puede haber algo de deslizamiento.
+
+La biblioteca generada (19.731 poses a 30 Hz) y los binarios x86-64 están incluidos. Si falta la extensión o la biblioteca, el jugador usa los clips anteriores. Al instalar la extensión por primera vez, vuelve a abrir el proyecto si el editor estaba abierto.
+
+Para reconstruir desde la raíz en Linux, con Godot 4.6 y un compilador C++17, ejecuta los siguientes comandos. Añade `--windows` al primero para generar también la DLL con Clang y LLD. Para regenerar las animaciones usa el ZIP original de [Zenodo](https://zenodo.org/records/8127870) o una carpeta con los ocho BVH de Neutral.
+
+```bash
+native/motion_matching/build.sh
+godot --headless --import
+godot --headless --script tools/build_neutral.gd -- /ruta/100STYLE.zip
+godot --headless --fixed-fps 60 --script tools/test_motion_matching.gd
+```
+
+**Créditos de captura.** [The 100STYLE Dataset](https://www.ianxmason.com/100style/), Ian Mason, Sebastian Starke y Taku Komura (2022), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conversión](tools/build_neutral.gd) de las tomas Neutral ID, FW, BW, SW, FR, BR, SR y TR1. Se recortaron según Frame_Cuts.csv, se adaptaron a Mixamo, se muestrearon a 30 Hz y se separó la trayectoria del movimiento de la cadera. Conservar este crédito en la distribución del juego.
 
 ## Prueba de armas
 
@@ -61,7 +99,7 @@ Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_cont
 
 ## Dos manos y acceso rápido
 
-Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia el arma de la mano principal; **rueda hacia arriba** recorre la mano secundaria: *mano libre*, pistola, botiquín, venda y *telequinesis*. El panel de abajo a la derecha muestra las dos manos y la munición o la cantidad.
+Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia el arma de la mano principal; **rueda hacia arriba** recorre la mano secundaria: *mano libre*, pistola, [escudo](#escudo), botiquín, venda y *telequinesis*. El panel de abajo a la derecha muestra las dos manos y la munición o la cantidad.
 
 - El **rifle** y la **vara larga** ocupan las dos manos: elegir algo para la secundaria los guarda, y sacarlos vuelve a dejar la secundaria libre. La **vara corta** usa una mano.
 - La **pistola** es versátil: con la otra mano libre se empuña a dos manos; con algo en la otra mano, a una. Puede ir en la secundaria junto a la vara corta, pero no en las dos manos a la vez (solo hay una pistola en el inventario).
@@ -70,6 +108,30 @@ Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia
 - Recoger cualquier objeto en brazos sigue guardando el arma principal.
 
 La lógica está en [off_hand.gd](scripts/player/off_hand.gd), la pose en [off_hand_pose.gd](scripts/player/animation/off_hand_pose.gd) y la conexión en la sección `MANOS` de [player.gd](scripts/player.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_hands.gd`.
+
+## Escudo
+
+El personaje empieza con un **escudo** (3,5 kg) colgado a la espalda, por fuera de la mochila. **Rueda hacia arriba** lo pasa a la mano secundaria; también se puede elegir desde el menú de **Tab**. Va con los puños, la pistola o la vara corta. El rifle y la vara larga ocupan las dos manos y lo devuelven a la espalda.
+
+- **Bloquear (clic derecho).** Levanta el escudo, adelanta su hombro y pie, y permite avanzar con el paso de arrastre. Con la pistola, el mismo clic apunta y cubre a la vez.
+- **Desvío.** Pulsar justo antes del impacto (0,16 s; sin escudo son 0,20 s) aturde al atacante.
+- **Golpe de escudo (F).** Empuja y quita mucha postura con poco daño. Corriendo con **Shift + W** es una **carga**.
+
+| | Brazos | Escudo |
+| --- | --- | --- |
+| Arco cubierto a cada lado | ~100° | ~115° |
+| Daño que pasa al bloquear | 20 % | 0 % |
+| Postura que cuesta un puño o vara corta | 60 % | 30 % |
+| Postura que cuesta una patada o vara larga | 60 % | 65 % |
+| Balas | No | Sí, de frente y por encima de las rodillas |
+| Golpes bajos | Solo agachado | Solo agachado |
+| Golpes desde arriba | Solo de pie | De pie y agachado |
+
+Cada bloqueo gasta estamina; sin ella, la guardia cede y el golpe entra completo. De pie, un disparo a las piernas pasa por debajo; agachado, el escudo las cubre. Tumbado no se puede bloquear.
+
+En la práctica de **T**, **Y** le da un escudo al rival (o se lo quita).
+
+Las reglas están en [melee_guard.gd](scripts/player/melee/melee_guard.gd) y [melee_controller.gd](scripts/player/melee/melee_controller.gd), los tiempos del golpe en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd), la pose en [off_hand_pose.gd](scripts/player/animation/off_hand_pose.gd) y el modelo en [item_models.gd](scripts/inventory/item_models.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_shield.gd`.
 
 ## Inventario
 
@@ -287,7 +349,17 @@ godot --headless --script tools/build_character_poses.gd -- --boxes-only
 godot --headless --fixed-fps 60 --script tools/test_box_vault.gd
 ```
 
-## Escalera
+## Escalera de mano
+
+En el mapa de F5, avanza por el lado derecho, pasa la escalera de escalones y busca la escalera de madera junto a la última plataforma roja. Pulsa **E** de frente para agarrarte. **W** sube y **S** baja. Al soltar la dirección, el personaje se afirma en el travesaño más cercano. Otra **E** lo suelta incluso en el aire.
+
+Mantén **W** hasta que el personaje pase a la plataforma de 4,5 m. Para volver, acércate a la marca naranja del borde, pulsa **E** y baja con **S**. Las armas se guardan mientras las manos están ocupadas.
+
+Con **Shift + W** subes un 60 % más rápido. Con **Shift + S** deslizas las manos por los largueros y frenas al llegar al suelo. Si sueltas **Shift** y mantienes **S**, vuelves a bajar por los travesaños. Si sueltas **S** en mitad del recorrido, te quedas sujeto. En el inspector de Player puedes ajustar `ladder_climb_speed`, `ladder_sprint_multiplier` y `ladder_slide_speed`.
+
+La [escalera de mano](scenes/hand_ladder.tscn) se coloca con la base en el suelo, la cara accesible hacia +Z y la plataforma detrás, hacia −Z. El recorrido físico y las animaciones comparten las medidas de los travesaños y largueros. Para regenerar los clips usa `godot --headless --script tools/build_character_poses.gd -- --ladder-only`.
+
+## Escalera de escalones
 
 A la derecha del mapa, junto a los huecos, hay una escalera de nueve escalones de 18 cm, un descanso a 1,62 m y la bajada por el otro lado. Se sube y se baja caminando o corriendo, sin saltar.
 
@@ -304,7 +376,7 @@ A la izquierda del mapa, la plataforma se extiende 29 m hacia −X con una pista
 - **Cuatro empujadores**: bloques que salen de las barandas con un golpe rápido y vuelven despacio.
 - **Barrida doble**: dos barras, una baja y otra a la altura del pecho, girando en sentido contrario.
 
-Si la parte que te toca va a más de **3 m/s**, te derriba. Cuenta el cuerpo visible: el golpe vale si el obstáculo llega a 10 cm de algún hueso del esqueleto, no basta con rozar la cápsula de colisión, que es más ancha. Esa cápsula sí te puede empujar sin derribarte. El cuerpo pasa a un **ragdoll activo**: cada articulación tiene músculos que la llevan hacia la pose que tenía al recibir el golpe. El cuerpo vuela y rueda con forma en lugar de desplomarse. Al caer, los músculos se relajan al 45 %. Cuando el cuerpo se queda quieto (mínimo 1,2 s, máximo 5 s), el personaje se levanta: la pose del suelo se funde con la animación de pie en 0,6 s y recupera el arma que llevaba. Mientras está en el suelo no se controla, y la cámara sigue a la cadera. Lo que llevaba en brazos se cae.
+Si la parte que te toca va a más de **3 m/s**, te derriba. Cuenta el cuerpo visible: el golpe vale si el obstáculo llega a 10 cm de algún hueso del esqueleto, no basta con rozar la cápsula de colisión, que es más ancha. Esa cápsula sí te puede empujar sin derribarte. El cuerpo pasa a un **ragdoll activo**: cada articulación tiene músculos que la llevan hacia la pose que tenía al recibir el golpe. El cuerpo vuela y rueda con forma en lugar de desplomarse. Al caer, los músculos se relajan al 45 %. Cuando el cuerpo se queda quieto (mínimo 1,2 s, máximo 5 s), el personaje se levanta con una animación de **1,5 s** (`Knockdown Get Up Time`). Si quedó **boca arriba**, se sienta apoyando las manos, recoge las piernas y termina de pie mirando hacia donde estaban los pies. Si quedó **boca abajo** o de lado, empuja con las manos, apoya las rodillas y se incorpora mirando hacia la cabeza. Mientras sube, gira hacia donde mira la cámara, y al terminar recupera el arma que llevaba. Los clips están en `get_up_poses.tres` (se regeneran con `--get-up-only`); prueba: `godot --headless --fixed-fps 60 --script tools/test_get_up.gd`. Mientras está en el suelo no se controla, y la cámara sigue a la cadera. Lo que llevaba en brazos se cae.
 
 La pista se genera desde [knockdown_course.gd](scripts/obstacles/knockdown_course.gd), un nodo `@tool`, y cada obstáculo es un [moving_obstacle.gd](scripts/obstacles/moving_obstacle.gd) (giro, péndulo o empuje). El grupo **Derribo** del Player ajusta la fuerza de los músculos y los tiempos. Cualquier cuerpo con un método `knock_down(velocidad)` puede ser derribado. Los músculos están en [ragdoll_controller.gd](scripts/ragdoll/ragdoll_controller.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_knockdown.gd`.
 

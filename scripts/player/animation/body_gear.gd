@@ -10,6 +10,8 @@ const Items = preload("res://scripts/inventory/item_models.gd")
 
 ## Tiempo que tarda la mochila en pasar de la espalda al suelo, o de vuelta.
 const PACK_MOVE_TIME := 0.45
+## Cuánto se acerca el escudo (m) cuando no hay nada debajo.
+const SHIELD_PULL_IN := 0.16
 ## Mochila en el suelo, abierta, a la derecha y un poco por delante del personaje (ejes del
 ## personaje, que mira hacia -Z): de pie, con la tapa abriéndose hacia fuera.
 const PACK_GROUND := Transform3D(Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), Vector3(0.62, 0.21, -0.3))
@@ -23,6 +25,8 @@ const MOUNTS := {
 	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, 1.0, 0.0), Vector3.BACK],
 	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
 	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
+	# Por fuera de la mochila y las armas largas.
+	&"shield": [&"mixamorig_Spine2", Vector3(0.0, -0.08, 0.37), Vector3.BACK, Vector3.UP],
 }
 
 var pieces := {}  # id -> Node3D
@@ -33,6 +37,8 @@ var _body: Node3D
 var _rig: Skeleton3D
 var _inventory: Inventory
 var _equipped := func() -> StringName: return &"unarmed"
+## Objeto que se ve en la mano secundaria (&"" si ninguno).
+var off_held := func() -> StringName: return &""
 ## Pide dejar la mochila en el suelo (true) o llevarla a la espalda (false).
 var pack_out_target := false
 ## 0 = a la espalda, 1 = en el suelo y abierta.
@@ -86,7 +92,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	var held: StringName = _equipped.call()
 	for id in pieces:
 		var piece: Node3D = pieces[id]
-		piece.visible = _inventory.has(id) and id != held
+		piece.visible = _inventory.has(id) and id != held and not (id == &"shield" and off_held.call() == id)
 		if not piece.visible:
 			continue
 		piece.transform = _mounted(id, to_body)
@@ -108,9 +114,20 @@ func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
 	var moved: Transform3D = (to_body * _rig.get_bone_global_pose(_bones[id])) * _rest[id].affine_inverse()
 	moved.basis = moved.basis.orthonormalized()
 	var placement: Transform3D = _placements[id]
+	# Sin mochila ni armas largas debajo, el escudo apoya en la espalda.
+	if id == &"shield" and not _covers_back():
+		placement.origin.z -= SHIELD_PULL_IN
 	if id == &"staff" and staff_upright > 0.0:
 		placement = placement.interpolate_with(_staff_vertical, staff_upright)
 	return moved * placement
+
+
+## Si algo ocupa la espalda por debajo del escudo.
+func _covers_back() -> bool:
+	var held: StringName = _equipped.call()
+	if _inventory.has(&"backpack") and pack_out <= 0.0:
+		return true
+	return [&"rifle", &"staff"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
 
 
 ## Esquinas de lo que lleva a la espalda, en ejes del personaje.
@@ -118,7 +135,8 @@ func contact_points() -> Array[Vector3]:
 	var points: Array[Vector3] = []
 	var held: StringName = _equipped.call()
 	for id in _bounds:
-		if not _inventory.has(id) or id == held or (id == &"backpack" and pack_out > 0.0):
+		if not _inventory.has(id) or id == held or (id == &"backpack" and pack_out > 0.0) \
+				or (id == &"shield" and off_held.call() == id):
 			continue
 		var placed: Transform3D = mount_transform(id)
 		for i in 8:

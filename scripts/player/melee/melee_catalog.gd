@@ -8,7 +8,7 @@ extends RefCounted
 const Items = preload("res://scripts/inventory/item_catalog.gd")
 const CharacterStats = preload("res://scripts/stats/character_stats.gd")
 
-enum Kind { PUNCH, KICK, BATON, STAFF }
+enum Kind { PUNCH, KICK, BATON, STAFF, BASH }
 ## Sentido en que viaja el golpe, visto desde el personaje (izquierda = su izquierda).
 enum Cut { STRAIGHT, UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT, THRUST }
 
@@ -43,6 +43,14 @@ const _BASE := {
 		"reach": 1.20, "radius": 0.21, "height": 1.04,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
+	# Golpe de escudo: casi no hiere, pero empuja y desarma la postura.
+	Kind.BASH: {
+		"windup": 0.19, "active": 0.14, "recover": 0.34,
+		"stamina": 11.0, "trauma": 4.0, "posture": 38.0,
+		"knockback": 4.6, "hitstun": 0.36,
+		"reach": 0.92, "radius": 0.26, "height": 1.22,
+		"lunge_speed": 0.0, "lunge_time": 0.0,
+	},
 }
 
 ## Ajustes por dirección: "mul" multiplica el valor base; el resto lo reemplaza.
@@ -73,6 +81,12 @@ const _KICK_CUTS := {
 }
 
 
+## Al correr, el golpe de escudo es una carga.
+const _BASH_CUTS := {
+	Cut.THRUST: {"mul": {"windup": 1.15, "recover": 1.45, "trauma": 1.5, "posture": 1.35, "knockback": 1.35, "stamina": 1.6}, "lunge_speed": 7.0, "lunge_time": 0.26},
+}
+
+
 ## Dirección del golpe según el movimiento (x: derecha +, y: atrás +) al pulsar.
 ## `running` es verdadero al correr hacia adelante: convierte el avance en estocada.
 static func classify(move: Vector2, running: bool) -> int:
@@ -96,6 +110,9 @@ static func classify(move: Vector2, running: bool) -> int:
 ## Solo en neutro intervienen el hombro de la vara o la postura agachada.
 static func directed_cut(kind: int, move: Vector2, running: bool, lead: int, crouched: bool) -> int:
 	var cut := classify(move, running)
+	# El escudo solo golpea de frente; en carrera, carga.
+	if kind == Kind.BASH:
+		return Cut.THRUST if cut == Cut.THRUST else Cut.STRAIGHT
 	if cut != Cut.STRAIGHT:
 		return cut
 	if kind in [Kind.BATON, Kind.STAFF]:
@@ -125,6 +142,8 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 		cuts = _PUNCH_CUTS
 	elif kind == Kind.KICK:
 		cuts = _KICK_CUTS
+	elif kind == Kind.BASH:
+		cuts = _BASH_CUTS
 	var tweak: Dictionary = cuts.get(cut, {})
 	for key in tweak:
 		if key == "mul":

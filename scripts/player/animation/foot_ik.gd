@@ -9,6 +9,7 @@ extends SkeletonModifier3D
 ## Distancias en metros para un personaje de escala 1; se multiplican por la escala
 ## del cuerpo.
 
+const MotionMatching = preload("res://scripts/player/animation/motion_matching.gd")
 const KickPose = preload("res://scripts/player/animation/kick_pose.gd")
 const StrikeFootwork = preload("res://scripts/player/animation/strike_footwork.gd")
 const BeamBalance = preload("res://scripts/player/beam_balance.gd")
@@ -55,6 +56,8 @@ var _legs: Array = [[], []]
 # Escrito al modificar el rig: tobillo animado en el mundo, antes de la IK.
 var _anim_ankle: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _has_anim := false
+var motion: MotionMatching
+var _contacts := preload("res://scripts/player/animation/motion_contacts.gd").new()
 
 # Escrito en física.
 var _enabled := false
@@ -103,12 +106,12 @@ func combat_stance(delta: float, weight: float, lead: float, support: float,
 
 
 func update_guard_steps(delta: float, guarding: bool, quick: bool, step_phase := 0.0, distance := 0.0) -> void:
-	var motion := Vector3.ZERO
+	var local_step := Vector3.ZERO
 	if guarding:
 		# El suelo móvil puede llevar al personaje aunque esté quieto.
-		motion = _body.global_basis.inverse() * (_body.get_position_delta() - _body.get_platform_velocity() * delta)
-		motion.y = 0.0
-	_guard_steps.update(delta, motion, _guard_lead, quick, step_phase if guarding else 0.0,
+		local_step = _body.global_basis.inverse() * (_body.get_position_delta() - _body.get_platform_velocity() * delta)
+		local_step.y = 0.0
+	_guard_steps.update(delta, local_step, _guard_lead, quick, step_phase if guarding else 0.0,
 		distance / _body.global_basis.y.length())
 
 
@@ -118,6 +121,7 @@ func reset_pose() -> void:
 	_staff_step = null
 	_guard_weight = 0.0
 	_guard_steps.reset()
+	_contacts.reset()
 	wall_lean.reset()
 	_enabled = false
 	_weight = 0.0
@@ -231,6 +235,16 @@ func _process_modification_with_delta(delta: float) -> void:
 		if kick:
 			ankle = _body.to_global(kick.support_ankle(2 * i - 1, _body.to_local(ankle)))
 		_anim_ankle[i] = ankle
+	if not (motion and motion.active and _enabled and not _beam.active):
+		_contacts.reset()
+	elif _combat_weight <= 0.0 and not striking:
+		_contacts.update(_body, _rig, _toes, _anim_ankle, motion, _hips, delta)
+	else:
+		_contacts.release(_anim_ankle, delta)
+	if motion:
+		# Antes de las poses de armas y golpes, que mandan sobre los brazos.
+		motion.arms.apply(_rig, motion.take, motion.phase,
+			_enabled and not _beam.active and _combat_weight <= 0.0 and not striking, delta)
 	_has_anim = true
 	wall_lean.advance(delta, _body, _rig)
 
@@ -256,7 +270,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		foot_world.append((rig_xf * _rig.get_bone_global_pose(_legs[i][2])).basis)
 
 	var hips := rig_xf * _rig.get_bone_global_pose(_hips)
-	hips.origin += Vector3.UP * drop
+	hips.origin += Vector3.UP * (drop - _contacts.lower * w)
 	if _beam.active:
 		if evading:
 			hips.origin += _body.global_basis * _guard_steps.hips * w
@@ -378,6 +392,14 @@ func _solve(chain: Array, target: Vector3) -> void:
 		return
 	var margin := (upper + lower) * 0.001
 	var dist := clampf(to_target.length(), absf(upper - lower) + margin, upper + lower - margin)
+	if _contacts.weight > 0.0:
+		# Suavizar el final de la extensión. Cerca del límite, unos milímetros
+		# de movimiento del pie producirían un golpe seco en la rodilla.
+		var limit := upper + lower - margin
+		var band := 0.04 * limit * _contacts.weight
+		var stretch := to_target.length() - (limit - band)
+		if stretch > 0.0:
+			dist = limit - band * exp(-stretch / band)
 	var dir := to_target.normalized()
 	var along := (upper * upper - lower * lower + dist * dist) / (2.0 * dist)
 	var height := sqrt(maxf(upper * upper - along * along, 0.0))
@@ -398,6 +420,14 @@ func _solve(chain: Array, target: Vector3) -> void:
 			knee_dir = knee_dir.rotated(Vector3.UP, footwork.pivot[i] * _combat_weight)
 		var stride := _staff_step.stride_weight if _staff_step else 0.0
 		pole = pole.lerp(_rig.global_basis.inverse() * knee_dir, maxf(_combat_weight, stride))
+	elif _contacts.weight > 0.0:
+		# Al alargar una zancada la nueva línea cadera-tobillo puede
+		# cruzar la rodilla original. Conservar su lado de flexión.
+		var outward := -0.16 if chain[0] == _legs[0][0] else 0.16
+		var forward := -_body.global_basis.z + _body.global_basis.x * outward
+		var guide := _rig.global_basis.inverse() * forward
+		var original := pole.slide((tip_now - root).normalized())
+		pole = original + guide.normalized() * upper * 0.45
 	var kick := _support_kick(0 if chain[0] == _legs[0][0] else 1)
 	if kick:
 		var facing := Vector3.FORWARD.rotated(Vector3.UP, kick.pivot)

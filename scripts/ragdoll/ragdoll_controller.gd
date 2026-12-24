@@ -186,6 +186,7 @@ func stop(blend_time := 0.0) -> void:
 	set_physics_process(false)
 	if blend_time > 0.0:
 		_blend.capture(skeleton, blend_time)
+		_draw_after_blend()
 	_resume_modifiers()
 	_clear()
 	if animation_player:
@@ -251,6 +252,15 @@ func _pause_modifiers() -> void:
 		if modifier and modifier != _blend and modifier.active and not modifier.has_meta(&"keep_with_ragdoll"):
 			modifier.active = false
 			_paused_modifiers.append(modifier)
+
+
+## Los modificadores que siguen activos con el ragdoll colocan cosas sobre los huesos
+## (equipo, objeto en la mano), así que van después de la mezcla: antes de ella leerían
+## la animación de pie mientras el cuerpo todavía se dibuja en el suelo.
+func _draw_after_blend() -> void:
+	for child in skeleton.get_children():
+		if child.has_meta(&"keep_with_ragdoll"):
+			skeleton.move_child(child, -1)
 
 
 func _resume_modifiers() -> void:

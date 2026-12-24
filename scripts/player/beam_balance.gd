@@ -36,9 +36,9 @@ func update(body: CharacterBody3D, queries: TraversalQueries, enabled: bool, del
 	_walk_blend = move_toward(_walk_blend, 1.0 if absf(pace) > 0.05 else 0.0, delta / 0.16)
 
 func guide(body: CharacterBody3D, direction: Vector3, speed: float, delta: float) -> Vector3:
-	var along := direction.dot(_axis) if leads(direction) else 0.0
+	var forward_input := direction.dot(_axis) if leads(direction) else 0.0
 	var velocity := body.velocity
-	var foot_speed := move_toward(velocity.dot(_axis), speed * along, 8.0 * delta)
+	var foot_speed := move_toward(velocity.dot(_axis), speed * forward_input, 8.0 * delta)
 	return constrain(body, _axis * foot_speed + Vector3.UP * velocity.y)
 
 ## Falso si la dirección apunta casi de lleno al vacío.

@@ -14,6 +14,9 @@
 [ext_resource type="Script" path="res://scripts/obstacles/knockdown_course.gd" id="11_knockdown_course"]
 [ext_resource type="Script" path="res://scripts/combat_practice.gd" id="12_practice"]
 [ext_resource type="PackedScene" path="res://scenes/push_container.tscn" id="13_push_container"]
+[ext_resource type="PackedScene" path="res://scenes/hand_ladder.tscn" id="14_hand_ladder"]
+[ext_resource type="Script" path="res://scripts/obstacles/trip_course.gd" id="15_trip_course"]
+[ext_resource type="Script" path="res://scripts/obstacles/wall_corridor.gd" id="16_wall_corridor"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
 sky_top_color = Color(0.18, 0.29, 0.43, 1)
@@ -119,6 +122,14 @@ use_collision = true
 [node name="KnockdownCourse" type="Node3D" parent="Map"]
 position = Vector3(-31, 0, 1)
 script = ExtResource("11_knockdown_course")
+
+[node name="TripCourse" type="Node3D" parent="Map"]
+position = Vector3(-20.5, 0, 0)
+script = ExtResource("15_trip_course")
+
+[node name="WallCorridor" type="Node3D" parent="Map"]
+position = Vector3(-42, 0, 1)
+script = ExtResource("16_wall_corridor")
 
 [node name="WestBoundary" type="CSGBox3D" parent="Map"]
 position = Vector3(-46, 0.4, -5)
@@ -488,6 +499,25 @@ position = Vector3(14.6, 0, 7.4)
 [node name="HighObstacleCourse" parent="Map" instance=ExtResource("3_high_course")]
 position = Vector3(0, 0, -15)
 
+[node name="HandLadder" parent="Map" instance=ExtResource("14_hand_ladder")]
+position = Vector3(13.2, 0, -7.5)
+
+[node name="LadderPlatform" type="CSGBox3D" parent="Map"]
+position = Vector3(13.75, 2.25, -9.66)
+size = Vector3(3, 4.5, 4)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="Rim" type="CSGBox3D" parent="Map/LadderPlatform"]
+position = Vector3(0, 2.18, 0)
+size = Vector3(3.01, 0.14, 4.01)
+material_override = SubResource("Mat_teal")
+
+[node name="LadderMark" type="CSGBox3D" parent="Map/LadderPlatform"]
+position = Vector3(-0.55, 2.253, 1.91)
+size = Vector3(0.95, 0.006, 0.16)
+material_override = SubResource("Mat_amber")
+
 [node name="Player" parent="." instance=ExtResource("1_player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 0, 12)
 
@@ -526,7 +556,7 @@ theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 18
-text = "MAPA DE MOVIMIENTO\n1–4 armas · 0 guardar · Tab inventario · Blancos a la derecha\nF: recoger o usar la mano secundaria · Rueda ↑ mano secundaria · ↓ arma\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nC: agacharse · Z: tumbarse/levantarse\nEsquiva · W/A/D/S ×2 o A/D/S + toque de Espacio\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo · Escalera a la derecha · Pista de derribos a la izquierda · Contenedores: camina contra ellos para empujar\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nE subir a caja o saltar valla · Shift + E cruzar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
+text = "MAPA DE MOVIMIENTO\n1–4 armas · 0 guardar · Tab inventario · Blancos a la derecha\nF: recoger o usar la mano secundaria · Rueda ↑ mano secundaria · ↓ arma\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nC: agacharse · Z: tumbarse/levantarse\nEsquiva · W/A/D/S ×2 o A/D/S + toque de Espacio\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo · Escalera a la derecha · Pista de derribos a la izquierda · Pista de tropiezos antes de ella\nCorre contra algo bajo: tropiezas · C al apoyar para rodar\nAl fondo izquierdo: pasillo de paredes que empujan · Contenedores: camina contra ellos para empujar\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nE subir a caja o saltar valla · Shift + E cruzar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
 horizontal_alignment = 2
 
 [node name="ThrowHint" type="Control" parent="Instructions"]

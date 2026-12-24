@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/obstacles/hand_ladder.gd" id="1_ladder"]
+
+[sub_resource type="StandardMaterial3D" id="Wood"]
+albedo_color = Color(0.57, 0.365, 0.185, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="StepWood"]
+albedo_color = Color(0.805, 0.605, 0.365, 1)
+roughness = 0.83
+
+[node name="HandLadder" type="StaticBody3D" groups=["ladder"]]
+script = ExtResource("1_ladder")
+wood = SubResource("Wood")
+step_wood = SubResource("StepWood")

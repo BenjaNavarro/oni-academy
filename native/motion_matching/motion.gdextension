@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "oni_motion_init"
+compatibility_minimum = "4.6"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://native/motion_matching/bin/liboni_motion.so"
+windows.x86_64 = "res://native/motion_matching/bin/oni_motion.dll"

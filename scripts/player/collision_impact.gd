@@ -7,12 +7,17 @@ extends RefCounted
 var cooldown_left := 0.0
 var pending_speed := 0.0
 var pending_left := 0.0
+## Normal de la superficie del último choque y, si era un personaje, quién.
+var normal_hit := Vector3.ZERO
+var other: CharacterBody3D
 var _touching := false
 
 
 ## Llamar después de move_and_slide con la velocidad previa a moverse.
 func scan(body: CharacterBody3D, pre_velocity: Vector3, min_speed: float, cap_speed: float, cooldown: float, grace: float) -> void:
 	var strongest := 0.0
+	var strongest_normal := Vector3.ZERO
+	var strongest_other: CharacterBody3D
 	var touching := false
 	var floor_dot := cos(body.floor_max_angle)
 	for i in body.get_slide_collision_count():
@@ -27,9 +32,14 @@ func scan(body: CharacterBody3D, pre_velocity: Vector3, min_speed: float, cap_sp
 			continue
 		touching = true
 		var relative := pre_velocity - collision.get_collider_velocity()
-		strongest = maxf(strongest, -relative.dot(normal))
+		if -relative.dot(normal) > strongest:
+			strongest = -relative.dot(normal)
+			strongest_normal = normal
+			strongest_other = collision.get_collider() as CharacterBody3D
 	if touching and not _touching and cooldown_left <= 0.0 and strongest >= min_speed:
 		pending_speed = minf(strongest, cap_speed)
+		normal_hit = strongest_normal
+		other = strongest_other
 		pending_left = grace
 		cooldown_left = cooldown
 	_touching = touching
