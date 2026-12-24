@@ -93,6 +93,7 @@ class Frame extends RefCounted:
 	var _jedi_bound_air_duration: float
 	var grounded: bool
 	var slope_multiplier: float
+	var direction_factor := 1.0
 	var crouch_run: bool
 	var anticipates_landing: bool
 	var landing_time: float
@@ -169,8 +170,8 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 
 func _select_clip(f: Frame, h_speed: float) -> String:
 	var clip_name := "idle"
-	# La pendiente cambia la velocidad real, pero caminar/correr se decide por la velocidad sin ese efecto.
-	var gait_speed := h_speed / maxf(f.slope_multiplier, 0.1)
+	# La pendiente y la dirección cambian la velocidad real, pero caminar/correr se decide sin ese efecto.
+	var gait_speed := h_speed / maxf(f.slope_multiplier * f.direction_factor, 0.1)
 	if not f.get_up_clip.is_empty() and animation_player.has_animation("runtime/" + f.get_up_clip):
 		clip_name = f.get_up_clip
 	elif f.is_hard_landing:

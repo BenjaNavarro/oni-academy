@@ -126,6 +126,8 @@ const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
 ## Selección nativa de poses de 100STYLE Neutral al andar y correr de pie.
 @export var motion_matching_enabled := true
 var _motion_speed := 0.0
+## La marcha actual depende de la dirección (de pie, sin guardia ni impulso de bhop).
+var _directional_speed := false
 
 @export_group("Inventario")
 ## Kilogramos que se cargan sin sobrecarga, antes del bonus de Fuerza.
@@ -137,6 +139,10 @@ var _motion_speed := 0.0
 # --- ESTADÍSTICAS BASE ---
 @export var speed_base = 2.5
 @export var speed_run = 5.0
+## Parte de la velocidad de pie que se conserva de lado y hacia atrás, al andar
+## y al correr. Las diagonales quedan entre ambas. Agachado y en guardia no cambia.
+@export_range(0.4, 1.0, 0.05) var strafe_speed_factor := 0.8
+@export_range(0.4, 1.0, 0.05) var backward_speed_factor := 0.7
 @export var crouch_speed = 1.5
 @export_range(0.5, 0.95, 0.05) var crouch_run_speed_factor: float = 0.7
 @export var prone_speed = 0.8
@@ -1096,7 +1102,7 @@ func _sync_combat_stance() -> void:
 
 ## Los golpes sin arma y las patadas de carrera requieren velocidad real.
 func _melee_running() -> bool:
-	return movement_input.is_held(&"sprint") and get_horizontal_speed() > speed_base * 1.3
+	return movement_input.is_held(&"sprint") and _gait_speed() > speed_base * 1.3
 
 ## Quieto, de pie y sin pelear. Apuntar y disparar se puede desde la pared.
 func _can_wall_lean() -> bool:
@@ -1176,7 +1182,7 @@ func _is_running_for_stamina_recovery() -> bool:
 		return false
 	if is_jedi_sprinting:
 		return true
-	var gait_speed := get_horizontal_speed() / maxf(_slope_speed_multiplier(), 0.1)
+	var gait_speed := _gait_speed() / maxf(_slope_speed_multiplier(), 0.1)
 	return is_on_floor() and movement_input.get_move_vector().length_squared() > 0.01 and gait_speed > speed_base * 1.12
 
 var _slide_under_with := {}
@@ -1681,7 +1687,9 @@ func _toggle_orbit_camera() -> void:
 
 func _finish_jump_tap() -> void:
 	var can_queue: bool = dash_timer <= dodge_buffer if is_dodging else is_on_floor() and not is_dashing
-	if _dash.input.finish_jump(movement_input.get_move_vector(), sprint_jump_tap_max_time, can_queue, _defending()):
+	if _dash.input.finish_jump(movement_input.get_move_vector(), sprint_jump_tap_max_time, can_queue, _defending(),
+			# Un bunny hop a tiempo en diagonal sigue siendo un salto.
+			not _jump.sprint_pending):
 		# La esquiva se ejecuta en _update_dash y solo allí se cobra la estamina.
 		is_charging = false
 		jump_charge = 0.0
@@ -1722,8 +1730,8 @@ func _start_dodge(action: StringName, delta: float, queued_step := false, move :
 	if defensive:
 		_dash.start_step(action, step_direction, defensive_step_distance, defensive_step_duration)
 	else:
-		velocity = _dash.start_dodge(action, global_basis, get_gravity(), dodge_speed, dodge_duration, delta)
-		if animation_player and active_model_animation == "runtime/dodge_" + action.trim_prefix("move_"):
+		velocity = _dash.start_dodge(action, global_basis, get_gravity(), dodge_speed, dodge_duration, delta, move)
+		if animation_player and active_model_animation == "runtime/dodge_" + _dash.action.trim_prefix("move_"):
 			# Si se configura recuperación cero puede repetirse el mismo clip sin pasar por idle.
 			animation_player.seek(0.0, false)
 	_ground.recent_sprint_time = 0.0
@@ -1746,6 +1754,7 @@ func _finish_dodge() -> void:
 	var exit_speed := 0.0
 	if not movement_input.get_move_vector().is_zero_approx():
 		exit_speed = speed_run if movement_input.is_held(&"sprint") else speed_base
+		exit_speed *= _direction_speed_factor(movement_input.get_move_vector())
 	velocity = _dash.finish_dodge(velocity, exit_speed, dodge_recovery)
 
 func _update_dash(delta: float) -> void:
@@ -2535,6 +2544,7 @@ func handle_movement_logic(delta):
 	# --- MOVIMIENTO EN EL SUELO ---
 	var current_speed = speed_base
 	var guarding := _standing_guard()
+	_directional_speed = false
 
 	if is_prone:
 		current_speed = prone_speed
@@ -2553,6 +2563,9 @@ func handle_movement_logic(delta):
 		# en vez de caer de golpe a speed_run en cuanto se toca el suelo.
 		if not guarding and bhop_speed_bonus > 0.0 and current_speed >= speed_run and forward_amount > bhop_forward_threshold_partial:
 			current_speed = minf(current_speed + bhop_speed_bonus, bhop_max_speed)
+		elif not (guarding or is_crouching or is_prone or _beam.active):
+			_directional_speed = true
+			current_speed *= _direction_speed_factor(input_dir)
 		current_speed *= _slope_speed_multiplier()
 	current_speed *= load_effect(ItemCatalog.Effect.SPEED)
 	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * _weapons.pose.aim)
@@ -2571,8 +2584,24 @@ func handle_movement_logic(delta):
 # CROUCH, PRONE & CROUCH JUMP
 # =============================================================================
 
+## 1 hacia delante, y los factores laterales y de retroceso en sus ejes. Una elipse
+## une los extremos para que girar la dirección no dé saltos de velocidad.
+func _direction_speed_factor(move: Vector2) -> float:
+	if move.is_zero_approx():
+		return 1.0
+	var dir := move.normalized()
+	return 1.0 / Vector2(dir.x / strafe_speed_factor, dir.y / (backward_speed_factor if dir.y > 0.0 else 1.0)).length()
+
+## Velocidad equivalente hacia delante: distingue andar de correr en cualquier dirección.
+func _gait_speed() -> float:
+	var speed := get_horizontal_speed()
+	if not _directional_speed:
+		return speed
+	var local := global_basis.inverse() * velocity
+	return speed / _direction_speed_factor(Vector2(local.x, local.z))
+
 func _update_recent_sprint(delta: float) -> void:
-	var eligible := not is_dodging and not is_crouching and is_on_floor() and movement_input.is_held(&"sprint") and get_horizontal_speed() > speed_base * 1.3
+	var eligible := not is_dodging and not is_crouching and is_on_floor() and movement_input.is_held(&"sprint") and _gait_speed() > speed_base * 1.3
 	_ground.update_recent_sprint(delta, eligible, movement_input.get_move_vector(), velocity, global_basis, speed_base)
 
 func _is_crouch_run_input_active() -> bool:
@@ -3195,6 +3224,7 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 		frame.motion_direction = Vector2.ZERO if inventory_open else movement_input.get_move_vector().normalized()
 		frame.motion_speed = _motion_speed
 	frame.slope_multiplier = _slope_speed_multiplier()
+	frame.direction_factor = h_speed / maxf(_gait_speed(), 0.001) if h_speed > 0.001 else 1.0
 	frame.crouch_run = _is_crouch_run_input_active()
 	frame.anticipates_landing = _anticipates_hard_landing(minf(_landing.roll_time_left, 0.1))
 	frame.landing_time = _time_until_landing(air_flip_duration, true) if is_air_flipping else INF

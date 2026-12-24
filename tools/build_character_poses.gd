@@ -800,9 +800,13 @@ func pose_ledge_reach(t: float, duration: float) -> void:
 # pie de apoyo y extiende el otro para recibir el peso mirando siempre al frente.
 func pose_dodge(kind: String, p: float) -> void:
 	# En el rig, +X es la izquierda del personaje y +Z es su frente.
-	var back := kind == "dodge_back"
-	var forward := kind == "dodge_forward"
-	var lateral := 0.0 if back or forward else (1.0 if kind == "dodge_left" else -1.0)
+	var back := kind.begins_with("dodge_back")
+	var forward := kind.begins_with("dodge_forward")
+	var lateral := 1.0 if kind.ends_with("_left") else (-1.0 if kind.ends_with("_right") else 0.0)
+	var diagonal := (back or forward) and lateral != 0.0
+	var lead_side := lateral
+	if diagonal:
+		lateral *= 0.7
 	var push := 1.0 - smoothstep(0.0, 0.48, p)
 	var flight := sin(PI * p)
 	var land := smoothstep(0.60, 1.0, p)
@@ -814,18 +818,27 @@ func pose_dodge(kind: String, p: float) -> void:
 	if forward:
 		# Se impulsa inclinado hacia delante y se endereza al recibir el peso.
 		pitch = 24.0 * push + 14.0 * flight - 4.0 * land
+	if diagonal:
+		pitch = lerpf(12.0, pitch, 0.7)
 	rotate_world("Spine", pitch)
 	rotate_world_axis("Spine", Vector3.BACK, bank)
 	rotate_world_axis("Neck", Vector3.BACK, -0.8 * bank)
 	rotate_world("Neck", -0.75 * pitch)
 	for side in ["Left", "Right"]:
 		var sx := 1.0 if side == "Left" else -1.0
-		var lead: bool = side == "Right" if back or forward else sx == lateral
+		var lead: bool = side == "Right" if lead_side == 0.0 else sx == lead_side
 		var reach := (0.12 + 0.28 * smoothstep(0.05, 0.78, p)) if lead else (0.32 - 0.18 * land)
 		var lift := 0.18 * flight * (1.0 - p) if lead else 0.16 * flight * p
 		var foot := Vector3(sx * reach, BOUND_FLOOR + lift, 0.13 if lead else -0.12)
 		var arm := Vector3(sx * (0.08 + 0.18 * flight), -0.32, 0.29 if not lead else -0.13)
-		if back:
+		if diagonal:
+			# Abre el pie del lado al que va, en la línea del desplazamiento, y el
+			# otro empuja desde el extremo opuesto.
+			var ahead := 1.0 if forward else -1.0
+			foot.x = sx * (0.12 + (reach - 0.12) * (0.72 if lead else 0.45))
+			foot.z = ahead * (reach * 0.72 if lead else -reach * 0.72)
+			arm = arm.lerp(Vector3(sx * 0.14, -0.25 + 0.14 * flight, (-0.16 if lead else 0.26) if forward else (0.34 if lead else 0.18)), 0.5)
+		elif back:
 			foot.x = sx * 0.16
 			foot.z = -reach if lead else reach
 			arm = Vector3(sx * 0.13, -0.23 + 0.16 * flight, 0.34 if lead else 0.18)
@@ -1695,7 +1708,7 @@ func build():
 	elif args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
 	elif dodge_only:
-		kinds = ["dodge_left", "dodge_right", "dodge_back", "dodge_forward"]
+		kinds = ["dodge_left", "dodge_right", "dodge_back", "dodge_forward", "dodge_forward_left", "dodge_forward_right", "dodge_back_left", "dodge_back_right"]
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
 	elif get_up_only:

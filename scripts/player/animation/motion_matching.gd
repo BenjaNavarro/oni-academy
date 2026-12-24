@@ -8,6 +8,10 @@ const EXTENSION := "res://native/motion_matching/motion.gdextension"
 const WIDTH := 28
 const FPS := 30
 const SEARCH_PERIOD := 1.0 / 15.0
+## Sin avanzar este tiempo (s) se está quieto aunque se pida moverse: hay algo delante.
+const BLOCKED_TIME := 0.08
+## Resto de fundido (s) que ya se puede interrumpir.
+const BLEND_TAIL := 0.035
 const BASE_CLIPS := [
 	"idle", "walking", "walking_backwards", "running", "running_backwards",
 	"strafe_left", "strafe_right", "running_strafe_left", "running_strafe_right",
@@ -37,6 +41,8 @@ var _end := 0
 var _count := 0
 var _time_left := 0.0
 var _blend_left := 0.0
+## Tiempo seguido sin avanzar.
+var _still := 0.0
 var _last_target := Vector2.ZERO
 var _locomotion := Locomotion.new()
 
@@ -115,8 +121,12 @@ func update(delta: float, velocity: Vector2, direction: Vector2, speed: float,
 	var changed := target.distance_to(_last_target) > 0.45 * settings.speed_base
 	_time_left -= delta
 	_blend_left -= delta
-	var ending := current < 0 or _db[current * WIDTH + 27] == 0.0
-	if ending or changed or (_time_left <= 0.0 and _blend_left <= 0.0):
+	_still = _still + delta if velocity.length() <= 0.1 else 0.0
+	# El reposo se consulta con menos frecuencia, pero no retiene a quien ya avanza.
+	var ending := current < 0 or _db[current * WIDTH + 27] == 0.0 or (take == "ID" and _still == 0.0)
+	# Un fundido nuevo sobre otro a medias da un tirón en las manos: el cambio de
+	# rumbo espera a que casi termine.
+	if ending or (changed and _blend_left <= BLEND_TAIL) or (_time_left <= 0.0 and _blend_left <= 0.0):
 		_fill_query(current, velocity, direction, speed, settings)
 		var best: int = ClassDB.class_call_static(&"OniMotionSearch", &"nearest", _db, _query, current)
 		searches += 1
@@ -207,4 +217,6 @@ func _fill_query(current: int, velocity: Vector2, direction: Vector2, speed: flo
 			_query[18+k] = _db[current * WIDTH + 18+k] if current >= 0 else 0.0
 	_query[24] = velocity.x / walk
 	_query[25] = velocity.y / walk
-	_query[26] = 0.0 if velocity.length() <= 0.1 else (2.0 if v.length() > walk * 1.12 else 1.0)
+	# Al invertir la marcha se pasa por velocidad cero sin llegar a pararse.
+	var resting := velocity.length() <= 0.1 and (direction.is_zero_approx() or _still > BLOCKED_TIME)
+	_query[26] = 0.0 if resting else (2.0 if v.length() > walk * 1.12 else 1.0)

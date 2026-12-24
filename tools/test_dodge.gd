@@ -181,7 +181,39 @@ func _test_jump_taps() -> void:
 	_check(player.stamina == player.jump_stamina_cost, "No se cobró un salto alternativo")
 	_key(KEY_D, false)
 
-	# Mantener Espacio conserva el salto cargado. W, diagonales y reposo siguen saltando.
+	# Las cuatro diagonales esquivan con su propio clip, aunque una tecla se suelte antes.
+	var diagonals := {
+		"forward_left": [KEY_W, KEY_A, Vector3(-1, 0, -1)], "forward_right": [KEY_W, KEY_D, Vector3(1, 0, -1)],
+		"back_left": [KEY_S, KEY_A, Vector3(-1, 0, 1)], "back_right": [KEY_S, KEY_D, Vector3(1, 0, 1)],
+	}
+	for kind: String in diagonals:
+		var pair: Array = diagonals[kind]
+		# Lejos de las cajas de práctica, que cortarían la esquiva hacia la derecha.
+		player.position = origin + Vector3.LEFT * 2.5
+		player.velocity = Vector3.ZERO
+		player.stamina = player.max_stamina
+		_key(KEY_SHIFT, kind.ends_with("right"))
+		_key(pair[0], true)
+		_key(pair[1], true)
+		_key(KEY_SPACE, true)
+		await _frames(2)
+		if kind.begins_with("back"):
+			_key(pair[0], false)
+		var start: Vector3 = player.position
+		_key(KEY_SPACE, false)
+		await process_frame
+		_check(player.is_dodging and player.active_model_animation == "runtime/dodge_" + kind, "Esquiva diagonal " + kind)
+		_check(is_equal_approx(player.stamina, player.max_stamina - cost), "Costo único de la diagonal " + kind)
+		_key(pair[0], false)
+		_key(pair[1], false)
+		_key(KEY_SHIFT, false)
+		await _frames(duration - 1)
+		var travel: Vector3 = player.position - start
+		_check(travel.distance_to(pair[2].normalized() * player.dodge_speed * player.dodge_duration) < 0.01, "Distancia de la diagonal " + kind)
+		_check(player.is_on_floor(), "La diagonal aterriza a tiempo")
+		await _frames(ceili(player.double_tap_window * fps) + 2)
+
+	# Mantener Espacio conserva el salto cargado, también en diagonal. W y reposo siguen saltando.
 	for move in [[KEY_S], [KEY_A], [KEY_W], [KEY_W, KEY_D], []]:
 		player.position = origin
 		player.velocity = Vector3.ZERO
@@ -190,7 +222,7 @@ func _test_jump_taps() -> void:
 			if code != KEY_W or not Input.is_action_pressed(&"move_forward"):
 				_key(code, true)
 		_key(KEY_SPACE, true)
-		var charged: bool = move.size() == 1 and move[0] != KEY_W
+		var charged: bool = not move.is_empty() and move != [KEY_W]
 		await _frames(limit + 1 if charged else 2)
 		_key(KEY_SPACE, false)
 		await process_frame

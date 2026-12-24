@@ -135,6 +135,37 @@ func _drive_tests() -> void:
 						slid += Vector2(now[i].x - before[i].x, now[i].z - before[i].z).length() / 4.0
 		print(test[0], " · deslizamiento ", roundi(slid * 100.0), " cm")
 		check(slid < test[3], test[0] + ": los pies no patinan")
+	# Con un hueco entre W y S el cuerpo pasa por velocidad cero: no es un reposo.
+	var mm: Motion = p._model_animation.motion
+	for gap in [4, 6, 8, 10]:
+		for sprint in [false, true]:
+			bot.held.clear()
+			bot.move = Vector2.ZERO
+			p.global_position = home
+			p.velocity = Vector3.ZERO
+			for frame in 40:
+				await physics_frame
+			if sprint:
+				bot.held.append(&"sprint")
+			bot.move = Vector2.UP
+			for frame in 50:
+				await physics_frame
+			var idle := 0
+			for frame in gap + 40:
+				bot.move = Vector2.ZERO if frame < gap else Vector2.DOWN
+				await physics_frame
+				if frame > gap and mm.take == "ID":
+					idle += 1
+			check(idle <= 1, "De W a S con hueco %d no se queda en reposo (sprint=%s, %d cuadros)" % [gap, sprint, idle])
+	# Contra una pared sí se queda quieto en vez de andar en el sitio.
+	bot.held.clear()
+	bot.move = Vector2.ZERO
+	p.global_position = home
+	box(world, home + Vector3(0.0, 1.5, -1.2), Vector3(6.0, 3.0, 0.4))
+	bot.move = Vector2.UP
+	for frame in 90:
+		await physics_frame
+	check(p.get_horizontal_speed() < 0.1 and mm.take == "ID", "Empujando una pared se queda en reposo")
 	await dispose(world)
 
 ## Corriendo de lado los brazos se doblan y balancean; en las demás tomas
@@ -235,7 +266,7 @@ func _run() -> void:
 					continue
 				var idx := row * Motion.WIDTH
 				var future := Vector2(mm._db[idx+2], mm._db[idx+3])
-				if future.dot(dir) > (0.95 if sprint else 0.45):
+				if future.dot(dir) > (0.95 if sprint else 0.45) * p._direction_speed_factor(dir):
 					matched += 1
 				clips[mm.take] = true
 				var pos: Vector3 = p.to_local(rig.global_transform * rig.get_bone_global_pose(hip).origin)
@@ -244,7 +275,7 @@ func _run() -> void:
 			check(matched >= 36, "La captura sigue el desplazamiento " + str(dir))
 			check(mm.searches - before <= 28, "La frecuencia de búsqueda está acotada")
 			check(peak < 0.18, "El avance de la captura no arrastra al personaje")
-			check(is_equal_approx(p.get_horizontal_speed(), p.speed_run if sprint else p.speed_base), "Velocidad física intacta")
+			check(is_equal_approx(p.get_horizontal_speed(), (p.speed_run if sprint else p.speed_base) * p._direction_speed_factor(dir)), "Velocidad física según la dirección")
 	bot.move = Vector2.ZERO
 	bot.held.clear()
 	for frame in 80:

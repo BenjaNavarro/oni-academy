@@ -40,6 +40,8 @@ El controlador sigue moviendo el cuerpo. [Motion Matching](scripts/player/animat
 
 Las velocidades del jugador son mayores que las grabadas. El importador amplía la zancada y el reproductor limita el ritmo de la captura. El [ajuste de los apoyos](scripts/player/animation/motion_contacts.gd) orienta el paso en diagonal y mantiene el pie apoyado mientras la IK se adapta al suelo. El ancla del pie apoyado vale también mientras el cuerpo acelera o pasa por velocidad cero al invertir, y el pie que cambia de sitio deprisa se levanta un poco más. Al frenar, los pies se quedan donde pisaron y pasan al reposo con un paso corto cada uno. La toma de carrera lateral se grabó con los brazos estirados, así que ahí [los brazos](scripts/player/animation/motion_arms.gd) vienen del clip de correr del juego, al ritmo de las piernas. Al arrancar corriendo y en giros de 90° caminando todavía puede haber algo de deslizamiento.
 
+De pie, la velocidad depende de la dirección: hacia delante se anda a 2,5 m/s y se corre a 5; de lado se conserva el 80 % (2 y 4 m/s) y hacia atrás el 70 % (1,75 y 3,5 m/s). Las diagonales quedan entre ambas. Ajústalo con `Strafe Speed Factor` y `Backward Speed Factor` del Player. Agachado, tumbado y en guardia no cambia.
+
 La biblioteca generada (19.731 poses a 30 Hz) y los binarios x86-64 están incluidos. Si falta la extensión o la biblioteca, el jugador usa los clips anteriores. Al instalar la extensión por primera vez, vuelve a abrir el proyecto si el editor estaba abierto.
 
 Para reconstruir desde la raíz en Linux, con Godot 4.6 y un compilador C++17, ejecuta los siguientes comandos. Añade `--windows` al primero para generar también la DLL con Clang y LLD. Para regenerar las animaciones usa el ZIP original de [Zenodo](https://zenodo.org/records/8127870) o una carpeta con los ocho BVH de Neutral.
@@ -298,7 +300,7 @@ Suelta C para levantarte al terminar o mantenla para seguir agachado. Cada giro 
 
 ## Esquivas con Espacio
 
-En el suelo, mantén **A**, **D** o **S** y da un toque corto de **Espacio** (hasta 0,15 s). Funciona con y sin Shift. La esquiva comparte animación, impulso, estamina y recuperación con el doble toque de dirección. Puedes anticipar la siguiente durante los últimos 0,18 s de la anterior.
+En el suelo, mantén **A**, **D**, **S** o cualquier diagonal (**W + A**, **W + D**, **S + A**, **S + D**) y da un toque corto de **Espacio** (hasta 0,15 s). Las diagonales tienen animación propia. Si mantienes Espacio más tiempo, saltas en esa dirección, y un bunny hop a tiempo en **W + A** o **W + D** sigue siendo un salto. Funciona con y sin Shift. La esquiva comparte animación, impulso, estamina y recuperación con el doble toque de dirección. Puedes anticipar la siguiente durante los últimos 0,18 s de la anterior.
 
 El doble toque de **W** es la esquiva hacia delante: mismo saltito, velocidad (12 m/s), duración (0,30 s), estamina, recuperación y anticipación que las demás, con su propia animación (`dodge_forward`). **W + toque de Espacio** sigue siendo el salto hacia delante. El antiguo dash recto de 25 m/s ya no se activa con W; `start_dash()` se conserva para pruebas. Para regenerar las animaciones de esquiva: `godot --headless --script tools/build_character_poses.gd -- --dodge-only`.
 

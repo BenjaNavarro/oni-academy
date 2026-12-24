@@ -49,9 +49,13 @@ func step_velocity(delta: float) -> Vector3:
 	var after := smoothstep(0.0, 1.0, step_phase + delta / _step_duration)
 	return _step_vector * ((after - before) / delta)
 
-func start_dodge(next_action: StringName, basis: Basis, gravity: Vector3, speed: float, duration: float, delta: float) -> Vector3:
+func start_dodge(next_action: StringName, basis: Basis, gravity: Vector3, speed: float, duration: float, delta: float, move := Vector2.ZERO) -> Vector3:
 	_step_duration = 0.0
 	var direction: Vector3 = basis * DIRECTIONS[next_action]
+	if move != Vector2.ZERO:
+		# Las diagonales tienen su propio clip: dodge_forward_left, dodge_back_right...
+		direction = basis * Vector3(move.x, 0.0, move.y)
+		next_action = StringName("move_%s_%s" % ["forward" if move.y < 0.0 else "back", "left" if move.x < 0.0 else "right"])
 	var velocity := direction.slide(Vector3.UP).normalized() * speed
 	velocity.y = maxf(-gravity.y, 0.0) * maxf(duration - delta, 0.0) * 0.5
 	action = next_action
