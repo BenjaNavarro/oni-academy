@@ -21,6 +21,7 @@ const TRAVERSAL_POSES: AnimationLibrary = preload("res://assets/animations/trave
 const WALL_RUN_POSES: AnimationLibrary = preload("res://assets/animations/wall_run_poses.tres")
 const WALL_JUMP_POSES: AnimationLibrary = preload("res://assets/animations/wall_jump_poses.tres")
 const HARD_LANDING_POSES: AnimationLibrary = preload("res://assets/animations/hard_landing_poses.tres")
+const SPRINT_POSES: AnimationLibrary = preload("res://assets/animations/sprint_poses.res")
 const GET_UP_POSES: AnimationLibrary = preload("res://assets/animations/get_up_poses.tres")
 
 static func install(animation_player: AnimationPlayer, animation_tree: AnimationTree) -> void:
@@ -75,6 +76,7 @@ static func install(animation_player: AnimationPlayer, animation_tree: Animation
 		if runtime_library.has_animation(clip_name):
 			runtime_library.remove_animation(clip_name)
 		runtime_library.add_animation(clip_name, DIAGONAL_POSES.get_animation(clip_name))
+	runtime_library.add_animation("sprint", SPRINT_POSES.get_animation("sprint"))
 	runtime_library.add_animation("hard_landing", HARD_LANDING_POSES.get_animation("hard_landing"))
 	for clip_name in LADDER_POSES.get_animation_list():
 		runtime_library.add_animation(clip_name, LADDER_POSES.get_animation(clip_name))

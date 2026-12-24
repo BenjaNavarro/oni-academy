@@ -61,8 +61,11 @@ func _run() -> void:
 	player.bhop_chain_count = 3
 	player.bhop_speed_bonus = 4.5
 	_tap(keys[0])
+	var mean: float = player.dodge_distance / player.dodge_duration
 	for i in keys.size():
 		var start: Vector3 = player.position
+		var pace := 0.0
+		var peak := 0.0
 		for frame in duration:
 			if frame in [roundi(duration * 0.45), roundi(duration * 0.8)]:
 				# Tras la última esquiva, intentar encadenar otra sin estamina.
@@ -70,11 +73,20 @@ func _run() -> void:
 			await physics_frame
 			_check(is_equal_approx(player.stamina, cost * (keys.size() - i - 1)), "Cobro incorrecto en la esquiva %d" % i)
 			var horizontal := Vector3(player.velocity.x, 0, player.velocity.z)
-			_check(horizontal.is_equal_approx(directions[i] * player.dodge_speed), "Impulso incorrecto en la esquiva %d" % i)
+			var speed := horizontal.dot(directions[i])
+			_check(horizontal.is_equal_approx(directions[i] * speed), "Dirección incorrecta en la esquiva %d" % i)
+			if frame == 0:
+				_check(speed > mean * 0.7 and speed < mean, "La esquiva %d arranca con un empujón, no a tope" % i)
+			else:
+				_check(absf(speed - pace) < 2.0, "Cambio brusco de velocidad en la esquiva %d" % i)
+			pace = speed
+			peak = maxf(peak, speed)
 			_check(player.active_model_animation == "runtime/" + clips[i], "Clip incorrecto en la esquiva %d" % i)
 			_check(player.bhop_chain_count == 0 and player.bhop_speed_bonus == 0, "Se heredó el bunny hop")
 		var distance: float = (player.position - start).dot(directions[i])
-		_check(absf(distance - player.dodge_speed * player.dodge_duration) < 0.01, "Distancia incorrecta")
+		_check(absf(distance - player.dodge_distance) < 0.01, "Distancia incorrecta")
+		_check(peak > mean and peak < player.collision_wound_min_speed, "Velocidad máxima fuera de rango: %.1f" % peak)
+		_check(pace < 2.0, "Sin dirección pedida, la esquiva termina casi parada")
 		_check(player.is_on_floor(), "El arco no terminó en el suelo")
 		for frame in recovery:
 			await physics_frame
@@ -99,7 +111,7 @@ func _run() -> void:
 	await physics_frame
 	_check(is_zero_approx(player.stamina), "La esquiva frontal cuesta lo mismo que las demás")
 	_check(player.is_dodging and player.active_model_animation == "runtime/dodge_forward", "Doble W hace la esquiva frontal")
-	_check(is_equal_approx(player.get_horizontal_speed(), player.dodge_speed) and player.velocity.y > 0.0, "Mismo impulso y arco que las demás esquivas")
+	_check(player.get_horizontal_speed() > mean * 0.7 and player.get_horizontal_speed() < mean and player.velocity.y > 0.0, "Mismo impulso y arco que las demás esquivas")
 	_key(KEY_W, false)
 	for frame in ceili(player.stamina_recover_delay * Engine.physics_ticks_per_second):
 		await physics_frame
@@ -154,7 +166,7 @@ func _test_jump_taps() -> void:
 		_key(KEY_SHIFT, false)
 		await _frames(duration - 1)
 		var travel: Vector3 = player.position - start
-		_check(travel.distance_to(directions[i] * player.dodge_speed * player.dodge_duration) < 0.01, "Distancia de esquiva %d" % i)
+		_check(travel.distance_to(directions[i] * player.dodge_distance) < 0.01, "Distancia de esquiva %d" % i)
 		_check(player.is_on_floor(), "La esquiva aterriza a tiempo")
 		await _frames(recovery + 2)
 
@@ -167,7 +179,7 @@ func _test_jump_taps() -> void:
 	_tap(KEY_SPACE)
 	await _frames(5 + recovery + 1)
 	_check(player.is_dodging and player.active_model_animation == clips[0], "Repetir con la dirección mantenida")
-	_check(is_zero_approx(player.stamina) and is_equal_approx(player.get_horizontal_speed(), player.dodge_speed), "La cadena paga dos esquivas sin acumular velocidad")
+	_check(is_zero_approx(player.stamina) and player.get_horizontal_speed() < player.dodge_distance / player.dodge_duration, "La cadena paga dos esquivas sin acumular velocidad")
 	_key(KEY_A, false)
 	await _frames(duration + recovery + 2)
 
@@ -209,7 +221,7 @@ func _test_jump_taps() -> void:
 		_key(KEY_SHIFT, false)
 		await _frames(duration - 1)
 		var travel: Vector3 = player.position - start
-		_check(travel.distance_to(pair[2].normalized() * player.dodge_speed * player.dodge_duration) < 0.01, "Distancia de la diagonal " + kind)
+		_check(travel.distance_to(pair[2].normalized() * player.dodge_distance) < 0.01, "Distancia de la diagonal " + kind)
 		_check(player.is_on_floor(), "La diagonal aterriza a tiempo")
 		await _frames(ceili(player.double_tap_window * fps) + 2)
 

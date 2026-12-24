@@ -53,7 +53,7 @@ godot --headless --script tools/build_neutral.gd -- /ruta/100STYLE.zip
 godot --headless --fixed-fps 60 --script tools/test_motion_matching.gd
 ```
 
-**Créditos de captura.** [The 100STYLE Dataset](https://www.ianxmason.com/100style/), Ian Mason, Sebastian Starke y Taku Komura (2022), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conversión](tools/build_neutral.gd) de las tomas Neutral ID, FW, BW, SW, FR, BR, SR y TR1. Se recortaron según Frame_Cuts.csv, se adaptaron a Mixamo, se muestrearon a 30 Hz y se separó la trayectoria del movimiento de la cadera. Conservar este crédito en la distribución del juego.
+**Créditos de captura.** [The 100STYLE Dataset](https://www.ianxmason.com/100style/), Ian Mason, Sebastian Starke y Taku Komura (2022), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conversión](tools/build_neutral.gd) de las tomas Neutral ID, FW, BW, SW, FR, BR, SR y TR1. Se recortaron según Frame_Cuts.csv, se adaptaron a Mixamo, se muestrearon a 30 Hz y se separó la trayectoria del movimiento de la cadera. El [sprint](tools/build_sprint.gd) usa además la toma Rushed FR. Conservar este crédito en la distribución del juego.
 
 ## Prueba de armas
 
@@ -302,7 +302,11 @@ Suelta C para levantarte al terminar o mantenla para seguir agachado. Cada giro 
 
 En el suelo, mantén **A**, **D**, **S** o cualquier diagonal (**W + A**, **W + D**, **S + A**, **S + D**) y da un toque corto de **Espacio** (hasta 0,15 s). Las diagonales tienen animación propia. Si mantienes Espacio más tiempo, saltas en esa dirección, y un bunny hop a tiempo en **W + A** o **W + D** sigue siendo un salto. Funciona con y sin Shift. La esquiva comparte animación, impulso, estamina y recuperación con el doble toque de dirección. Puedes anticipar la siguiente durante los últimos 0,18 s de la anterior.
 
-El doble toque de **W** es la esquiva hacia delante: mismo saltito, velocidad (12 m/s), duración (0,30 s), estamina, recuperación y anticipación que las demás, con su propia animación (`dodge_forward`). **W + toque de Espacio** sigue siendo el salto hacia delante. El antiguo dash recto de 25 m/s ya no se activa con W; `start_dash()` se conserva para pruebas. Para regenerar las animaciones de esquiva: `godot --headless --script tools/build_character_poses.gd -- --dodge-only`.
+El doble toque de **W** es la esquiva hacia delante: mismo saltito, distancia (3,6 m), duración (0,35 s), estamina, recuperación y anticipación que las demás, con su propia animación (`dodge_forward`). **W + toque de Espacio** sigue siendo el salto hacia delante; con **Shift** es una esquiva (ver abajo). El antiguo dash recto de 25 m/s ya no se activa con W; `start_dash()` se conserva para pruebas. Para regenerar las animaciones de esquiva: `godot --headless --script tools/build_character_poses.gd -- --dodge-only`.
+
+La velocidad de la esquiva sigue una curva: sale con un empujón de unos 9 m/s, llega a unos 13 y baja hasta la velocidad de marcha que pidas al terminar, o casi cero si no pides ninguna. La distancia no cambia. Ajústala con `Dodge Distance` y `Dodge Duration`.
+
+**Esquiva para arrancar el sprint.** Con **Shift + W**, un toque de **Espacio** (o el doble toque de W) esquiva hacia delante y sale a **8 m/s** en vez de 5. Si pulsas Espacio justo al aterrizar, enlaza con el bunny hop y sigue acelerando. Con toques perfectos se llega a 12,5 m/s en alrededor de 1,5 s; antes eran unos 2,5 s. El impulso (`Sprint Dodge Boost`, 3 m/s) no se acumula al repetir la esquiva y se pierde si no saltas a tiempo. Para saltar corriendo, mantén Espacio más de 0,15 s. Junto a un muro, el toque sigue siendo el salto que inicia la carrera por la pared.
 
 **Esquiva corta al bloquear o apuntar.** Con el **clic derecho** mantenido, toca dos veces **W**, **A**, **S** o **D** para dar un paso de **1,30 m en 0,26 s** a ras del suelo. También funciona con **A**, **D**, **S** o cualquier diagonal (**W + A**, **W + D**, **S + A**, **S + D**) y un toque de **Espacio**. Los puños y las varas conservan el bloqueo sin reiniciar la ventana de desvío. La pistola y el rifle mantienen la mira y el zoom. El paso cuesta **4** de estamina, la mitad que la esquiva normal, y comparte su recuperación. Puedes ajustarlo en `Defensive Step Stamina Cost`, `Defensive Step Distance` y `Defensive Step Duration`.
 
@@ -387,7 +391,7 @@ La pista se genera desde [knockdown_course.gd](scripts/obstacles/knockdown_cours
 En el mapa de F5, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
 
 - Mantén **Shift + W** y toca **Espacio** una vez por apoyo, cada **0,40 s**. El primer apoyo es automático. Mantener la tecla pulsada no repite pasos.
-- Un toque bueno añade **1 m/s** y uno perfecto **1,5 m/s**. La velocidad inicial es de al menos **6 m/s** y el tope del bunny hop es **12 m/s**. Cada apoyo cuesta **8 puntos de estamina** de base, aparte del salto. Parkour y Agilidad reducen el costo de cada apoyo.
+- Un toque bueno añade **1 m/s** y uno perfecto **1,5 m/s**. La velocidad inicial es de al menos **6 m/s** y el tope del bunny hop es **13 m/s**. Cada apoyo cuesta **8 puntos de estamina** de base, aparte del salto. Parkour y Agilidad reducen el costo de cada apoyo.
 - Para despegar, pulsa **A + Espacio** con el muro a tu derecha o **D + Espacio** con el muro a tu izquierda. Soltar Shift o dejar de avanzar interrumpe la carrera. Si pierdes el ritmo, debes aterrizar o buscar otra pared antes de volver a encadenar.
 - **F3** muestra la ventana del siguiente toque, el paso y el resultado anterior. Por defecto se acepta un toque hasta 0,12 s antes del apoyo y 0,22 s después. El tramo perfecto va de 0,06 s antes a 0,12 s después.
 
@@ -396,6 +400,34 @@ La sección **Wall Run** del inspector ajusta el ritmo, la velocidad, la graveda
 Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_run.gd`. Para regenerar las dos animaciones usa `godot --headless --script tools/build_character_poses.gd -- --wall-run-only`.
 
 ## Registro de avances
+
+### 24 de diciembre de 2026 — Esquiva hacia delante con salto y orillas
+
+- **Shift + W + toque de Espacio** esquiva hacia delante y enlaza con el bunny hop (ver *Esquivas con Espacio*). Antes era un salto en carrera.
+- **Orillas:** quieto en un borde, el personaje podía quedarse de pie en el aire con los dos pies fuera, porque Jolt no informa del contacto de un cuerpo parado. Ahora [edge_slip.gd](scripts/player/edge_slip.gd) lo busca debajo y el personaje cae.
+- **Huecos estrechos:** el cilindro de colisión mide 1 m de ancho, más que el cuerpo. Entre dos plataformas cercanas quedaba apoyado en una orilla mientras la otra le impedía caer. Ahora se estrecha a 0,48 m, cae por el hueco y recupera su ancho al pisar donde cabe. Si el hueco es aún más estrecho, vuelve a la orilla.
+
+Prueba: `godot --headless --fixed-fps 60 --script tools/test_sprint_dodge.gd`.
+
+### 24 de diciembre de 2026 — El bunny hop se ve como un sprint
+
+La mecánica no cambia: el timing, el salto, la velocidad y la estamina son los mismos. Cambia lo que se ve.
+
+- **Dos pasos por salto:** cada salto cubre un ciclo de carrera completo, y uno de los pies llega al suelo con el aterrizaje. Antes era una sola zancada lenta flotando en el aire.
+- **Pies en el suelo:** el modelo baja lo que sube el cuerpo físico (unos 16 cm) y la cámara conserva parte de ese vaivén. El ritmo del apoyo sigue la velocidad real para que el pie no patine. En diagonal, la cadera gira hacia el rumbo.
+- **Después del último salto** se sigue esprintando mientras dura el impulso, y de ahí pasa a la carrera normal. Sobre un borde o una bajada, sin suelo cerca, el paso se convierte en un salto largo.
+- **Velocidad humana y sobrehumana:** `Superhuman Speed` (12,5 m/s), en la sección *Jedi Sprint Animation* del Player, marca desde dónde vuelve la zancada enorme de un paso por salto. El tope del bunny hop está en 13 m/s para probarla: aparece tras unos cinco toques perfectos seguidos. Con `Bhop Max Speed` en 12 todos corren como humanos.
+
+El ritmo y la altura están en [sprint_cycle.gd](scripts/player/animation/sprint_cycle.gd). 100STYLE no incluye ningún sprint: de su toma más rápida (Rushed FR) salen el vaivén de pelvis y torso y las diferencias entre zancadas; piernas y brazos están reconstruidos con ángulos de sprint. Para regenerarlo: `godot --headless --script tools/build_sprint.gd -- /ruta/100STYLE.zip`. Pruebas: `tools/test_stride_feet.gd` y `tools/test_hop_flow.gd`.
+
+### 24 de diciembre de 2026 — Bunny hop y esquivas más fluidos
+
+- **Toques de Espacio:** con una dirección pulsada, la pose de carga solo aparece a partir de 0,15 s. Un toque pasa directo de la carrera al salto, al bunny hop o a la esquiva.
+- **Aterrizaje:** la cadera cede unos centímetros al recibir el peso. La zancada del bunny hop sigue empujando durante el apoyo. Antes la pose se quedaba congelada unos 0,33 s.
+- **Velocidad:** saltar con Shift conserva la velocidad de carrera, así que el salto en carrera llega más lejos que antes. El impulso de cada bunny hop entra en 0,1 s.
+- **Esquiva:** velocidad con curva, la misma distancia (3,6 m) y 0,35 s en vez de 0,30 s. `Dodge Distance` reemplaza a `Dodge Speed`.
+
+Pruebas: `godot --headless --fixed-fps 60 --script tools/test_hop_flow.gd` y `tools/test_dodge.gd`.
 
 ### 22 de diciembre de 2026 — Esquiva hacia delante
 

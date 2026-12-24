@@ -77,6 +77,9 @@ func _run() -> void:
 	p.movement_input.held.assign([&"sprint", &"move_forward"])
 	for hop in 10:
 		p.execute_bunny_hop("perfect")
+	# El impulso horizontal entra en 0,1 s.
+	for frame in 8:
+		await physics_frame
 	check(p.bhop_chain_count == 10 and is_equal_approx(p.get_horizontal_speed(), p.bhop_max_speed), "Bhop hacia adelante respeta velocidad máxima")
 	p.movement_input.move = Vector2.DOWN
 	p.execute_bunny_hop("good")

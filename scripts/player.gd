@@ -91,6 +91,11 @@ signal tackle_connected(other: CharacterBody3D)
 var _air := preload("res://scripts/player/air_maneuvers.gd").new()
 
 const BunnyHop = preload("res://scripts/player/bunny_hop.gd")
+## Tiempo (s) en el suelo que dura el apoyo de una zancada de bunny hop.
+const JEDI_CONTACT_TIME := 0.1
+## Parte del arco del salto que la cámara no sigue durante el sprint. El resto queda
+## como vaivén y ayuda a sentir cuándo se toca el suelo.
+const SPRINT_CAMERA_FOLLOW := 0.8
 var _bhop := BunnyHop.new()
 
 const JumpAction = preload("res://scripts/player/jump_action.gd")
@@ -195,7 +200,8 @@ var _directional_speed := false
 ## aterrizar: un giro tan corto se vería acelerado.
 @export_range(0.15, 0.6, 0.01, "suffix:s") var air_flip_min_time: float = 0.30
 @export_group("Sprint Jump")
-## Duración máxima de un toque de Espacio. Con A, D o S permite esquivar y con Shift hacia adelante permite hacer bunny hop.
+## Duración máxima de un toque de Espacio. Con A, D o S permite esquivar. Con Shift hacia
+## adelante es una esquiva al correr y un bunny hop justo al aterrizar.
 ## Mantener Espacio más tiempo carga el salto.
 @export_range(0.05, 0.4, 0.01, "suffix:s") var sprint_jump_tap_max_time: float = 0.15
 @export_group("Running Jump")
@@ -271,9 +277,13 @@ var _directional_speed := false
 @export_group("Esquiva direccional")
 ## Se descuenta una vez al iniciar cada esquiva, incluidas las encadenadas.
 @export_range(0.0, 100.0, 1.0) var dodge_stamina_cost := 8.0
-@export_range(1.0, 25.0, 0.5, "suffix:m/s") var dodge_speed := 12.0
+## Recorrido de la esquiva. La velocidad sube tras el empujón y baja hasta la de salida.
+@export_range(1.0, 6.0, 0.1, "suffix:m") var dodge_distance := 3.6
 ## Duración del impulso y del salto corto sobre suelo plano.
-@export_range(0.15, 0.50, 0.01, "suffix:s") var dodge_duration := 0.30
+@export_range(0.15, 0.50, 0.01, "suffix:s") var dodge_duration := 0.35
+## Velocidad que deja sobre la carrera la esquiva hacia delante con Shift. Entra como
+## impulso del bunny hop: se pierde al fallar el timing y no se acumula al repetirla.
+@export_range(0.0, 6.0, 0.25, "suffix:m/s") var sprint_dodge_boost := 3.0
 ## Paso a ras de suelo al bloquear o apuntar. Comparte la recuperación.
 @export_range(0.0, 100.0, 1.0) var defensive_step_stamina_cost := 4.0
 @export_range(0.25, 1.5, 0.05, "suffix:m") var defensive_step_distance := 1.30
@@ -300,7 +310,7 @@ var _jump_coyote_left := 0.0
 @export var bhop_window_good: float = 0.22      # Timing aceptable
 @export_range(0.04, 0.2, 0.01, "suffix:s") var bhop_prelanding_window: float = 0.12 # Pulsación anticipada al contacto
 @export var bhop_speed_increment: float = 1.0   # Cuánto suma cada hop exitoso (crecimiento progresivo)
-@export var bhop_max_speed: float = 12         # Velocidad tope controlada (evita salir disparado)
+@export var bhop_max_speed: float = 13         # Velocidad tope controlada (evita salir disparado)
 @export var bhop_stamina_cost: float = 8.0     # Stamina consumida por hop
 @export var bhop_momentum_decay: float = 4.0    # Pérdida de velocidad extra por segundo en suelo
 @export var bhop_min_chain_for_boost: int = 2   # Saltos seguidos necesarios para sentir el boost
@@ -426,7 +436,10 @@ var _jump_coyote_left := 0.0
 
 # --- JEDI SPRINT & ANIMACIÓN ---
 @export_group("Jedi Sprint Animation")
-## Cadencia de respaldo cuando el clip no está sincronizado con un salto real.
+## Desde esta velocidad el sprint deja de ser humano: una sola zancada enorme por salto.
+## Por debajo, cada salto son dos pasos de carrera con los pies en el suelo.
+@export_range(5.0, 40.0, 0.5, "suffix:m/s") var superhuman_speed: float = 12.5
+## Cadencia de respaldo de la zancada sobrehumana cuando el clip no está sincronizado con un salto real.
 @export_range(0.3, 2.0, 0.05, "suffix:s") var jedi_stride_duration: float = 0.9
 @export_group("Animation Transitions")
 @export_range(0.1, 0.5, 0.01, "suffix:s") var locomotion_blend_time: float = 0.24
@@ -1210,7 +1223,7 @@ func _ready():
 	_foot_ik.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _beam, _turn_in_place)
 	# Antes de las poses de armas y del equipo, que siguen al torso inclinado.
 	_stumble_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _stumble)
-	_edge_slip.setup(self)
+	_edge_slip.setup(self, collision_shape)
 	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_foot_ik.motion = _model_animation.motion
@@ -1588,6 +1601,10 @@ func _on_action_pressed(action: StringName) -> void:
 	if action in [&"jump", &"prone", &"crouch"]:
 		_dash.input.cancel()
 		if action == &"jump":
+			if is_dodging and _dash.sprint and dash_timer <= bhop_prelanding_window and _can_bunny_hop():
+				# Pulsado justo antes de tocar el suelo: enlaza con el bunny hop.
+				_bhop.queue_landing(dash_timer, bhop_prelanding_window)
+				return
 			if _can_dodge() and (is_dodging or (is_on_floor() and not is_dashing)):
 				_dash.input.begin_jump(movement_input.get_move_vector())
 			if is_dodging:
@@ -1689,11 +1706,17 @@ func _finish_jump_tap() -> void:
 	var can_queue: bool = dash_timer <= dodge_buffer if is_dodging else is_on_floor() and not is_dashing
 	if _dash.input.finish_jump(movement_input.get_move_vector(), sprint_jump_tap_max_time, can_queue, _defending(),
 			# Un bunny hop a tiempo en diagonal sigue siendo un salto.
-			not _jump.sprint_pending):
+			not _jump.sprint_pending, _forward_tap_dodges()):
 		# La esquiva se ejecuta en _update_dash y solo allí se cobra la estamina.
 		is_charging = false
 		jump_charge = 0.0
 		_jump.sprint_pending = false
+
+## Shift + W + toque de Espacio esquiva hacia delante. A tiempo tras aterrizar es un
+## bunny hop, y junto a un muro es el salto que inicia la carrera por la pared.
+func _forward_tap_dodges() -> bool:
+	return (_sprint_requested() and not _jump.sprint_pending and not _defending() and not _beam.active
+		and not (is_dodging and _dash.sprint) and _find_run_wall().is_empty())
 
 func _can_dodge() -> bool:
 	return not (is_crouching or is_prone or is_diving or is_rolling or is_sliding or is_charging
@@ -1729,8 +1752,15 @@ func _start_dodge(action: StringName, delta: float, queued_step := false, move :
 		return
 	if defensive:
 		_dash.start_step(action, step_direction, defensive_step_distance, defensive_step_duration)
-	else:
-		velocity = _dash.start_dodge(action, global_basis, get_gravity(), dodge_speed, dodge_duration, delta, move)
+	var boost := 0.0
+	if not defensive:
+		var distance := dodge_distance
+		if action == &"move_forward" and move == Vector2.ZERO and _sprint_requested() and bhop_enabled:
+			boost = clampf(maxf(bhop_speed_bonus, sprint_dodge_boost), 0.0, maxf(bhop_max_speed - speed_run, 0.0))
+			# En pleno sprint, la esquiva no puede ser más lenta que la carrera.
+			distance = maxf(distance, get_horizontal_speed() * dodge_duration * 1.1)
+		velocity = _dash.start_dodge(action, global_basis, get_gravity(), distance, dodge_duration, delta, move)
+		_dash.sprint = boost > 0.0
 		if animation_player and active_model_animation == "runtime/dodge_" + _dash.action.trim_prefix("move_"):
 			# Si se configura recuperación cero puede repetirse el mismo clip sin pasar por idle.
 			animation_player.seek(0.0, false)
@@ -1739,6 +1769,10 @@ func _start_dodge(action: StringName, delta: float, queued_step := false, move :
 	_air.flip_takeoff = Vector2.ZERO
 	_air.running_step = false
 	_clear_bhop_for_dash()
+	if boost > 0.0:
+		# Cuenta como el primer salto de la cadena.
+		bhop_speed_bonus = boost
+		bhop_chain_count = 1
 
 func _clear_bhop_for_dash() -> void:
 	bhop_speed_bonus = 0.0
@@ -1749,13 +1783,18 @@ func _clear_bhop_for_dash() -> void:
 	_bhop._jedi_bound_started = false
 	_model_animation._jedi_visual_hold = 0.0
 
+## Velocidad de marcha con la que termina la esquiva: cero si no se pide moverse.
+func _dodge_exit_speed() -> float:
+	var move := movement_input.get_move_vector()
+	if move.is_zero_approx():
+		return 0.0
+	if _dash.sprint and _sprint_requested() and -move.y > bhop_forward_threshold_partial:
+		return speed_run + bhop_speed_bonus
+	return (speed_run if movement_input.is_held(&"sprint") else speed_base) * _direction_speed_factor(move)
+
 func _finish_dodge() -> void:
 	# Evitar que el frenado gradual prolongue el impulso al caminar o correr.
-	var exit_speed := 0.0
-	if not movement_input.get_move_vector().is_zero_approx():
-		exit_speed = speed_run if movement_input.is_held(&"sprint") else speed_base
-		exit_speed *= _direction_speed_factor(movement_input.get_move_vector())
-	velocity = _dash.finish_dodge(velocity, exit_speed, dodge_recovery)
+	velocity = _dash.finish_dodge(velocity, _dodge_exit_speed(), dodge_recovery)
 
 func _update_dash(delta: float) -> void:
 	if _dash.tick(delta) or (_dash.stepping and not is_on_floor()):
@@ -1772,6 +1811,8 @@ func _update_dash(delta: float) -> void:
 		velocity = _dash.step_velocity(delta)
 		if _beam.active:
 			velocity = _beam.constrain(self, velocity)
+	elif is_dodging:
+		velocity = _dash.dodge_velocity(velocity, _dodge_exit_speed(), delta)
 	_dash.elapse_impulse(delta)
 
 ## Impulso recto a `dash_speed`. Ya no lo usa el doble toque de W, que esquiva como
@@ -2007,8 +2048,13 @@ func _physics_process(delta):
 				other.receive_tackle(pre_move_velocity)
 	if is_diving and is_on_floor():
 		_finish_dive()
-	if _bhop._jedi_bound_started and not is_on_floor():
-		_bhop._jedi_bound_elapsed += delta
+	if is_dodging and _dash.sprint and is_on_floor() and is_zero_approx(dash_timer):
+		# Terminar en el mismo paso del contacto, para que el timing del salto empiece aquí.
+		_finish_dodge()
+		is_dashing = false
+	_bhop.advance_bound(delta, is_on_floor())
+	if is_on_floor() and not was_on_floor and falling_speed < hard_landing_min_speed:
+		_foot_ik.land(falling_speed)
 	_air.advance_step(delta, is_on_floor())
 	# Se usa el contacto de este mismo paso físico, no el del paso anterior.
 	handle_landing_detection(delta)
@@ -2016,7 +2062,7 @@ func _physics_process(delta):
 	_try_hard_landing(falling_speed)
 	_ground.advance_roll(delta)
 	_landing.advance_roll_window(delta, is_on_floor())
-	if _bhop_landing_queued and is_on_floor():
+	if _bhop_landing_queued and is_on_floor() and not (is_dodging and _dash.sprint):
 		_bhop_landing_queued = false
 		if bhop_window_active and not is_dashing and _can_bunny_hop():
 			if movement_input.is_held(&"jump"):
@@ -2372,7 +2418,7 @@ func _reset_air_movement() -> void:
 # =============================================================================
 
 func handle_landing_detection(delta):
-	if _bhop.detect_landing(delta, is_on_floor(), not is_dodging and _dash.recovery_left <= 0.0, _jump.sprint_pending, _bhop_settings()):
+	if _bhop.detect_landing(delta, is_on_floor(), _dash.sprint or not is_dodging and _dash.recovery_left <= 0.0, _jump.sprint_pending, _bhop_settings()):
 		_stop_air_flip()
 		_air.running_step = false
 	if is_on_floor() and velocity.y <= 0.0:
@@ -2428,7 +2474,7 @@ func execute_bunny_hop(timing: String):
 	if not _spend_stamina(bhop_stamina_cost, &"bunny_hop"):
 		return
 	var launch := _bhop.launch(timing, movement_input.get_move_vector(), movement_input.is_held(&"sprint"), transform.basis, get_gravity(), _bhop_settings(), velocity)
-	velocity = launch.velocity
+	velocity = _bhop.begin_boost(launch.velocity, velocity)
 	velocity.y *= load_effect(ItemCatalog.Effect.JUMP)
 	_air.flip_takeoff = launch.flip_takeoff
 	if launch.running_step:
@@ -2536,6 +2582,7 @@ func handle_movement_logic(delta):
 		velocity = _ground.roll_velocity(velocity, delta, _is_crouch_run_input_active(), speed_run * crouch_run_speed_factor, crouch_speed, ground_acceleration, roll_deceleration)
 		return
 
+	velocity = _bhop.apply_boost(velocity, delta)
 	_bhop.decay_direction(forward_amount, delta, _bhop_settings())
 	if bhop_speed_bonus > 0 and not is_on_floor():
 		velocity = _bhop.air_velocity(velocity, direction, forward_amount, movement_input.is_held(&"sprint"), delta, _bhop_settings(), air_control * air_control_lerp_multiplier)
@@ -2569,6 +2616,9 @@ func handle_movement_logic(delta):
 		current_speed *= _slope_speed_multiplier()
 	current_speed *= load_effect(ItemCatalog.Effect.SPEED)
 	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * _weapons.pose.aim)
+	if not is_on_floor() and _sprint_requested() and not (is_crouching or is_prone or guarding):
+		# Saltar corriendo conserva la carrera. En el aire no se gana velocidad.
+		current_speed = maxf(current_speed, minf(get_horizontal_speed(), speed_run))
 	_motion_speed = current_speed
 	if _beam.active and is_on_floor() and velocity.y <= 0.0 and not is_prone:
 		velocity = _beam.guide(self, direction, minf(beam_crouch_speed if is_crouching else beam_speed, current_speed), delta)
@@ -3043,19 +3093,26 @@ func get_horizontal_speed() -> float:
 # ANIMACIÓN & TIMING JEDI SPRINT
 # =============================================================================
 
+## Un toque de Espacio con dirección es un salto en carrera, un bunny hop o una esquiva:
+## la pose de carga solo aparece cuando ya no puede ser un toque.
+func _charge_pose_visible() -> bool:
+	return is_charging and (movement_input.get_move_vector().is_zero_approx()
+		or jump_charge / JUMP_CHARGE_RATE > sprint_jump_tap_max_time + 0.001)
+
 func update_animation_parameters(delta: float):
 	var h_speed = get_horizontal_speed()
 	_model_animation.update_direction(velocity, global_basis, h_speed)
 
 	# Condición para Jedi Sprint:
 	# Requiere cadena mínima de bhop y haber superado la velocidad de carrera estándar
-	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (speed_run + 0.2) and (not is_on_floor() or bhop_window_active or velocity.y > 0.0) and not is_crouching and not is_prone and not is_charging and not is_dashing and not is_air_flipping and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0
+	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (speed_run + 0.2) and (not is_on_floor() or time_since_landed <= JEDI_CONTACT_TIME or velocity.y > 0.0) and not is_crouching and not is_prone and not _charge_pose_visible() and not is_dashing and not is_air_flipping and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0
 	is_jedi_sprinting = should_jedi_sprint
 	# Evitar un parpadeo de carrera normal durante el breve contacto entre bhops.
 	# Esta tolerancia solo afecta a la pose; no altera velocidad, stamina ni timing.
 	if is_jedi_sprinting:
 		_model_animation._jedi_visual_hold = 0.12
-	elif bhop_chain_count >= bhop_min_chain_for_boost and bhop_speed_bonus > 0.5 and h_speed > speed_base and movement_input.is_held(&"sprint") and movement_input.get_strength(&"move_forward") > 0.3 and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0 and not is_crouching and not is_prone and not is_charging and not is_dashing:
+	# En el suelo, pasado el apoyo, se sigue corriendo: retenerla la dejaba patinando.
+	elif not is_on_floor() and bhop_chain_count >= bhop_min_chain_for_boost and bhop_speed_bonus > 0.5 and h_speed > speed_base and movement_input.is_held(&"sprint") and movement_input.get_strength(&"move_forward") > 0.3 and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0 and not is_crouching and not is_prone and not is_charging and not is_dashing:
 		_model_animation._jedi_visual_hold = maxf(0.0, _model_animation._jedi_visual_hold - delta)
 	else:
 		_model_animation._jedi_visual_hold = 0.0
@@ -3064,7 +3121,6 @@ func update_animation_parameters(delta: float):
 	_beam.update(self, _traversal, _feet_can_plant() and not ((is_charging and not _defending())
 		or (is_dashing and not _dash.stepping) or is_hard_landing or _melee.stagger_left > 0.0 or held_object),
 		delta, _dash.stepping, is_crouching)
-	visuals.position = _ledge.vault_offset
 	if _beam.active and not was_balancing and movement_input.uses_device_input:
 		rotate_y(_camera_controller.take_orbit_yaw())
 	if is_wall_running:
@@ -3074,11 +3130,11 @@ func update_animation_parameters(delta: float):
 		_update_dive_body_yaw(delta)
 	if movement_input.uses_device_input:
 		_camera_controller.update_shoulder(delta, _wall_run.side)
-		_camera_controller.follow_vault_height(_ladder.camera_drop() if is_on_ladder else _ledge.camera_drop)
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
 	var guarding := (_standing_guard() and h_speed <= speed_base) or (_dash.stepping and is_on_floor())
 	_update_model_animation(h_speed, delta, guarding)
+	_place_model(delta)
 	if is_tackling or _tackle_pose.active:
 		var landing_time := _time_until_landing(_tackle_pose.LANDING_WINDOW) if is_tackling else 0.0
 		_tackle_pose.update_pose(delta, is_tackling, _dive.tackle_connected, landing_time)
@@ -3109,9 +3165,13 @@ func update_animation_parameters(delta: float):
 		_melee_pose.support_shift(), _melee.staff_step, guard_weight, guard_lead)
 	_foot_ik.update_guard_steps(delta, guard_walk, guard_walk and _sprint_requested(), _dash.step_phase, defensive_step_distance)
 	_update_wall_lean()
-	_foot_ik.update_ground(_feet_can_plant())
+	var sprint := _model_animation.sprint
+	_foot_ik.heading = sprint.heading
+	_foot_ik.min_toe = _foot_ik.SPRINT_TOE if sprint.active else 0.0
+	# En el sprint los pies corren sobre el suelo aunque el cuerpo esté en el aire.
+	_foot_ik.update_ground(_feet_can_plant() or sprint.active, sprint.lower)
 	# Preparando un salto en la orilla, el borde no empuja: el salto sale desde ahí.
-	_edge_slip.update(delta, not _beam.active and not is_charging and _foot_ik.probed and not _foot_ik.supported.has(true))
+	_edge_slip.update(delta, is_on_floor() and not _beam.active and not is_charging and _foot_ik.probed and not _foot_ik.supported.has(true))
 	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
 	_turn_in_place.set_ground_pose(is_on_floor() and not stepping and active_model_animation in ["runtime/idle", "runtime/beam_idle", "runtime/beam_crouch_idle"],
 		is_on_floor() and _model_animation.kneel_blend_left > 0.0, guard_weight)
@@ -3147,6 +3207,51 @@ func _feet_can_plant() -> bool:
 	return not (is_prone or is_rising_from_prone or is_getting_up or is_diving or is_sliding or is_rolling or is_air_flipping
 		or is_ledge_hanging or is_ledge_climbing or is_wall_running or is_on_ladder)
 
+## Distancia del cuerpo al suelo que tiene debajo, o INF.
+func _ground_gap() -> float:
+	if is_on_floor():
+		return 0.0
+	var reach := (_model_animation.sprint.MAX_GAP + 0.1) * global_basis.y.length()
+	var query := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.1,
+		global_position + Vector3.DOWN * reach, collision_mask, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	return INF if hit.is_empty() else maxf(global_position.y - hit.position.y, 0.0)
+
+
+## Solo elige la pose del bunny hop. La velocidad, el timing y la estamina no la consultan.
+func _sprint_stride_visible(h_speed: float) -> bool:
+	# Al dejar de saltar, también lo sobrehumano frena corriendo.
+	if h_speed >= superhuman_speed and (is_jedi_sprinting or not is_on_floor()):
+		return false
+	var sprint := _model_animation.sprint
+	if is_on_floor():
+		# Entre saltos, y también después del último, mientras dure el impulso.
+		return (bhop_speed_bonus > 0.0 and h_speed > speed_run + (0.3 if sprint.active else 0.6)
+			and _feet_can_plant() and not is_crouching and not is_dashing and not is_hard_landing
+			and not _charge_pose_visible() and not _defending() and not _push.active and not is_stumbling
+			and _melee.stagger_left <= 0.0 and not is_knocked_down
+			and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0)
+	if not is_jedi_sprinting and _model_animation._jedi_visual_hold <= 0.0 or _air.running_step:
+		return false
+	if _ground_gap() <= sprint.MAX_GAP * global_basis.y.length():
+		return true
+	if sprint.active:
+		# Sin suelo cerca, el último paso se convierte en un salto largo.
+		_start_running_step_jump()
+	return false
+
+
+## Altura del modelo respecto del cuerpo físico, y cuánto la acompaña la cámara.
+func _place_model(delta: float) -> void:
+	var sprint := _model_animation.sprint
+	var gap := _ground_gap() if sprint.active or sprint.lower > 0.0 else 0.0
+	sprint.settle(delta, _model_animation._local_velocity, gap, sprint.MAX_GAP * global_basis.y.length())
+	visuals.position = _ledge.vault_offset + Vector3.DOWN * (sprint.lower / global_basis.y.length())
+	if movement_input.uses_device_input:
+		var drop: float = _ladder.camera_drop() if is_on_ladder else _ledge.camera_drop
+		_camera_controller.follow_vault_height(drop - SPRINT_CAMERA_FOLLOW * sprint.lower / global_basis.y.length())
+
+
 func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> void:
 	var frame := ModelAnimation.Frame.new()
 	frame.vertical_speed = velocity.y
@@ -3167,6 +3272,11 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame.jedi_blend_time = jedi_blend_time
 	frame.stride_response = stride_response
 	frame.is_jedi_sprinting = is_jedi_sprinting
+	frame.sprinting = _sprint_stride_visible(h_speed)
+	frame.superhuman = h_speed >= superhuman_speed
+	frame.sprint_speed = h_speed / global_basis.y.length()
+	if frame.sprinting and not is_on_floor():
+		frame.sprint_landing = _time_until_landing(0.5, true)
 	frame.guard_steps = guarding
 	frame.is_crouching = is_crouching
 	frame.is_prone = is_prone
@@ -3188,7 +3298,7 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame.is_dodging = is_dodging
 	frame.jump_charge = jump_charge
 	frame.max_jump_charge = max_jump_charge
-	frame.is_charging = is_charging
+	frame.is_charging = _charge_pose_visible()
 	frame.is_ledge_hanging = is_ledge_hanging
 	frame.ladder_time = _ladder.time if is_on_ladder else -1.0
 	frame.ladder_sliding = _ladder.sliding
@@ -3217,6 +3327,8 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame._jedi_bound_start_phase = _bhop._jedi_bound_start_phase
 	frame._jedi_bound_elapsed = _bhop._jedi_bound_elapsed
 	frame._jedi_bound_air_duration = _bhop._jedi_bound_air_duration
+	frame._jedi_contact_phase = _bhop._jedi_contact_phase
+	frame._jedi_launch_phase = _bhop._jedi_launch_phase
 	frame.grounded = (is_on_floor() or is_stumbling) and not is_on_ladder
 	if motion_matching_enabled and frame.grounded and not (guarding or _defending() or _melee.strike.is_busy()
 			or _push.active or is_stumbling or _melee.stagger_left > 0.0 or _melee.readiness > 0.0 or is_knocked_down or is_getting_up):

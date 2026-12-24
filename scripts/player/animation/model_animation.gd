@@ -3,6 +3,7 @@ extends RefCounted
 ## La física y sus prioridades siguen coordinadas por Player.
 
 const JUMP_CHARGE_RATE = preload("res://scripts/player/jump_action.gd").CHARGE_RATE
+const SprintCycle = preload("res://scripts/player/animation/sprint_cycle.gd")
 const MotionMatching = preload("res://scripts/player/animation/motion_matching.gd")
 # Punto del ciclo en que el pie izquierdo está más adelantado, medido en estos clips.
 const GAIT_PHASE_OFFSETS := {
@@ -41,6 +42,12 @@ class Frame extends RefCounted:
 	var jedi_blend_time: float
 	var stride_response: float
 	var is_jedi_sprinting: bool
+	## Dos pasos de carrera por salto, con los pies en el suelo.
+	var sprinting: bool
+	var sprint_speed: float
+	## Demasiado rápido para correr: una zancada enorme por salto.
+	var superhuman: bool
+	var sprint_landing := INF
 	var guard_steps: bool
 	var is_crouching: bool
 	var is_prone: bool
@@ -91,6 +98,8 @@ class Frame extends RefCounted:
 	var _jedi_bound_start_phase: float
 	var _jedi_bound_elapsed: float
 	var _jedi_bound_air_duration: float
+	var _jedi_contact_phase: float
+	var _jedi_launch_phase: float
 	var grounded: bool
 	var slope_multiplier: float
 	var direction_factor := 1.0
@@ -100,6 +109,7 @@ class Frame extends RefCounted:
 
 var _prone_turn := preload("res://scripts/player/animation/prone_turn.gd").new()
 var motion := MotionMatching.new()
+var sprint := SprintCycle.new()
 var _local_velocity := Vector2.ZERO
 var animation_player: AnimationPlayer
 var active_model_animation: String = ""
@@ -122,6 +132,8 @@ func setup(animations: AnimationPlayer, rig: Skeleton3D) -> void:
 	animation_player = animations
 	_prone_turn.setup(animations, rig)
 	motion.setup(animations, rig)
+	if animations and animations.has_animation(SprintCycle.CLIP):
+		sprint.setup(animations.get_animation(SprintCycle.CLIP))
 
 func update_direction(velocity: Vector3, basis: Basis, h_speed: float) -> void:
 	# Dirección local del desplazamiento, también válida con la cámara girada.
@@ -148,6 +160,7 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 	kneel_blend_left = maxf(0.0, kneel_blend_left - delta)
 	_ground_time = _ground_time + delta if f.grounded else 0.0
 	var clip_name := _select_clip(f, h_speed)
+	sprint.active = sprint.active and clip_name == "sprint"
 	var animation_name := "runtime/" + clip_name
 	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
 		animation_name += "_diagonal_left" if _diagonal_direction < 0 else "_diagonal_right"
@@ -214,7 +227,9 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 	elif f.guard_steps:
 		# El IK anima el paso sobre la misma base que el bloqueo quieto.
 		clip_name = "idle"
-	elif f.is_jedi_sprinting or _jedi_visual_hold > 0.0:
+	elif f.sprinting:
+		clip_name = "sprint"
+	elif f.superhuman and (f.is_jedi_sprinting or _jedi_visual_hold > 0.0):
 		clip_name = "jedi_sprint"
 	elif f.is_prone:
 		clip_name = f._dive_lying_clip if f._dive_lie_active else "prone"
@@ -247,6 +262,9 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 
 func _play_clip(f: Frame, clip_name: String, animation_name: String, previous_clip: String) -> void:
 	var from_motion := motion.active
+	if clip_name == "sprint" and not sprint.active:
+		# Entrar con el mismo pie: el de la carrera, o el que recibe el salto anterior.
+		sprint.begin(motion.phase if from_motion else (0.5 if last_takeoff == "right" else 0.0))
 	if from_motion:
 		motion.leave()
 	if from_motion or active_model_animation != animation_name:
@@ -292,6 +310,13 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		anim_speed_scale = 0.0
 		animation_player.speed_scale = 1.0
 		animation_player.seek(f.ladder_time, true)
+		return
+	if clip_name == "sprint":
+		var clip := animation_player.get_animation(animation_name)
+		anim_speed_scale = sprint.advance(delta, f.sprint_speed, f.sprint_landing) * clip.length / float(clip.get_meta("cycles"))
+		animation_player.speed_scale = anim_speed_scale
+		animation_player.seek(sprint.position(clip), false)
+		_stride_cycles_per_second = 0.0
 		return
 	if clip_name.begins_with("prone") and clip_name.ends_with("_crawl"):
 		# El ciclo sigue la velocidad real y se recorre al revés al retroceder.
@@ -385,7 +410,11 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 		var bound_progress := clampf(f._jedi_bound_elapsed / f._jedi_bound_air_duration, 0.0, 1.0)
 		if f.grounded and f._jedi_bound_elapsed > 0.0:
 			bound_progress = 1.0
-		var phase := fposmod(f._jedi_bound_start_phase + 0.5 * bound_progress, 1.0)
+		var bound_phase := lerpf(f._jedi_launch_phase, 0.5, bound_progress)
+		if f.grounded and f._jedi_bound_elapsed > 0.0:
+			# El pie que recibe el peso empuja hacia atrás en vez de quedarse quieto.
+			bound_phase += f._jedi_contact_phase
+		var phase := fposmod(f._jedi_bound_start_phase + bound_phase, 1.0)
 		anim_speed_scale = clip_length / (2.0 * f._jedi_bound_air_duration)
 		animation_player.speed_scale = 0.0 if f.grounded and f._jedi_bound_elapsed > 0.0 else anim_speed_scale
 		animation_player.seek(phase * clip_length, false)
@@ -495,7 +524,7 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 	if previous_clip.begins_with("dive"):
 		return 0.16
 	if next_clip == "dash" or next_clip.begins_with("dodge_"):
-		return 0.025
+		return 0.07
 	if previous_clip.begins_with("dodge_"):
 		return 0.10
 	if (previous_clip == "roll_forward" and next_clip == "crouch_run"
@@ -514,6 +543,8 @@ func _animation_blend_time(f: Frame, previous_clip: String, next_clip: String) -
 		return 0.06
 	if previous_clip.ends_with("_flip"):
 		return 0.12
+	if previous_clip == "sprint" or next_clip == "sprint":
+		return SprintCycle.BLEND
 	if next_clip.begins_with("running_jump_"):
 		return 0.08
 	if previous_clip.begins_with("running_jump_"):
@@ -547,6 +578,10 @@ func _next_step_jump_clip() -> String:
 func stride_lead(seconds: float, fallback: int) -> int:
 	if motion.active:
 		return motion.leading_foot(seconds, fallback)
+	if sprint.active:
+		# Poco antes del contacto izquierdo, ese pie es el adelantado.
+		var ahead := fposmod(sprint.phase + seconds * sprint.cadence(5.0) + 0.35, 1.0)
+		return -1 if ahead < 0.5 else 1
 	var clip := _active_base_clip()
 	if not animation_player or clip not in ["walking", "running", "jedi_sprint"]:
 		return fallback
@@ -562,7 +597,9 @@ func stride_lead(seconds: float, fallback: int) -> int:
 func next_takeoff() -> String:
 	var side := "right"
 	var clip_name := _active_base_clip()
-	if last_takeoff != "" and _ground_time < CHAIN_GROUND_TIME:
+	if sprint.active:
+		side = sprint.leading_side()
+	elif last_takeoff != "" and _ground_time < CHAIN_GROUND_TIME:
 		side = "left" if last_takeoff == "right" else "right"
 	elif motion.active and clip_name == "running":
 		side = "left" if motion.leading_foot(0.0, -1) == 1 else "right"

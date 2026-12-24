@@ -33,14 +33,15 @@ func register_tap(action: StringName, window: float, can_queue: bool, defensive 
 
 
 ## Un toque de salto con dirección usa la misma cola que el doble toque. Solo hacia
-## delante sigue siendo un salto. `forward_diagonal` también lo reserva para W+A y W+D.
+## delante es un salto, salvo que `forward` lo pida como esquiva (Shift + W).
+## `forward_diagonal` a falso también reserva el salto para W+A y W+D.
 ## Recordamos la dirección inicial si se suelta justo antes de Espacio.
 func begin_jump(move: Vector2) -> void:
 	_jump_move = move
 	_jump_elapsed = 0.0
 
 
-func finish_jump(move: Vector2, tap_limit: float, can_queue: bool, defensive := false, forward_diagonal := true) -> bool:
+func finish_jump(move: Vector2, tap_limit: float, can_queue: bool, defensive := false, forward_diagonal := true, forward := false) -> bool:
 	var tap := _jump_elapsed >= 0.0 and _jump_elapsed <= tap_limit + 0.00001
 	_jump_elapsed = -1.0
 	if not tap or not can_queue:
@@ -59,6 +60,8 @@ func finish_jump(move: Vector2, tap_limit: float, can_queue: bool, defensive := 
 		_queued = &"move_left" if direction.x < 0.0 else &"move_right"
 	elif direction.y > 0.3 and absf(direction.x) < 0.3:
 		_queued = &"move_back"
+	elif forward and direction.y < -0.3 and absf(direction.x) < 0.3:
+		_queued = &"move_forward"
 	else:
 		return false
 	queued_step = defensive

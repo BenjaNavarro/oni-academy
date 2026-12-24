@@ -46,6 +46,15 @@ var _guard_weight := 0.0
 ## siguen en su sitio y las rodillas se doblan. Lo fija player.gd desde object_carry.gd.
 var pickup_dip := 0.0
 var _guard_lead := 1.0
+## Flexión al recibir el peso de un salto: máximo (m), segundos hasta el fondo
+## y metros por cada m/s de caída. La cadera baja y los pies siguen plantados.
+const LAND_DIP_MAX := 0.09
+const LAND_DIP_TIME := 0.06
+const LAND_DIP_PER_SPEED := 0.03
+## Caídas más lentas (escalones, bordes) no se amortiguan.
+const LAND_MIN_SPEED := 1.0
+var _land_dip := 0.0
+var _land_time := 0.0
 ## Apoyo del cuerpo en una pared; ver wall_lean_pose.gd.
 var wall_lean := preload("res://scripts/player/animation/wall_lean_pose.gd").new()
 var _guard_steps := preload("res://scripts/player/animation/guard_steps.gd").new()
@@ -56,6 +65,15 @@ var _legs: Array = [[], []]
 # Escrito al modificar el rig: tobillo animado en el mundo, antes de la IK.
 var _anim_ankle: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _has_anim := false
+## En el sprint, altura mínima del metatarso sobre el suelo (m). Al mezclar con el
+## salto anterior, la punta podría describir un arco por debajo.
+var min_toe := 0.0
+const SPRINT_TOE := 0.02
+var _base_y := 0.0
+## Giro de la pelvis hacia el rumbo del sprint; ver sprint_cycle.gd. El torso deshace
+## la mayor parte para seguir mirando al frente.
+var heading := 0.0
+const HEADING_TORSO := 0.7
 var motion: MotionMatching
 var _contacts := preload("res://scripts/player/animation/motion_contacts.gd").new()
 
@@ -115,7 +133,25 @@ func update_guard_steps(delta: float, guarding: bool, quick: bool, step_phase :=
 		distance / _body.global_basis.y.length())
 
 
+func land(speed: float) -> void:
+	if speed >= LAND_MIN_SPEED:
+		_land_dip = minf(speed * LAND_DIP_PER_SPEED, LAND_DIP_MAX)
+		_land_time = 0.0
+
+
+func _landing_dip(delta: float) -> float:
+	if _land_dip <= 0.0:
+		return 0.0
+	_land_time += delta / LAND_DIP_TIME
+	var dip := _land_dip * _land_time * exp(1.0 - _land_time)
+	if _land_time > 8.0:
+		_land_dip = 0.0
+	return dip
+
+
 func reset_pose() -> void:
+	_land_dip = 0.0
+	heading = 0.0
 	_combat_weight = 0.0
 	_support_shift = 0.0
 	_staff_step = null
@@ -134,8 +170,8 @@ func reset_pose() -> void:
 
 
 ## Una vez por paso de física, después de move_and_slide.
-## `grounded`: los pies deben apoyarse.
-func update_ground(grounded: bool) -> void:
+## `grounded`: los pies deben apoyarse. `gap`: lo que el modelo baja respecto del cuerpo.
+func update_ground(grounded: bool, gap := 0.0) -> void:
 	_enabled = grounded and active
 	probed = false
 	for i in 2:
@@ -148,7 +184,8 @@ func update_ground(grounded: bool) -> void:
 		kick.track_support(_body)
 	var s := _body.global_basis.y.length()
 	var space := _body.get_world_3d().direct_space_state
-	var base_y := _body.global_position.y
+	var base_y := _body.global_position.y - gap
+	_base_y = base_y
 	probed = true
 	for i in 2:
 		var hit := _probe(space, _anim_ankle[i], base_y, s)
@@ -212,6 +249,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	var rig_xf := _rig.global_transform
 	var to_rig := rig_xf.affine_inverse()
+	if absf(heading) > 0.001:
+		_turn_to_heading(rig_xf, to_rig)
 	var stride := _staff_step.stride_weight if _staff_step and _enabled and not _beam.active else 0.0
 	# Si el personaje ya camina, el clip de locomoción aporta la zancada.
 	var striking := footwork != null and footwork.weight > 0.0 and _enabled and not _beam.active
@@ -247,6 +286,7 @@ func _process_modification_with_delta(delta: float) -> void:
 			_enabled and not _beam.active and _combat_weight <= 0.0 and not striking, delta)
 	_has_anim = true
 	wall_lean.advance(delta, _body, _rig)
+	var landing := _landing_dip(delta)
 
 	_weight = move_toward(_weight, 1.0 if _enabled else 0.0, delta / BLEND_TIME)
 	var height_k := 1.0 - exp(-HEIGHT_RESPONSE * delta)
@@ -281,6 +321,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		hips.origin += _body.global_basis * stance * _combat_weight * w
 		if _staff_step and _enabled:
 			hips.origin += _body.global_basis * _staff_step.hips * w
+		# El apoyo tarda más en entrar que el golpe del aterrizaje.
+		hips.origin += _body.global_basis * Vector3.DOWN * landing * smoothstep(0.0, 0.3, w)
 		if pickup_dip > 0.0:
 			hips.origin += _body.global_basis * Vector3(0.0, -pickup_dip, pickup_dip * 0.15) * w
 	# La pelvis inicia el giro. El pecho se orienta por separado en melee_pose.
@@ -369,6 +411,9 @@ func _process_modification_with_delta(delta: float) -> void:
 			target += ball - rock * ball
 			toe_basis = to_rig.basis * foot * _rig.get_bone_pose(toe).basis
 			foot = rock * foot
+		if min_toe > 0.0 and toe >= 0:
+			var low := target.y + (foot * _rig.get_bone_pose_position(toe)).y
+			target.y += maxf(0.0, _base_y + _offset[i] * w + min_toe * _body.global_basis.y.length() - low) * w
 		_solve(leg, to_rig * target)
 		var pose := _rig.get_bone_global_pose(leg[2])
 		pose.basis = to_rig.basis * foot
@@ -377,6 +422,18 @@ func _process_modification_with_delta(delta: float) -> void:
 			var toe_pose := _rig.get_bone_global_pose(toe)
 			toe_pose.basis = toe_basis
 			_rig.set_bone_global_pose(toe, toe_pose)
+
+
+func _turn_to_heading(rig_xf: Transform3D, to_rig: Transform3D) -> void:
+	var turn := Transform3D(Basis(_body.global_basis.y.normalized(), heading), Vector3.ZERO)
+	var center := Transform3D(Basis.IDENTITY, _body.global_position)
+	var hips := rig_xf * _rig.get_bone_global_pose(_hips)
+	_rig.set_bone_global_pose(_hips, to_rig * (center * turn * center.affine_inverse() * hips))
+	if _spine >= 0:
+		var spine := _rig.get_bone_global_pose(_spine)
+		var up := (to_rig.basis * _body.global_basis.y).normalized()
+		spine.basis = Basis(up, -heading * HEADING_TORSO) * spine.basis
+		_rig.set_bone_global_pose(_spine, spine)
 
 
 ## IK de dos huesos en el espacio del rig. La rodilla conserva el lado hacia el que

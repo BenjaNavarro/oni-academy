@@ -38,6 +38,17 @@ var _jedi_bound_started: bool = false
 var _jedi_bound_start_phase: float = 0.0
 var _jedi_bound_elapsed: float = 0.0
 var _jedi_bound_air_duration: float = 0.35
+## Al tocar el suelo, la zancada sigue al mismo ritmo hasta que el pie de apoyo
+## termina de empujar. Es la parte del ciclo de jedi_sprint con ese pie plantado.
+const STANCE_PHASE := 0.12
+## Fase recorrida en el apoyo actual, y la que ya traía el salto al despegar.
+var _jedi_contact_phase := 0.0
+var _jedi_launch_phase := 0.0
+## El impulso del despegue entra en este tiempo (s), sin escalón de velocidad.
+const BOOST_TIME := 0.1
+var _boost := Vector3.ZERO
+var _boost_left := 0.0
+var _boost_speed := 0.0
 
 func detect_landing(delta: float, grounded: bool, allow_window: bool, sprint_pending: bool, settings: Settings) -> bool:
 	# Detectar transición AIRE → SUELO
@@ -142,6 +153,8 @@ func launch(jump_timing: String, move: Vector2, sprinting: bool, basis: Basis, g
 	_jedi_bound_started = true
 	_jedi_bound_start_phase = 0.0 if bhop_chain_count % 2 == 0 else 0.5
 	_jedi_bound_elapsed = 0.0
+	_jedi_launch_phase = _jedi_contact_phase
+	_jedi_contact_phase = 0.0
 	_jedi_bound_air_duration = maxf(0.15, 2.0 * velocity.y / maxf(-gravity.y, 0.01))
 
 	# --- FEEDBACK: solo si hay bonus real ---
@@ -151,6 +164,33 @@ func launch(jump_timing: String, move: Vector2, sprinting: bool, basis: Basis, g
 
 	result.velocity = velocity
 	return result
+
+func advance_bound(delta: float, grounded: bool) -> void:
+	if not _jedi_bound_started:
+		_jedi_contact_phase = 0.0
+	elif grounded:
+		_jedi_contact_phase = minf(_jedi_contact_phase + 0.5 * delta / _jedi_bound_air_duration, STANCE_PHASE)
+	else:
+		_jedi_bound_elapsed += delta
+
+## Repartir el impulso horizontal del despegue. El salto vertical es inmediato.
+func begin_boost(launched: Vector3, incoming: Vector3) -> Vector3:
+	_boost = Vector3(launched.x - incoming.x, 0.0, launched.z - incoming.z)
+	_boost_left = BOOST_TIME
+	_boost_speed = Vector2(launched.x, launched.z).length()
+	return Vector3(incoming.x, launched.y, incoming.z)
+
+func apply_boost(velocity: Vector3, delta: float) -> Vector3:
+	# Las maniobras que cortan el salto apagan `_jedi_bound_started`.
+	if _boost_left <= 0.0 or not _jedi_bound_started:
+		_boost_left = 0.0
+		return velocity
+	var step := minf(delta, _boost_left)
+	_boost_left -= step
+	var horizontal := Vector2(velocity.x, velocity.z)
+	var limit := maxf(horizontal.length(), _boost_speed)
+	horizontal = (horizontal + Vector2(_boost.x, _boost.z) * (step / BOOST_TIME)).limit_length(limit)
+	return Vector3(horizontal.x, velocity.y, horizontal.y)
 
 func decay_direction(forward_amount: float, delta: float, settings: Settings) -> void:
 	# --- PENALIZACIÓN DE BONUS BHOP ---
