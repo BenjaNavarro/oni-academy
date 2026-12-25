@@ -13,6 +13,7 @@ const PickupPose = preload("res://scripts/player/animation/pickup_pose.gd")
 const CLAIM := &"_carried_by"
 const BALL := &"throwable_ball"
 const ArenaBall = preload("res://scripts/arena_ball.gd")
+const ThrownImpact = preload("res://scripts/inventory/thrown_impact.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const PICKUP := &"pickup"
 const HANDOFF_TIME := 0.32
@@ -40,6 +41,12 @@ const FEINT_REACH := 0.6
 const FEINT_RETURN := 0.16
 ## Rapidez con la que se entra y se sale de la mira, igual que con las armas.
 const AIM_RATE := 6.0
+## Saltando, tropezando y un instante después, lo que se lleva no se engancha en el
+## escenario ni se suelta (s).
+const CLEAR_TIME := 0.4
+const WORLD := 1
+## Trabado pero aplastado contra el cuerpo, a menos de esto del pecho (m), sigue en la mano.
+const KEEP_CLOSE := 0.7
 
 var held: RigidBody3D
 var candidate: RigidBody3D
@@ -64,6 +71,8 @@ var _charge_time := 0.7
 var _weight_limit := 15.0
 var _search := PhysicsShapeQueryParameters3D.new()
 var _saved_layer: int
+var _saved_mask: int
+var _clear_left := 0.0
 var _saved_gravity: float
 var _saved_rotation: bool
 var _saved_ccd: bool
@@ -240,6 +249,8 @@ func _grab(item: RigidBody3D) -> void:
 	held.set_meta(CLAIM, _carrier.get_instance_id())
 	held.tree_exiting.connect(_on_item_exiting, CONNECT_ONE_SHOT)
 	_saved_layer = held.collision_layer
+	_saved_mask = held.collision_mask
+	_clear_left = 0.0
 	_saved_gravity = held.gravity_scale
 	_saved_rotation = held.lock_rotation
 	_saved_ccd = held.continuous_cd
@@ -282,6 +293,7 @@ func _detach(grace := 0.0) -> void:
 	held.gravity_scale = _saved_gravity
 	held.lock_rotation = _saved_rotation
 	held.continuous_cd = _saved_ccd
+	_restore_world()
 	held.collision_layer = _saved_layer
 	if grace > 0.0 and not _had_exception:
 		# Deja que el objeto salga del volumen del portador antes de volver a colisionar.
@@ -333,6 +345,23 @@ func advance_release(delta: float) -> void:
 	finish_release()
 
 
+## Vuelve a chocar con el escenario. Si quedó metido en algo, primero vuelve al
+## pecho, donde el cuerpo garantiza que hay sitio.
+func _restore_world() -> void:
+	if held.collision_mask == _saved_mask:
+		return
+	var shape := held.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if shape and shape.is_inside_tree() and _carrier.is_inside_tree():
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = shape.shape
+		query.transform = shape.global_transform
+		query.collision_mask = WORLD
+		query.exclude = [_carrier.get_rid(), held.get_rid()]
+		if not _carrier.get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+			held.global_position = _carrier.global_position + _carrier.global_basis.y
+	held.collision_mask = _saved_mask
+
+
 func drop(grace := 0.0) -> void:
 	_stop_gesture()
 	# Soltar de golpe (derribo, obstáculo): el cuerpo sale del gesto.
@@ -373,6 +402,7 @@ func _throw(strength: float, spend: Callable) -> void:
 	_pose.follow_through(aim)
 	_detach(0.13)
 	item.linear_velocity = aim * speed + _carrier.velocity
+	ThrownImpact.arm(item, _carrier)
 	if not item.lock_rotation:
 		item.angular_velocity = _carrier.global_basis.x.normalized() * (lerpf(5.0, 12.0, power) if ball else -2.5)
 
@@ -459,6 +489,14 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 			_begin_gesture(Gesture.SET, held, (spot["point"] as Vector3).y - base.y)
 			progress = 0.0
 
+	if not _carrier.is_on_floor() or _carrier.is_charging or _carrier.is_stumbling:
+		_clear_left = CLEAR_TIME
+	else:
+		_clear_left = maxf(0.0, _clear_left - delta)
+	if _clear_left > 0.0:
+		held.collision_mask = _saved_mask & ~WORLD
+	else:
+		_restore_world()
 	_lift_time += delta
 	var setting := gesture == Gesture.SET
 	if setting:
@@ -520,8 +558,8 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		# El agarre normal conserva la inercia del objeto.
 		var response := 54.0 if ball else 22.0
 		held.linear_velocity = (offset * minf(response, 1.0 / delta) + _carrier.velocity * 0.65).limit_length(14.0)
-	_obstructed = _obstructed + delta if offset.length() > 0.60 and not setting else 0.0
-	if _obstructed > 0.32 or not _visible_from(origin, held):
+	_obstructed = _obstructed + delta if offset.length() > 0.60 and not setting and _clear_left <= 0.0 else 0.0
+	if (_obstructed > 0.32 and held.global_position.distance_to(origin) > KEEP_CLOSE) or (_clear_left <= 0.0 and not _visible_from(origin, held)):
 		drop()
 		return
 	_pose.place(held.global_position, _size, ball, lift)

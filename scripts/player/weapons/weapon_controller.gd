@@ -6,12 +6,11 @@ const Pose = preload("res://scripts/player/animation/weapon_pose.gd")
 const Melee = preload("res://scripts/player/melee/melee_controller.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Shot = preload("res://scripts/player/weapons/shot_effect.gd")
+const Rocket = preload("res://scripts/player/weapons/rocket.gd")
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
-const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff"]
-const GUNS := {
-	&"pistol": {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, "impulse": 3.0},
-	&"rifle": {"capacity": 5, "interval": 0.68, "reload": 1.55, "damage": 38.0, "impulse": 6.0},
-}
+const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff", &"shotgun", &"smg", &"launcher", &"rail"]
+const GUNS := Guns.GUNS
 const RANGE := 100.0
 ## Segundos para cargar el lanzamiento al máximo.
 const THROW_CHARGE_TIME := 0.7
@@ -36,6 +35,10 @@ var switching: bool:
 var ammo := {}
 var pose: Pose
 var reload_left := 0.0
+## Arena de armas: solo la pistola recarga (sin límite); las demás gastan lo recogido.
+var pooled := false
+## Clic mantenido, para las automáticas.
+var _trigger := false
 var cooldown := 0.0
 var _last_gun: StringName
 ## Carga 0..1 del lanzamiento; negativa si no se está preparando.
@@ -71,7 +74,20 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: Spring
 	pose.setup(body, rig, melee.strike)
 	melee.strike_started.connect(pose.begin_swing)
 	for gun in GUNS:
-		ammo[gun] = GUNS[gun].capacity
+		ammo[gun] = magazine(gun)
+
+
+## Lo que cabe en el arma.
+func magazine(gun: StringName) -> int:
+	return int(GUNS[gun].reserve if pooled and gun != &"pistol" else GUNS[gun].capacity)
+
+
+## La mejor arma de fuego que lleva y puede disparar.
+func best_gun() -> StringName:
+	for gun in Guns.PRIORITY:
+		if owns(gun) and (ammo[gun] > 0 or gun == &"pistol"):
+			return gun
+	return &"unarmed"
 
 
 ## Cambia de arma. Con `animate`, guarda la actual en su sitio del cuerpo y saca la
@@ -120,6 +136,7 @@ func _on_inventory_changed() -> void:
 
 func cancel() -> void:
 	_fire_requested = false
+	_trigger = false
 	_aim_held = false
 	throw_charge = -1.0
 	_throw_released = false
@@ -166,10 +183,12 @@ func press(action: StringName, allowed: bool, move: Vector2, running := false) -
 		&"block-aim":
 			_aim_held = allowed
 		&"attack":
+			_trigger = ready
 			if ready and cooldown <= FIRE_BUFFER and ammo[equipped] > 0:
 				_fire_requested = true
 		&"reload-grab":
-			if ready and not _fire_requested and ammo[equipped] < GUNS[equipped].capacity:
+			if ready and not _fire_requested and ammo[equipped] < magazine(equipped) \
+					and (not pooled or equipped == &"pistol"):
 				reload_left = GUNS[equipped].reload
 		_:
 			return false
@@ -181,6 +200,8 @@ func release(action: StringName) -> void:
 		_throw_released = true
 	if action == &"block-aim":
 		_aim_held = false
+	if action == &"attack":
+		_trigger = false
 
 
 ## Acerca la cámara al apuntar (0..1), con un arma o con el balón.
@@ -244,14 +265,21 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 	if equipped not in GUNS:
 		return
 	var gun: Dictionary = GUNS[equipped]
+	if pooled and ammo[equipped] == 0 and cooldown <= 0.0 and reload_left <= 0.0:
+		# Sin munición: la pistola recarga sola y las demás se cambian por otra.
+		if equipped == &"pistol":
+			reload_left = gun.reload
+		else:
+			select(best_gun(), true)
+			return
 	if reload_left > 0.0:
 		reload_left = maxf(0.0, reload_left - delta)
 		pose.reload_blend = sin(PI * reload_left / gun.reload)
 		if reload_left == 0.0:
-			ammo[equipped] = gun.capacity
+			ammo[equipped] = magazine(equipped)
 	var ready := _gun_ready(orbit)
 	pose.aim = move_toward(pose.aim, 1.0 if _aim_held and ready else 0.0, delta * 6.0)
-	zoom(pose.aim)
+	zoom(pose.aim * float(gun.get("zoom", 1.0)))
 	# Primero sale el disparo, después sube el cañón.
 	var elapsed := float(gun.interval) - cooldown
 	pose.recoil = smoothstep(0.018, 0.065, elapsed) * (1.0 - smoothstep(0.065, 0.22, elapsed)) if _last_gun == equipped else 0.0
@@ -266,6 +294,8 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 		if pose.aim_point.z >= 0.0:
 			pose.aim_point = Vector3.FORWARD * RANGE
 			ready = false
+	if _trigger and gun.get("auto", false) and cooldown <= 0.0 and ammo[equipped] > 0:
+		_fire_requested = true
 	if not ready:
 		_fire_requested = false
 	elif _fire_requested and cooldown <= 0.0 and (pose.lying == &"" or pose.gripping()):
@@ -335,12 +365,41 @@ func _fire(gun: Dictionary) -> void:
 	var muzzle := _body.to_global(pose.firearm_grip() * pose.model.muzzle)
 	var chest := _body.to_global(pose.chest())
 	var point := _body.to_global(pose.aim_point)
-	fire_line(muzzle, chest, point, gun, equipped == &"rifle")
+	var heavy: bool = Guns.is_long(equipped) and not gun.get("auto", false)
+	if gun.has("rocket_speed"):
+		_fire_rocket(muzzle, chest, point, gun)
+		return
+	var spread := float(gun.get("spread", 0.0))
+	for i in int(gun.get("pellets", 1)):
+		fire_line(muzzle, chest, _scatter(muzzle, point, spread), gun, heavy, i > 0)
+
+
+## Desvía el tiro al azar dentro de un cono.
+func _scatter(muzzle: Vector3, point: Vector3, spread: float) -> Vector3:
+	if spread <= 0.0:
+		return point
+	var forward := muzzle.direction_to(point)
+	var side := forward.cross(Vector3.UP if absf(forward.y) < 0.99 else Vector3.RIGHT).normalized()
+	var off := side.rotated(forward, randf() * TAU) * tan(spread) * sqrt(randf())
+	return muzzle + (forward + off).normalized() * RANGE
+
+
+func _fire_rocket(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary) -> void:
+	# Con la boca del arma dentro de una pared, sale desde el pecho.
+	if not _ray(chest, muzzle).is_empty() or (point - muzzle).dot(-_body.global_basis.z) <= 0.0:
+		muzzle = chest
+	var rocket := Rocket.new()
+	_body.get_parent().add_child(rocket)
+	var mask: int = (_body.collision_mask & ~preload("res://scripts/stairs.gd").RAMP_LAYER) | 2
+	rocket.launch(_body, muzzle, point, gun, mask, shot_landed.emit)
+	var flash := Shot.new()
+	_body.add_child(flash)
+	flash.play_shot(muzzle, muzzle, false, true)
 
 
 ## Traza un disparo desde la boca del arma hacia `point` (global) y aplica el impacto.
 ## También lo usa la pistola de la mano secundaria.
-func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary, heavy := false) -> void:
+func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary, heavy := false, quiet := false) -> void:
 	# La cámara puede ver por encima del obstáculo, o el cañón atravesarlo.
 	# Comprobar el tramo interior antes de trazar desde la boca del arma.
 	var hit := _ray(chest, muzzle)
@@ -367,4 +426,4 @@ func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary,
 			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)
 	var effect := Shot.new()
 	_body.add_child(effect)
-	effect.play_shot(muzzle, point, not hit.is_empty(), heavy)
+	effect.play_shot(muzzle, point, not hit.is_empty(), heavy, quiet)

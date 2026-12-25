@@ -7,6 +7,7 @@ const ACTIONS: Array[StringName] = [
 	&"sprint", &"jump", &"crouch", &"prone", &"use", &"throw_object", &"attack",
 	&"bow", &"block-aim", &"kick", &"reload-grab",
 	&"unarmed", &"pistol", &"rifle", &"baton", &"staff",
+	&"shotgun", &"smg", &"launcher", &"rail",
 	&"function", &"offhand_next", &"mainhand_next",
 ]
 

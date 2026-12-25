@@ -36,6 +36,8 @@ var reaching := false
 var reach_point := Vector3.ZERO
 ## Combate del personaje (melee_controller.gd): guardia y golpes con el escudo.
 var melee: RefCounted
+## La mano principal lleva un arma de fuego: el escudo le deja sitio para asomar.
+var gun_beside := false
 ## Cuánto está levantado el escudo (0..1).
 var shield_raise := 0.0
 var _shield_ready := 0.0
@@ -186,7 +188,7 @@ func _shield_target(shoulder: Vector3, delta: float) -> Dictionary:
 
 	var relaxed := Vector3(s * 0.15, -0.42, -0.10)
 	var guarded := Vector3(s * 0.08, -0.32, -0.25)
-	var covering := Vector3(-s * 0.15, -0.17 - 0.07 * _shield_low, -0.36)
+	var covering := Vector3(-s * (0.09 if gun_beside else 0.15), -0.17 - 0.07 * _shield_low, -0.36)
 	var offset := relaxed.lerp(guarded, guard_blend).lerp(covering, up)
 	var facing := Vector3(s * 0.95, 0, -0.32).normalized().slerp(Vector3(s * 0.38, 0, -0.92).normalized(), guard_blend)
 	facing = facing.slerp(Vector3(-s * 0.04, 0.02, -1).normalized(), up)

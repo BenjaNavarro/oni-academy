@@ -14,11 +14,13 @@ Las mecánicas actuales incluyen:
 
 El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
 
-**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots), la [**arena con bots**](#mapa-con-bots) y la [**carrera de tackles**](#carrera-de-tackles). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
+**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots), la [**arena con bots**](#mapa-con-bots), la [**carrera de tackles**](#carrera-de-tackles) y la [**arena de armas**](#arena-de-armas). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
 
 Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada y es la que usan los [bots](#mapa-con-bots).
 
 ## Tropiezo
+
+Tropezar sin caer no suelta lo que se lleva en brazos.
 
 Correr contra algo que llega entre 8 y 50 cm sobre los pies engancha el pie: el personaje pasa por encima trastabillando, pierde equilibrio y durante un momento no puede girar, saltar ni atacar. **C** al volver a apoyar lo convierte en una rodada, que salva parte del equilibrio. Caminando o agachado no se tropieza, y un salto apurado todavía libra el obstáculo.
 
@@ -76,6 +78,8 @@ godot --headless --fixed-fps 60 --script tools/test_motion_matching.gd
 
 En el mapa de movimiento, recoge las armas del suelo, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
 
+A la izquierda del punto de partida están también las armas de la [arena de armas](#arena-de-armas): subfusil, escopeta, lanzacohetes, riel y **6 granadas**. Recógelas con **F**; las granadas se eligen con la rueda hacia arriba y se lanzan con **F**.
+
 | Tecla | Equipo | Manos | Clic izquierdo | Clic derecho |
 | --- | --- | --- | --- | --- |
 | 1 | Pistola | Una | Disparar, 10 cartuchos | Apuntar |
@@ -118,7 +122,7 @@ Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_cont
 
 ## Dos manos y acceso rápido
 
-Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia el arma de la mano principal; **rueda hacia arriba** recorre la mano secundaria: *mano libre*, pistola, [escudo](#escudo), botiquín, venda y *telequinesis*. El panel de abajo a la derecha muestra las dos manos y la munición o la cantidad.
+Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia el arma de la mano principal; **rueda hacia arriba** recorre la mano secundaria: *mano libre*, pistola, granada, [escudo](#escudo), botiquín, venda y *telequinesis*. El panel de abajo a la derecha muestra las dos manos y la munición o la cantidad.
 
 - El **rifle** y la **vara larga** ocupan las dos manos: elegir algo para la secundaria los guarda, y sacarlos vuelve a dejar la secundaria libre. La **vara corta** usa una mano.
 - La **pistola** es versátil: con la otra mano libre se empuña a dos manos; con algo en la otra mano, a una. Puede ir en la secundaria junto a la vara corta, pero no en las dos manos a la vez (solo hay una pistola en el inventario).
@@ -142,11 +146,15 @@ El **escudo** (3,5 kg) va colgado a la espalda, por fuera de la mochila. En el m
 | Daño que pasa al bloquear | 20 % | 0 % |
 | Postura que cuesta un puño o vara corta | 60 % | 30 % |
 | Postura que cuesta una patada o vara larga | 60 % | 65 % |
-| Balas | No | Sí, de frente y por encima de las rodillas |
+| Balas | No | Solo las que dan en la plancha |
 | Golpes bajos | Solo agachado | Solo agachado |
 | Golpes desde arriba | Solo de pie | De pie y agachado |
 
-Cada bloqueo gasta estamina; sin ella, la guardia cede y el golpe entra completo. De pie, un disparo a las piernas pasa por debajo; agachado, el escudo las cubre. Tumbado no se puede bloquear.
+Cada bloqueo gasta estamina; sin ella, la guardia cede y el golpe entra completo. Tumbado no se puede bloquear.
+
+**Balas.** El escudo detiene las que atraviesan su silueta antes de llegar al cuerpo, esté donde esté: levantado tapa torso y vientre y deja fuera la cabeza y las piernas; bajado, solo el costado; a la espalda, protege por detrás. Levantado, cada bala cuesta estamina y algo de postura; a la espalda, nada. No cubre explosiones. La silueta es `SHIELD_ROWS` de [item_models.gd](scripts/inventory/item_models.gd).
+
+**La cabeza es el punto débil:** una bala ahí hace el doble de daño (`HEAD_MULTIPLIER` y `HEAD_RADIUS` en [player.gd](scripts/player.gd)). En la arena de armas avisa con «¡A la cabeza!».
 
 En la práctica de **T**, **Y** le da un escudo al rival (o se lo quita).
 
@@ -185,7 +193,9 @@ También se puede arrastrar un objeto entre columnas: hacia Cerca lo suelta y de
 
 El menú está en [inventory_menu.gd](scripts/inventory_menu.gd). Las acciones de recoger y soltar están en `pick_up`, `drop_item` y `set_inventory_open` de [player.gd](scripts/player.gd). Los modelos de los objetos están en [item_models.gd](scripts/inventory/item_models.gd).
 
-Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **F** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto. Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 5, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
+Con un arma equipada, mantén **G** para cargar y suelta para lanzarla hacia donde mira la cámara. Cuesta estamina según su peso y la carga, como los demás objetos. El arma sale del inventario y queda en el escenario; el primer impacto fuerte causa trauma a quien lo recibe. Pulsa **F** frente a ella para devolverla al inventario. Si ya llevas una igual, la recoges en brazos como cualquier objeto.
+
+**Golpear con objetos.** Todo lo que se lanza hace daño y hace reaccionar a quien lo recibe: armas y objetos del inventario, balones, cajas y lo lanzado con telequinesis. El golpe crece con la masa y la velocidad; los de menos de 5 kg restan vida, postura y equilibrio, y los pesados se rigen además por las reglas de [Física de los cuerpos](#física-de-los-cuerpos). Está en [thrown_impact.gd](scripts/inventory/thrown_impact.gd). Los objetos sueltos están en [item_pickup.gd](scripts/inventory/item_pickup.gd). Usan la capa de física 5, *Objetos sueltos*: el personaje no los pisa ni choca con ellos, y al pasar por encima los empuja como a los balones.
 
 Las armas que no están en la mano se ven sobre el cuerpo: la pistola en una funda en la cadera derecha, la vara corta colgada a la izquierda, y el rifle y la vara larga cruzados en la espalda junto a la mochila. Siguen la animación de la columna y la cadera. Las posiciones se ajustan en [body_gear.gd](scripts/player/animation/body_gear.gd).
 
@@ -229,7 +239,7 @@ Recoger y dejar tienen gesto. Al pulsar **F** en el suelo, el personaje da un pa
 
 **E** solo sirve para agarrarse, trepar y subir; **F** recoge, suelta y recibe el balón en vuelo. Si te sujetas a un borde con algo en las manos, lo sueltas para trepar. Ya colgado, **E** sigue sirviendo para subir. Una pulsación se resuelve una sola vez.
 
-El objeto conserva sus colisiones con el escenario durante el transporte. La velocidad de lanzamiento incorpora la del personaje. La masa reduce el alcance y la Fuerza aumenta la velocidad y el límite de peso. La carga consume estamina al soltar, con una reducción por Fuerza y Atleticismo. Si no alcanza la estamina, sale el pase corto. Perder el equilibrio o la conciencia deja caer el objeto.
+El objeto conserva sus colisiones con el escenario durante el transporte, salvo al saltar o tropezar: ahí no se engancha ni se suelta, y solo lo pierde si cae. La velocidad de lanzamiento incorpora la del personaje. La masa reduce el alcance y la Fuerza aumenta la velocidad y el límite de peso. La carga consume estamina al soltar, con una reducción por Fuerza y Atleticismo. Si no alcanza la estamina, sale el pase corto. Perder el equilibrio o la conciencia deja caer el objeto.
 
 En el inspector de Player, **Agarre y lanzamiento** permite configurar la distancia de selección (2,05 m), el límite de masa base (15 kg) el tiempo de carga completa (0,70 s) y la potencia fija del pase sin apuntar (`quick_throw_power`, 0,40). Para añadir un objeto, usa un `RigidBody3D` activo con colisión, visible para la máscara del jugador, y agrégalo al grupo `pickup`. Para ajustar las manos automáticamente, usa un hijo `CollisionShape3D` con esfera o caja centrada. El grupo adicional `throwable_ball` habilita los dos clics y la pose de balón. La escena reutilizable está en `scenes/arena_ball.tscn`.
 
@@ -373,6 +383,26 @@ En el nodo `BotArena` se ajustan la cantidad (1 a 8), la dificultad, los tiempos
 Las piezas del mapa se pueden mover en el editor: la malla de navegación se calcula al empezar con lo que hay bajo `Navigation/Map`. Los bots no usan escaleras de mano ni saltan huecos, así que cada zona necesita una rampa o una escalera de escalones.
 
 Los tipos y las dificultades están en [bot_catalog.gd](scripts/bots/bot_catalog.gd), las decisiones en [bot_brain.gd](scripts/bots/bot_brain.gd) y los turnos y la reaparición en [bot_arena.gd](scripts/bots/bot_arena.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_bots.gd`.
+
+## Arena de armas
+
+[`scenes/gun_arena.tscn`](scenes/gun_arena.tscn): todos contra todos a tiros, contra 5 bots. Todos parten solo con la pistola y gana el primero que llega a `frag_limit` bajas (20); a los 8 s empieza otra partida. Los objetos se recogen al pasar por encima y vuelven a aparecer. Al caer se pierde todo y el arma que se llevaba queda 15 s en el suelo.
+
+| Tecla | Arma | Cómo pega |
+| --- | --- | --- |
+| 1 | Pistola | Recarga con R, sin límite de munición |
+| 2 | Rifle | Un tiro fuerte y preciso |
+| 5 | Escopeta | 8 perdigones; fuerte de cerca |
+| 6 | Subfusil | Automático |
+| 7 | Lanzacohetes | Explota: derriba, y también daña a quien dispara |
+| 8 | Riel | Mucho daño y más zoom al apuntar |
+| Rueda ↑ y F | Granada | Va en la mano secundaria: F la lanza hacia la mira, rebota y explota a los 2 s. Con un arma de dos manos, elegirla guarda el arma. También daña a quien la lanza. Parten sin ninguna; llevan hasta 4 |
+
+Blindajes: **chaleco** (50 puntos, detiene el 50 %), **coraza** (100, 70 %) y **barrera de energía** (150, 100 %). Solo cubren balas y explosiones. Además hay **escudos** (van a la espalda; ver [Escudo](#escudo)), ampollas, botiquines y cajas de munición. Los bots también lanzan granadas.
+
+Se puede disparar mientras te deslizas. Al recargar se anda y corre más lento (`reload_speed_factor`, 0,7), en este y en los demás mapas.
+
+Las armas se balancean en [gun_catalog.gd](scripts/player/weapons/gun_catalog.gd) y lo del suelo, en [shooter_catalog.gd](scripts/shooter/shooter_catalog.gd). Cada objeto es un nodo de `Pickups` en la escena: se puede mover, duplicar o cambiar su `item` en el editor. Prueba: `godot --headless --fixed-fps 60 --script tools/test_gun_arena.gd`.
 
 ## Carrera de tackles
 

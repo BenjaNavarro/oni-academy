@@ -19,7 +19,10 @@ const LOAD_COLORS := {
 }
 ## Cada cuánto se revisa qué hay en el suelo con el menú abierto.
 const NEARBY_REFRESH := 0.25
-const WEAPON_KEYS := {&"pistol": "1", &"rifle": "2", &"baton": "3", &"staff": "4"}
+const WEAPON_KEYS := {&"pistol": "1", &"rifle": "2", &"baton": "3", &"staff": "4",
+	&"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8"}
+## Sin hueco fijo: aparecen en EQUIPO solo cuando se llevan.
+const EXTRA_GUNS: Array[StringName] = [&"shotgun", &"smg", &"launcher", &"rail"]
 
 enum Zone { NEARBY, PACK, GEAR }
 
@@ -252,7 +255,7 @@ func _rebuild() -> void:
 
 	var supplies := 0
 	for id in inventory.items():
-		if not Catalog.is_equipment(id):
+		if not Catalog.is_equipment(id) and id not in EXTRA_GUNS:
 			_row(Zone.PACK, id, inventory.count(id))
 			supplies += 1
 	if supplies == 0:
@@ -266,6 +269,9 @@ func _rebuild() -> void:
 			_row(Zone.GEAR, id, inventory.count(id), null, tag, slot[1])
 		else:
 			_empty(Zone.GEAR, "%s · vacío" % slot[1])
+	for id in EXTRA_GUNS:
+		if inventory.has(id):
+			_row(Zone.GEAR, id, 1, null, "elegida" if id == chosen else WEAPON_KEYS[id], "Arma extra")
 
 
 func _row(zone: Zone, id: StringName, amount: int, item: Node = null, tag := "", caption := "") -> void:

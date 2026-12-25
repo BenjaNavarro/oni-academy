@@ -4,7 +4,7 @@ extends Node3D
 static var _sounds := {}
 
 
-func play_shot(from: Vector3, to: Vector3, contact: bool, rifle: bool) -> void:
+func play_shot(from: Vector3, to: Vector3, contact: bool, rifle: bool, quiet := false) -> void:
 	top_level = true
 	global_transform = Transform3D(Basis.IDENTITY, from)
 	var length := from.distance_to(to)
@@ -30,7 +30,8 @@ func play_shot(from: Vector3, to: Vector3, contact: bool, rifle: bool) -> void:
 	audio.stream = _sounds[rifle]
 	audio.volume_db = -9.0
 	add_child(audio)
-	audio.play()
+	if not quiet:
+		audio.play()
 	var tween := create_tween()
 	tween.tween_property(light, "light_energy", 0.0, 0.033)
 	tween.tween_callback(hide)

@@ -5,6 +5,7 @@ extends SkeletonModifier3D
 const ArmIK = preload("res://scripts/player/animation/arm_ik.gd")
 const RodPose = preload("res://scripts/player/animation/rod_pose.gd")
 const Model = preload("res://scripts/player/weapons/weapon_model.gd")
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 
@@ -43,6 +44,12 @@ var draw := 1.0
 ## Callable(id) -> Transform3D o null: el sitio del arma sobre el cuerpo, en ejes
 ## del personaje (ver body_gear.gd). Sin él, el arma aparece directamente en la mano.
 var mount_of := Callable()
+## Callable() -> [Transform3D del escudo en ejes del personaje, cuánto está levantado],
+## o null sin escudo en la mano. La pistola se aparta para asomar junto a su canto.
+var shield_of := Callable()
+## Media anchura del escudo, y holgura (m) para la mano y el arma junto al canto.
+const SHIELD_HALF_WIDTH := 0.26
+const SHIELD_GAP := 0.07
 ## Primer tramo de `draw`: la mano va hasta el arma. En el resto, la lleva.
 const REACH_PART := 0.35
 ## La segunda mano se suma al final del gesto.
@@ -109,7 +116,7 @@ func gripping() -> bool:
 ## Transformación del arma (local al personaje) si la mano principal la sostiene
 ## tal como queda la muñeca, con los mismos ejes que usa el IK.
 func _in_hand() -> Transform3D:
-	var gun := weapon in [&"pistol", &"rifle"]
+	var gun := Guns.is_gun(weapon)
 	var main := 1 if side > 0 else 0
 	var hand := _rig.get_bone_global_pose(_hands[main])
 	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
@@ -131,7 +138,7 @@ func chest() -> Vector3:
 
 
 func firearm_grip() -> Transform3D:
-	var rifle := weapon == &"rifle"
+	var rifle := Guns.is_long(weapon)
 	var pivot := chest()
 	var pitch := clampf(atan2(aim_point.y - pivot.y, -aim_point.z), -1.2, 1.2)
 	var lift := Basis(Vector3.RIGHT, pitch)
@@ -144,6 +151,7 @@ func firearm_grip() -> Transform3D:
 	offset.z += recoil * (0.063 if rifle else 0.04) + 0.09 * reload_blend
 	offset.y -= 0.11 * reload_blend
 	var center := pivot + lift * offset
+	center.x = _beside_shield(center.x)
 	var bore := center + lift.y * Model.BORE
 	var direction := bore.direction_to(aim_point)
 	var orientation := Basis.looking_at(direction, Vector3.UP) if direction.z < -0.01 else lift
@@ -152,6 +160,18 @@ func firearm_grip() -> Transform3D:
 	if lying != &"":
 		return _above_floor(_fit(_above_floor(Transform3D(orientation, center))))
 	return _fit(Transform3D(orientation, center))
+
+
+## Lleva `x` hacia el lado del arma lo que haga falta para librar el escudo levantado.
+func _beside_shield(x: float) -> float:
+	var shield: Variant = shield_of.call() if shield_of.is_valid() else null
+	if shield == null:
+		return x
+	var placed: Transform3D = shield[0]
+	var edge := -INF
+	for way in [-1.0, 1.0]:
+		edge = maxf(edge, (placed * Vector3(way * SHIELD_HALF_WIDTH, 0.0, -0.07)).x * side)
+	return lerpf(x, maxf(x * side, edge + SHIELD_GAP) * side, shield[1])
 
 
 ## Al mirar hacia abajo, levantar el arma entera en vez de hundirla en el suelo.
@@ -165,7 +185,7 @@ func _above_floor(grip: Transform3D) -> Transform3D:
 
 func set_lying(clip: StringName, delta: float) -> void:
 	if clip != &"" and LYING_OFFSETS.has(clip):
-		var target: Vector3 = LYING_OFFSETS[clip][1 if weapon == &"rifle" else 0]
+		var target: Vector3 = LYING_OFFSETS[clip][1 if Guns.is_long(weapon) else 0]
 		_lying_offset = target if lying == &"" else _lying_offset.lerp(target, 1.0 - exp(-LYING_RESPONSE * delta))
 	lying = clip
 
@@ -330,7 +350,7 @@ func _wrist(main: bool) -> Vector3:
 	if weapon == &"pistol" and not main:
 		# Agarre a dos manos: la segunda mano envuelve la empuñadura por debajo.
 		return Vector3(-side * 0.040, -0.045, 0.070)
-	if weapon in [&"pistol", &"rifle"]:
+	if Guns.is_gun(weapon):
 		return Vector3(side * 0.033, -0.008, 0.077) if main else Vector3(-side * 0.017, -0.028, -Model.SUPPORT + 0.068)
 	var hand_side := side if main else -side
 	var wrist := Vector3(hand_side * 0.032, 0.074, 0.0 if main else -Model.SUPPORT)
@@ -357,7 +377,7 @@ func _fit(grip: Transform3D) -> Transform3D:
 
 
 func _process_modification_with_delta(delta: float) -> void:
-	var gun := weapon in [&"pistol", &"rifle"]
+	var gun := Guns.is_gun(weapon)
 	loose = move_toward(loose, 1.0 if loose_target else 0.0, delta / LOOSE_BLEND_TIME)
 	var grip: Transform3D
 	if gun:

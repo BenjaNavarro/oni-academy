@@ -34,6 +34,12 @@ const ITEMS := {
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
 	&"baton": {"name": "Vara corta", "weight": 0.6, "balance": 0.32, "kind": Kind.WEAPON, "stack": 1},
 	&"staff": {"name": "Vara larga", "weight": 1.8, "balance": 0.60, "kind": Kind.WEAPON, "stack": 1},
+	# Solo en la arena de armas.
+	&"shotgun": {"name": "Escopeta", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
+	&"smg": {"name": "Subfusil", "weight": 2.5, "kind": Kind.WEAPON, "stack": 1},
+	&"launcher": {"name": "Lanzacohetes", "weight": 7.0, "kind": Kind.WEAPON, "stack": 1},
+	&"rail": {"name": "Riel", "weight": 4.5, "kind": Kind.WEAPON, "stack": 1},
+	&"grenade": {"name": "Granada", "weight": 0.4, "kind": Kind.SUPPLY, "stack": 6},
 	# Va en la mano secundaria (ver off_hand.gd).
 	&"shield": {"name": "Escudo", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
 	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},

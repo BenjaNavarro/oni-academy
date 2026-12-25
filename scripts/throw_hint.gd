@@ -167,7 +167,8 @@ func _draw_label(label: String, font: Font, ink: Color, accent: Color) -> void:
 
 
 const OffHand = preload("res://scripts/player/off_hand.gd")
-const WEAPON_NAMES := {&"unarmed": "Mano libre", &"pistol": "Pistola", &"rifle": "Rifle", &"baton": "Vara corta", &"staff": "Vara larga"}
+const WEAPON_NAMES := {&"unarmed": "Mano libre", &"pistol": "Pistola", &"rifle": "Rifle", &"baton": "Vara corta", &"staff": "Vara larga",
+	&"shotgun": "Escopeta", &"smg": "Subfusil", &"launcher": "Lanzacohetes", &"rail": "Riel"}
 
 
 ## Qué lleva cada mano, abajo a la derecha. La rueda cambia la secundaria (arriba) o la principal (abajo).
@@ -180,10 +181,10 @@ func _draw_hands() -> void:
 	var hand = player._off_hand
 	var main: StringName = player._main_hand()
 	var main_text: String = WEAPON_NAMES.get(main, str(main))
+	if main in weapons.GUNS:
+		main_text += "  %d/%d" % [weapons.ammo[main], weapons.magazine(main)]
 	if OffHand.two_handed(main):
 		main_text += " (dos manos)"
-	elif main in weapons.GUNS:
-		main_text += "  %d/%d" % [weapons.ammo[main], weapons.GUNS[main].capacity]
 	var off_text: String = OffHand.NAMES.get(hand.item, str(hand.item))
 	if OffHand.two_handed(main):
 		off_text = "—"
@@ -191,7 +192,7 @@ func _draw_hands() -> void:
 		off_text += "  %d/%d" % [hand.ammo, OffHand.GUN.capacity]
 		if hand.reload_left > 0.0:
 			off_text += "  recargando"
-	elif hand.item in [&"medkit", &"bandage"]:
+	elif hand.item in [&"medkit", &"bandage", &"grenade"]:
 		off_text += "  ×%d" % player.inventory.count(hand.item)
 	elif hand.item == OffHand.TELEKINESIS and player._tk.held:
 		off_text += "  · sosteniendo"

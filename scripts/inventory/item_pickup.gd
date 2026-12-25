@@ -5,6 +5,7 @@ extends RigidBody3D
 
 const Catalog = preload("res://scripts/inventory/item_catalog.gd")
 const Models = preload("res://scripts/inventory/item_models.gd")
+const ThrownImpact = preload("res://scripts/inventory/thrown_impact.gd")
 const PICKUP := &"pickup"
 ## Grupo de los objetos de inventario sueltos, para el menú.
 const ITEMS := &"inventory_items"
@@ -79,6 +80,8 @@ func launch(thrower: PhysicsBody3D, velocity: Vector3, spin: Vector3, grace := 0
 	linear_velocity = velocity
 	angular_velocity = spin
 	add_collision_exception_with(thrower)
+	if thrower is CharacterBody3D:
+		ThrownImpact.arm(self, thrower)
 	get_tree().create_timer(grace, false, true).timeout.connect(func() -> void:
 		if is_instance_valid(thrower) and is_instance_valid(self):
 			remove_collision_exception_with(thrower))
@@ -94,5 +97,6 @@ func _on_body_entered(body: Node) -> void:
 		_armed = false
 		return
 	_armed = false
-	if body.has_method(&"take_damage"):
+	# Los personajes los cuenta thrown_impact.gd, que también tambalea y anota.
+	if body.has_method(&"take_damage") and not body.has_method(&"receive_thrown"):
 		body.take_damage(mass * speed * IMPACT_TRAUMA)

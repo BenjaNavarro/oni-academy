@@ -724,7 +724,9 @@ func _maneuvers() -> void:
 		await frames(40)
 		key(KEY_SHIFT, false)
 		tap(KEY_C)
-		await _follow("Slide %d" % slot, func(): return player.is_sliding and w.pose.loose >= 1.0, 40)
+		# El arma de fuego sigue empuñada para disparar; la vara acompaña a la mano.
+		var held: float = 0.0 if slot == KEY_2 else 1.0
+		await _follow("Slide %d" % slot, func(): return player.is_sliding and is_equal_approx(w.pose.loose, held), 40)
 		key(KEY_W, false)
 		await frames(80)
 		check(w.equipped != &"unarmed" and w.pose.gripping(), "Tras el slide vuelve el agarre %d" % slot)

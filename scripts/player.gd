@@ -35,6 +35,9 @@ const Inventory = preload("res://scripts/inventory/inventory.gd")
 var inventory := Inventory.new()
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
+const ThrownImpact = preload("res://scripts/inventory/thrown_impact.gd")
+const Grenade = preload("res://scripts/player/weapons/grenade.gd")
+const ItemModels = preload("res://scripts/inventory/item_models.gd")
 ## Empujar cuerpos pesados, como el contenedor con ruedas (grupo "pushable").
 const PushAction = preload("res://scripts/player/push_action.gd")
 var _push := PushAction.new()
@@ -56,14 +59,17 @@ signal stumbled(speed: float)
 ## Mano secundaria (rueda hacia arriba la cambia, F la usa) y su pose.
 const OffHand = preload("res://scripts/player/off_hand.gd")
 const MeleeAudio = preload("res://scripts/player/melee/melee_audio.gd")
-## Distancia (m) del cuerpo a la cara del escudo levantado.
-const SHIELD_STANDOFF := 0.3
 var _off_hand := OffHand.new()
 var _off_hand_pose := preload("res://scripts/player/animation/off_hand_pose.gd").new()
 ## Una sola E para la escalera, los bordes, las cajas y las vallas.
 var _climb_requested := false
 ## F con la pistola secundaria o la habilidad: se resuelve en el paso de física.
 var _off_hand_shot := false
+## Granada pedida: sale en el paso de física.
+var _grenade_requested := false
+var _grenade_wait := 0.0
+## Segundos entre granada y granada.
+const GRENADE_INTERVAL := 0.9
 var _cast_requested := false
 ## Telequinesis: el objeto que flota delante del personaje.
 const Telekinesis = preload("res://scripts/player/telekinesis.gd")
@@ -162,6 +168,8 @@ var _directional_speed := false
 ## Espacio tumbado: se levanta de un salto, más rápido que con Z. Cuesta lo mismo que un salto.
 @export_range(0.2, 1.5, 0.05, "suffix:s") var prone_spring_up_duration := 0.5
 @export var mouse_sensitivity: float = 0.002
+## Parte de la velocidad al andar y correr que se conserva mientras se recarga.
+@export_range(0.3, 1.0, 0.05) var reload_speed_factor := 0.7
 
 @export_group("Agarre y lanzamiento")
 ## Distancia horizontal máxima al objeto para recogerlo con la mano.
@@ -994,6 +1002,8 @@ func _press_function() -> void:
 				_melee.press(&"shield_bash", movement_input.get_move_vector(), _melee_running())
 		&"pistol":
 			_off_hand_shot = true
+		&"grenade":
+			_grenade_requested = true
 		&"medkit", &"bandage":
 			if _off_hand_usable():
 				_off_hand.start_use()
@@ -1065,7 +1075,8 @@ func toggle_shield() -> void:
 
 
 func _off_hand_usable() -> bool:
-	return _can_handle_weapons() and not inventory_open and not _push.active
+	return (_can_handle_weapons() or (_off_hand.item in [&"pistol", &"grenade"] and _can_shoot_sliding())) \
+		and not inventory_open and not _push.active
 
 
 func _update_off_hand(delta: float) -> void:
@@ -1086,6 +1097,7 @@ func _update_off_hand(delta: float) -> void:
 	else:
 		aim = to_local(_weapons.sight_point())
 	_off_hand_pose.aim_point = aim
+	_off_hand_pose.gun_beside = _weapons.equipped in _weapons.GUNS
 	_off_hand_pose.side = -_melee.lead_side
 	_off_hand_pose.allowed = usable or _off_hand.cast_left > 0.0 or _tk.held != null
 	_melee.shield = has_shield()
@@ -1097,6 +1109,11 @@ func _update_off_hand(delta: float) -> void:
 		_off_hand_pose.allowed = false
 	_off_hand_pose.show_item = not inventory_open and not held_object and not is_on_ladder
 	_weapons.pose.support_free = _off_hand.hand_free and not held_object
+	_grenade_wait = maxf(0.0, _grenade_wait - delta)
+	if _grenade_requested:
+		_grenade_requested = false
+		if usable and _off_hand.item == &"grenade" and throw_grenade():
+			_off_hand.start_throw()
 	if _off_hand_shot:
 		_off_hand_shot = false
 		if usable and _off_hand.shoot():
@@ -1104,6 +1121,43 @@ func _update_off_hand(delta: float) -> void:
 			var chest := to_global(_weapons.pose.chest())
 			_weapons.fire_line(muzzle, chest, to_global(aim), OffHand.GUN)
 
+
+## Lanza una granada hacia donde mira la cámara. El jugador la lleva en la mano
+## secundaria y la lanza con F; los bots la lanzan sin cambiar de arma.
+func throw_grenade() -> bool:
+	if _grenade_wait > 0.0 or inventory_open or held_object or _push.active \
+			or not (_can_handle_weapons(true) or _can_shoot_sliding()) or inventory.remove(&"grenade") == 0:
+		return false
+	_grenade_wait = GRENADE_INTERVAL
+	var chest := to_global(_weapons.pose.chest())
+	var side := -_melee.lead_side
+	var from := chest - global_basis.z.normalized() * 0.45 + global_basis.x.normalized() * 0.25 * side
+	var mask: int = (collision_mask & ~preload("res://scripts/stairs.gd").RAMP_LAYER) | 2
+	# Pegado a una pared, sale desde el pecho.
+	var query := PhysicsRayQueryParameters3D.create(chest, from, 1, [get_rid()])
+	if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		from = chest
+	var grenade := Grenade.new()
+	get_parent().add_child(grenade)
+	grenade.toss(self, from, _weapons.sight_point(), mask, _weapons.shot_landed.emit)
+	return true
+
+## Golpe de algo lanzado, de `mass` kg a `speed` m/s hacia `direction`.
+func receive_thrown(direction: Vector3, mass: float, speed: float) -> void:
+	last_headshot = false
+	if vitality.is_dead():
+		return
+	var momentum := mass * speed
+	take_damage(clampf(6.0 + momentum * 1.3, 0.0, 45.0))
+	if vitality.is_dead() or is_knocked_down:
+		return
+	_melee.react(direction, momentum * 0.1, 1)
+	posture.lose(momentum * 2.0, posture_recovery_delay)
+	# Lo pesado ya empuja por sí solo (loose_impact.gd).
+	if mass < 5.0:
+		lose_balance(momentum * 2.5)
+		if balance.is_broken:
+			knock_down(direction * minf(momentum * 0.3, 5.0))
 
 ## Aplica un consumible terminado y lo quita del inventario.
 func _consume(id: StringName) -> void:
@@ -1137,7 +1191,11 @@ func _throw_telekinesis() -> void:
 	var end := from - player_camera.global_basis.z * 60.0
 	var query := PhysicsRayQueryParameters3D.create(from, end, collision_mask | 2, [get_rid(), _tk.held.get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	var item: RigidBody3D = _tk.held
 	_tk.throw(hit.get("position", end))
+	# Un cuerpo lanzado ya derriba por sí solo (loose_impact.gd).
+	if not item.collision_layer & preload("res://scripts/ragdoll/ragdoll_controller.gd").RAGDOLL_LAYER:
+		ThrownImpact.arm(item, self)
 	_off_hand.start_cast()
 
 
@@ -1182,17 +1240,25 @@ func chosen_weapon() -> StringName:
 func _can_melee() -> bool:
 	return is_on_floor() and _hands_free()
 
-func _hands_free(keep_defense := false, lying_down := false) -> bool:
+func _hands_free(keep_defense := false, lying_down := false, sliding := false) -> bool:
 	if is_knocked_down or is_getting_up or is_stumbling or held_object or not vitality.is_conscious() or is_exposed:
 		return false
 	if is_dashing and not (keep_defense and _dash.stepping):
 		return false
-	return not ((is_prone and not lying_down) or is_rising_from_prone or is_diving or is_sliding or is_rolling or is_air_flipping
+	return not ((is_prone and not lying_down) or is_rising_from_prone or is_diving or (is_sliding and not sliding) or is_rolling or is_air_flipping
 		or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running or is_on_ladder)
 
 ## Tumbado se usan las armas a distancia y la mano secundaria, no los golpes.
 func _can_use_lying() -> bool:
 	return is_prone and is_on_floor() and _prone_transition_left <= 0.0 and _hands_free(false, true)
+
+## Deslizándose se puede disparar, pero no golpear.
+func _can_shoot_sliding() -> bool:
+	return is_sliding and _hands_free(true, false, true)
+
+## Con cualquiera de las dos manos.
+func is_reloading() -> bool:
+	return _weapons.reload_left > 0.0 or _off_hand.reload_left > 0.0
 
 ## Las manos pueden manejar armas: de pie, agachado o tumbado.
 func _can_handle_weapons(keep_defense := false) -> bool:
@@ -1287,12 +1353,25 @@ func _reel(toward: Vector3, speed: float) -> void:
 const SHOT_BALANCE := 2.0
 const SHOT_POSTURE := 3.0
 
+## Punto débil: centro de la cabeza sobre su hueso, radio y cuánto más duele ahí.
+const HEAD_LIFT := 0.09
+const HEAD_RADIUS := 0.15
+const HEAD_MULTIPLIER := 2.0
+
+## Si la última bala recibida dio en la cabeza.
+var last_headshot := false
+
 ## Devuelve el punto donde el escudo detuvo la bala, o null si llegó al cuerpo.
 func receive_shot(direction: Vector3, point: Vector3, wound: float, impulse: float) -> Variant:
-	if not is_knocked_down and _melee.block_shot(direction, to_local(point).y, impulse):
+	last_headshot = false
+	var cover: Variant = _shield_cover(direction, point)
+	if cover != null and _melee.stop_shot(direction, impulse):
 		MeleeAudio.shield(self)
-		return point - direction * SHIELD_STANDOFF * global_basis.y.length()
-	take_damage(0.0, wound)
+		return cover
+	last_headshot = _hits_head(direction, point)
+	if last_headshot:
+		wound *= HEAD_MULTIPLIER
+	take_damage(0.0, absorb_damage(wound))
 	if vitality.is_dead() or is_knocked_down:
 		return null
 	var side := 1 if to_local(point).x > 0.0 else -1
@@ -1303,6 +1382,64 @@ func receive_shot(direction: Vector3, point: Vector3, wound: float, impulse: flo
 	if balance.is_broken:
 		knock_down(direction * impulse)
 	return null
+
+## Punto donde el escudo, en la mano o a la espalda, se cruza en la trayectoria antes
+## que el cuerpo; null si la bala lo libra.
+func _shield_cover(direction: Vector3, point: Vector3) -> Variant:
+	if is_knocked_down:
+		return null
+	var shield: Node3D = null
+	if has_shield() and _off_hand_pose.model.visible:
+		shield = _off_hand_pose.model
+	elif _gear.pieces.has(&"shield") and (_gear.pieces[&"shield"] as Node3D).visible:
+		shield = _gear.pieces[&"shield"]
+	if shield == null:
+		return null
+	var hit: Variant = ItemModels.shield_crossing(shield.global_transform,
+		point - direction * 1.2, point + direction * 0.4)
+	# Solo si está del lado por el que llega: si no, la bala ya atravesó el cuerpo.
+	if hit == null or ((hit as Vector3) - global_position).slide(Vector3.UP).dot(direction) > 0.0:
+		return null
+	return hit
+
+
+## Si la trayectoria pasa por la cabeza.
+func _hits_head(direction: Vector3, point: Vector3) -> bool:
+	var head := head_position()
+	var closest := Geometry3D.get_closest_point_to_segment(head, point - direction * 0.2, point + direction * 0.45)
+	return closest.distance_to(head) <= HEAD_RADIUS * global_basis.y.length()
+
+
+func head_position() -> Vector3:
+	var rig: Skeleton3D = $visuals/mixamo_base/Armature/Skeleton3D
+	var bone := rig.global_transform * rig.get_bone_global_pose(rig.find_bone("mixamorig_Head"))
+	return bone.origin + bone.basis.y.normalized() * HEAD_LIFT * global_basis.y.length()
+
+
+## Blindaje: puntos que quedan y parte del daño de balas y explosiones que detiene.
+var armor := 0.0
+var armor_absorb := 0.0
+
+## Devuelve el daño que atraviesa el blindaje, y lo gasta con lo que detiene.
+func absorb_damage(damage: float) -> float:
+	var stopped := minf(damage * armor_absorb, armor)
+	armor -= stopped
+	if armor <= 0.0:
+		armor_absorb = 0.0
+	return damage - stopped
+
+## Explosión: hiere y, si es fuerte, derriba hacia `direction`.
+func receive_blast(direction: Vector3, damage: float, impulse: float) -> void:
+	last_headshot = false
+	if vitality.is_dead():
+		return
+	take_damage(0.0, absorb_damage(damage))
+	if vitality.is_dead() or is_knocked_down:
+		return
+	lose_balance(impulse * SHOT_BALANCE)
+	posture.lose(impulse * SHOT_POSTURE, posture_recovery_delay)
+	if impulse > 4.0 or balance.is_broken:
+		knock_down(direction * impulse)
 
 ## Daño recibido: trauma (golpes), heridas persistentes y sangrado por segundo.
 func take_damage(trauma_amount: float, wound_amount := 0.0, bleed_rate := 0.0) -> void:
@@ -1370,6 +1507,10 @@ func _ready():
 	_push_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
 	_off_hand_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _off_hand)
 	_off_hand_pose.melee = _melee
+	_weapons.pose.shield_of = func() -> Variant:
+		if not has_shield() or not _off_hand_pose.model.visible or _off_hand_pose.shield_raise <= 0.0:
+			return null
+		return [_off_hand_pose.model.transform, smoothstep(0.0, 1.0, _off_hand_pose.shield_raise)]
 	_gear.off_held = func() -> StringName: return _off_hand.item if _off_hand_pose.model.visible else &""
 	_carry.stow = _stow_item
 	posture.posture_broken.connect(_dive.cancel_tackle)
@@ -1546,7 +1687,9 @@ func respawn(at: Vector3, yaw: float) -> void:
 	stamina = max_stamina
 	concentration = max_concentration
 	for gun in _weapons.GUNS:
-		_weapons.ammo[gun] = _weapons.GUNS[gun].capacity
+		_weapons.ammo[gun] = _weapons.magazine(gun)
+	armor = 0.0
+	armor_absorb = 0.0
 	if _weapons.owns(_knockdown_weapon):
 		_weapons.select(_knockdown_weapon)
 	_knockdown_weapon = &"unarmed"
@@ -1895,7 +2038,8 @@ func _on_action_pressed(action: StringName) -> void:
 	# La vara lee Shift al pulsar, incluso al arrancar o retomar un amague.
 	# La velocidad de marcha todavía puede estar limitada por el golpe anterior.
 	var sprint_attack := action == &"attack" and not is_crouching and not is_charging and _sprint_requested()
-	var weapon_ready := _can_handle_weapons(action == &"block-aim")
+	var weapon_ready := _can_handle_weapons(action == &"block-aim") \
+		or (_weapons.equipped in _weapons.GUNS and _can_shoot_sliding())
 	# Con arma de fuego y escudo, el clic derecho apunta y cubre a la vez.
 	if action == &"block-aim" and has_shield() and _weapons.equipped in _weapons.GUNS:
 		_melee.press(action, movement_input.get_move_vector(), false)
@@ -2476,7 +2620,7 @@ func trip(motion: Vector3, height := 0.2) -> void:
 			return
 	var amount := inverse_lerp(trip_min_speed, trip_fall_speed, speed)
 	_stumble.start(toward, speed * Stumble.SPEED_KEPT, speed_base, amount, stumble_duration * lerpf(0.8, 1.15, clampf(amount, 0.0, 1.0)))
-	_interrupt_for_stumble(true)
+	_interrupt_for_stumble(false)
 	velocity = toward * _stumble.speed()
 	# Un brinco justo para que el cuerpo pase por encima de lo que lo enganchó.
 	velocity.y = sqrt(2.0 * get_gravity().length() * (height + 0.07) * global_basis.y.length())
@@ -3024,6 +3168,8 @@ func handle_movement_logic(delta):
 			current_speed *= _direction_speed_factor(input_dir)
 		current_speed *= _slope_speed_multiplier()
 	current_speed *= load_effect(ItemCatalog.Effect.SPEED)
+	if is_reloading():
+		current_speed *= reload_speed_factor
 	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * maxf(_weapons.pose.aim, _carry.aim_blend))
 	if not is_on_floor() and _sprint_requested() and not (is_crouching or is_prone or guarding):
 		# Saltar corriendo conserva la carrera. En el aire no se gana velocidad.
@@ -3553,7 +3699,8 @@ func update_animation_parameters(delta: float):
 	_weapons.pose.set_lying(lying, delta)
 	_off_hand_pose.lying = lying
 	_weapons.crawling = _is_crawling()
-	_weapons.tick(delta, _can_handle_weapons(true), orbit_camera_active, is_on_ladder)
+	_weapons.tick(delta, _can_handle_weapons(true) or (_weapons.equipped in _weapons.GUNS and _can_shoot_sliding()),
+		orbit_camera_active, is_on_ladder)
 	if _carry.update_aim(delta):
 		_weapons.zoom(maxf(_weapons.pose.aim, _carry.aim_blend))
 	_update_off_hand(delta)

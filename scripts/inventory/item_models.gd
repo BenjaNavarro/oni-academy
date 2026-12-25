@@ -22,7 +22,7 @@ static var _materials := {}
 
 static func build(id: StringName) -> Node3D:
 	match id:
-		&"pistol", &"rifle", &"baton", &"staff":
+		&"pistol", &"rifle", &"baton", &"staff", &"shotgun", &"smg", &"launcher", &"rail":
 			var model := WeaponModel.new()
 			model.build(id)
 			return model
@@ -42,6 +42,12 @@ static func build(id: StringName) -> Node3D:
 			box(kit, Vector3(0.035, 0.012, 0.12), GAUZE, Vector3(0, 0.051, 0))
 			box(kit, Vector3(0.08, 0.02, 0.02), AMMO_DARK, Vector3(0, 0.06, -0.07))
 			return kit
+		&"grenade":
+			var bomb := Node3D.new()
+			tube(bomb, 0.055, 0.1, Color("3f5a34"), Vector3.ZERO, Vector3.UP)
+			tube(bomb, 0.03, 0.04, WeaponModel.BRASS, Vector3(0, 0.068, 0), Vector3.UP)
+			box(bomb, Vector3(0.016, 0.09, 0.02), STEEL_DARK, Vector3(0.05, 0.04, 0))
+			return bomb
 		&"sandbag":
 			var sack := Node3D.new()
 			box(sack, Vector3(0.42, 0.16, 0.28), Color("b79c6a"), Vector3.ZERO)
@@ -62,12 +68,34 @@ static func build(id: StringName) -> Node3D:
 
 ## Escudo de acero. Origen en la empuñadura, +Y hacia arriba y -Z hacia fuera (el
 ## frente). Ancho 0,52 m y alto 0,90 m, con la punta abajo.
+## Silueta del escudo: [ancho, alto, centro vertical] de cada franja, de arriba abajo.
+const SHIELD_ROWS := [[0.42, 0.07, 0.425], [0.52, 0.47, 0.155], [0.46, 0.09, -0.125],
+	[0.36, 0.08, -0.21], [0.24, 0.08, -0.29], [0.12, 0.08, -0.37]]
+## Plano de la plancha, en el eje Z del modelo.
+const SHIELD_PLATE := -0.07
+
+
+## Punto donde el tramo `from`-`to` atraviesa la plancha del escudo colocado en
+## `placed`, o null si pasa por fuera de su silueta.
+static func shield_crossing(placed: Transform3D, from: Vector3, to: Vector3) -> Variant:
+	var to_model := placed.affine_inverse()
+	var a: Vector3 = to_model * from
+	var b: Vector3 = to_model * to
+	if is_equal_approx(a.z, b.z):
+		return null
+	var t := (SHIELD_PLATE - a.z) / (b.z - a.z)
+	if t < 0.0 or t > 1.0:
+		return null
+	var at := a.lerp(b, t)
+	for row in SHIELD_ROWS:
+		if absf(at.x) <= row[0] * 0.5 and absf(at.y - row[2]) <= row[1] * 0.5:
+			return placed * at
+	return null
+
+
 static func shield() -> Node3D:
 	var model := Node3D.new()
-	# [ancho, alto, centro vertical] de cada franja, de arriba abajo.
-	var rows := [[0.42, 0.07, 0.425], [0.52, 0.47, 0.155], [0.46, 0.09, -0.125],
-		[0.36, 0.08, -0.21], [0.24, 0.08, -0.29], [0.12, 0.08, -0.37]]
-	for row in rows:
+	for row in SHIELD_ROWS:
 		box(model, Vector3(row[0], row[1], 0.032), STEEL_BLUE, Vector3(0, row[2], -0.07))
 		# Cantos de latón a los lados de cada franja.
 		for side in [-1.0, 1.0]:

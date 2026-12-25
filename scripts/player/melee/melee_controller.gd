@@ -63,9 +63,6 @@ const SHIELD_RECOIL := 0.26
 ## Bala detenida: estamina y postura por punto de impulso del arma.
 const SHIELD_SHOT_STAMINA := 2.2
 const SHIELD_SHOT_POSTURE := 1.5
-## Altura (m) del borde inferior del escudo sobre los pies, de pie y agachado.
-const SHIELD_BOTTOM := 0.66
-const SHIELD_BOTTOM_LOW := 0.14
 ## Fracción de la velocidad permitida mientras se combate.
 const SPEED_GUARD := 0.55
 const SPEED_WINDUP := 0.78
@@ -664,14 +661,12 @@ func _block_with_shield(hit: Hit) -> int:
 	return Guard.Result.BLOCKED
 
 
-## Una bala que llega de frente contra el escudo levantado. `direction` es la de vuelo y
-## `height`, la del impacto sobre los pies. Devuelve verdadero si el escudo la detiene.
-func block_shot(direction: Vector3, height: float, impulse: float) -> bool:
-	if not shield or not guard.active or height < (SHIELD_BOTTOM_LOW if guard.low else SHIELD_BOTTOM):
-		return false
-	var toward := Vector3(-direction.x, 0.0, -direction.z)
-	if toward.length_squared() < 0.0001 or not guard.covers(_forward(), toward.normalized()):
-		return false
+## Una bala que da en la plancha del escudo (lo que tapa lo decide la geometría, ver
+## player.gd). Levantado, detenerla cuesta estamina y postura; sin ellas, la guardia
+## se rompe y la bala pasa. Caído o a la espalda, la para sin más.
+func stop_shot(direction: Vector3, impulse: float) -> bool:
+	if not shield or not guard.active:
+		return true
 	if not _ctx.spend_stamina.call(impulse * SHIELD_SHOT_STAMINA, &"melee_block"):
 		guard.break_guard()
 		return false

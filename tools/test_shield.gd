@@ -185,6 +185,15 @@ func _pistol_and_shield() -> void:
 	_guard_button(true)
 	await frames(20)
 	check(player._melee.guard.active and player._weapons.pose.aim > 0.9, "El clic derecho apunta y cubre")
+	for pitch in [-0.6, 0.0, 0.6]:
+		player.camera_mount.rotation.x = pitch
+		await frames(30)
+		var gun: Node3D = player._weapons.pose.model
+		check(preload("res://scripts/inventory/item_models.gd").shield_crossing(player._off_hand_pose.model.global_transform,
+			gun.global_transform * Vector3(0, 0.03, 0.09), gun.global_transform * gun.muzzle) == null,
+			"La pistola no atraviesa el escudo (cámara %.1f)" % pitch)
+	player.camera_mount.rotation.x = 0.0
+	await frames(30)
 	var ammo: int = player._weapons.ammo[&"pistol"]
 	player.movement_input.emit_action(&"attack", true)
 	player.movement_input.emit_action(&"attack", false)

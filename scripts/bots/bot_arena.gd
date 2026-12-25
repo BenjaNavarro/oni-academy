@@ -138,12 +138,12 @@ func _add_bot(index: int) -> void:
 		kind = roster[index % roster.size()] if not roster.is_empty() else index % Catalog.KINDS.size() as Catalog.Kind
 	var data: Dictionary = Catalog.KINDS[kind]
 	# Sin armas todos pelean igual: se distinguen por el color.
-	var look: Dictionary = data if armed else Catalog.COLORS[index % Catalog.COLORS.size()]
+	var look: Dictionary = _look(index, data)
 	var bot: CharacterBody3D = Character.instantiate()
 	bot.name = "Bot%d" % (index + 1)
 	bot.scale = Vector3.ONE
 	bot.starting_items = data.items
-	bot.max_vitality = Catalog.LEVELS[difficulty].vitality
+	bot.max_vitality = _bot_vitality()
 	bot.get_node("camera_mount/CameraArm/Camera3D").current = false
 	var keys := BotKeys.new()
 	keys.name = "BotInput"
@@ -152,21 +152,41 @@ func _add_bot(index: int) -> void:
 	var place := _free_spawn(bot)
 	bot.position = place
 	bot.rotation.y = _yaw_to_center(place)
+	_prepare_bot(bot)
 	$Bots.add_child(bot)
 	# El teclado del jugador no debe llegar a los bots (panel F3, tecla K...).
 	bot.set_process_input(false)
 	bot.get_node("BhopDebugger").set_process_input(false)
 	paint(bot, look.color)
 	_add_fighter(bot)
-	var brain := Brain.new()
+	var brain := _make_brain()
 	brain.name = "Brain"
 	brain.setup(bot, keys, self, kind, difficulty)
-	var twins := brains.filter(func(other: Brain) -> bool: return armed and other.kind == brain.kind).size()
+	var twins := brains.filter(func(other: Brain) -> bool: return other.label.begins_with(look.name)).size()
 	brain.label = look.name if twins == 0 else "%s %d" % [look.name, twins + 1]
 	brain.color = look.color
 	bot.add_child(brain)
 	brains.append(brain)
 	brain.reset()
+
+
+# Lo que otros modos cambian de sus bots.
+func _bot_vitality() -> float:
+	return Catalog.LEVELS[difficulty].vitality
+
+
+## Antes de entrar en el árbol.
+func _prepare_bot(_bot: CharacterBody3D) -> void:
+	pass
+
+
+func _make_brain() -> Brain:
+	return Brain.new()
+
+
+## Nombre y color.
+func _look(index: int, data: Dictionary) -> Dictionary:
+	return data if armed else Catalog.COLORS[index % Catalog.COLORS.size()]
 
 
 ## Para reconocerlos de lejos.

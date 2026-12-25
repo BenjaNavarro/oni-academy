@@ -4,6 +4,7 @@ const Ball = preload("res://scenes/arena_ball.tscn")
 const BALL_LAYER := preload("res://scripts/arena_ball.gd").LAYER
 const PlayerScene = preload("res://scenes/player.tscn")
 const Bot = preload("res://tools/test_player_modules.gd").BotInput
+const Keys = preload("res://scripts/bots/bot_input.gd")
 var failures := 0
 var checks := 0
 var stage: Node3D
@@ -148,6 +149,7 @@ func _run() -> void:
 	await _test_pickup()
 	await _test_ledge()
 	await _test_lifecycle()
+	await _test_jump_over()
 	await _test_turns()
 	await _test_gestures()
 	stage.free()
@@ -568,6 +570,44 @@ func _test_ledge() -> void:
 	tap(KEY_E)
 	await frames(2)
 	check(player.is_ledge_climbing, "Puede subir después de soltar el balón")
+
+
+## Saltar un obstáculo, incluso apretándose contra él, no suelta lo que se lleva.
+func _test_jump_over() -> void:
+	for height in [0.3, 0.9]:
+		for running in [false, true]:
+			fixture()
+			box(Vector3(0, height * 0.5, -6), Vector3(8, height, 0.4))
+			# Otro jugador, con entrada de bot puesta antes de prepararse.
+			player.free()
+			player = PlayerScene.instantiate()
+			player.scale = Vector3.ONE
+			var keys := Keys.new()
+			player.add_child(keys)
+			player.movement_input = keys
+			stage.add_child(player)
+			var item := preload("res://scenes/purple_physics_box.tscn").instantiate() as RigidBody3D
+			item.position = Vector3(0, 0.4, -0.9)
+			stage.add_child(item)
+			await frames(10)
+			keys.tap(&"function")
+			await frames(60)
+			check(player.held_object == item, "Lleva la caja antes de saltar")
+			keys.move = Vector2.UP
+			keys.set_held(&"sprint", running)
+			var press := -1
+			for i in 400:
+				var z: float = player.global_position.z
+				if press < 0 and player.is_on_floor() and z < -4.5 and z > -6.0:
+					press = i
+					keys.set_held(&"jump", true)
+				if press >= 0 and i - press >= 45:
+					keys.set_held(&"jump", false)
+					if i - press > 90:
+						press = -1
+				await physics_frame
+			check(player.held_object == item, "Conserva la caja al saltar %.1f m%s" % [height, " corriendo" if running else ""])
+			check(item.collision_mask & 1, "Y la caja vuelve a chocar con el escenario")
 
 
 func _test_lifecycle() -> void:

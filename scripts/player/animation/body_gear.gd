@@ -22,6 +22,10 @@ const PACK_GROUND := Transform3D(Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), 
 const MOUNTS := {
 	&"backpack": [&"mixamorig_Spine2", Vector3(0.0, -0.06, 0.19), Vector3.DOWN, Vector3.BACK],
 	&"rifle": [&"mixamorig_Spine2", Vector3(0.0, -0.02, 0.31), Vector3(0.55, 1.0, 0.0), Vector3.BACK],
+	&"shotgun": [&"mixamorig_Spine2", Vector3(-0.04, -0.04, 0.34), Vector3(-0.55, 1.0, 0.0), Vector3.BACK],
+	&"smg": [&"mixamorig_Hips", Vector3(-0.22, -0.02, 0.06), Vector3(0.0, -1.0, 0.15), Vector3.LEFT],
+	&"launcher": [&"mixamorig_Spine2", Vector3(0.1, 0.02, 0.38), Vector3(0.2, 1.0, 0.0), Vector3.BACK],
+	&"rail": [&"mixamorig_Spine2", Vector3(-0.1, 0.0, 0.3), Vector3(-0.15, 1.0, 0.0), Vector3.BACK],
 	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, 1.0, 0.0), Vector3.BACK],
 	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
 	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
@@ -127,7 +131,7 @@ func _covers_back() -> bool:
 	var held: StringName = _equipped.call()
 	if _inventory.has(&"backpack") and pack_out <= 0.0:
 		return true
-	return [&"rifle", &"staff"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
+	return [&"rifle", &"staff", &"shotgun", &"launcher", &"rail"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
 
 
 ## Esquinas de lo que lleva a la espalda, en ejes del personaje.

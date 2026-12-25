@@ -22,6 +22,11 @@ const MAPS := [
 		"detail": "Por oleadas. Esquiva tackles y obstáculos hasta el torii.",
 		"scene": "res://scenes/tackle_run.tscn",
 	},
+	{
+		"name": "Arena de armas",
+		"detail": "Todos parten con pistola. Armas y blindajes en el suelo.",
+		"scene": "res://scenes/gun_arena.tscn",
+	},
 ]
 
 ## Un botón por mapa, en el orden de MAPS.

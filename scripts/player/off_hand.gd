@@ -8,10 +8,11 @@ const Inventory = preload("res://scripts/inventory/inventory.gd")
 const FREE := &"free"
 const TELEKINESIS := &"telekinesis"
 ## Orden de la rueda hacia arriba.
-const CHOICES: Array[StringName] = [FREE, &"pistol", &"shield", &"medkit", &"bandage", TELEKINESIS]
+const CHOICES: Array[StringName] = [FREE, &"pistol", &"grenade", &"shield", &"medkit", &"bandage", TELEKINESIS]
 const NAMES := {
 	FREE: "Mano libre",
 	&"pistol": "Pistola",
+	&"grenade": "Granada",
 	&"shield": "Escudo",
 	&"medkit": "Botiquín",
 	&"bandage": "Venda",
@@ -19,7 +20,7 @@ const NAMES := {
 }
 ## Armas de la mano principal según cuántas manos piden. Las versátiles van con las dos
 ## si la secundaria está libre, y con una si lleva algo.
-const TWO_HANDED: Array[StringName] = [&"rifle", &"staff"]
+const TWO_HANDED: Array[StringName] = [&"rifle", &"staff", &"shotgun", &"smg", &"launcher", &"rail"]
 const VERSATILE: Array[StringName] = [&"pistol"]
 
 ## Uso de consumibles: duración del gesto (s) y efecto.
@@ -100,7 +101,10 @@ func choose(id: StringName) -> void:
 ## Si ya no tiene lo que llevaba en la mano (se acabó, se soltó), queda libre.
 func validate(main: StringName, inventory: Inventory) -> void:
 	if not available(item, main, inventory):
+		# El gesto de lanzar la última se termina de ver.
+		var cast := cast_left
 		choose(FREE)
+		cast_left = cast
 
 
 ## Empieza a usar el consumible. Devuelve false si no hay nada que usar.
@@ -160,6 +164,11 @@ func shoot() -> bool:
 func reload() -> void:
 	if item == &"pistol" and reload_left <= 0.0 and ammo < GUN.capacity:
 		reload_left = GUN.reload
+
+
+## Gesto de lanzar una granada.
+func start_throw() -> void:
+	cast_left = CAST_TIME
 
 
 ## Gesto de lanzar con telequinesis.
