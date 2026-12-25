@@ -28,6 +28,9 @@ class_name CharacterProfile
 # Postura
 @export var max_posture: float = 100.0
 
+# Equilibrio
+@export var max_balance: float = 100.0
+
 # Inventario
 @export var carry_capacity: float = 25.0
 ## Objetos iniciales (id -> cantidad). Vacío = los del Player.

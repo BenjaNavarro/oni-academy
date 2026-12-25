@@ -15,6 +15,8 @@ const GUNS := {
 const RANGE := 100.0
 ## Segundos para cargar el lanzamiento al máximo.
 const THROW_CHARGE_TIME := 0.7
+## Fracción que se acerca la cámara al apuntar.
+const AIM_ZOOM := 0.34
 ## Duración de sacar un arma del cuerpo y de guardarla (s).
 const DRAW_TIME := 0.55
 const HOLSTER_TIME := 0.45
@@ -181,6 +183,11 @@ func release(action: StringName) -> void:
 		_aim_held = false
 
 
+## Acerca la cámara al apuntar (0..1), con un arma o con el balón.
+func zoom(amount: float) -> void:
+	_arm.spring_length = _arm_length * (1.0 - AIM_ZOOM * amount)
+
+
 ## Usar la pulsación desde el primer cuadro, sin depender de la mezcla visual.
 func aiming(orbit: bool) -> bool:
 	return _aim_held and equipped in GUNS and _gun_ready(orbit)
@@ -226,7 +233,7 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 	if throw_charge >= 0.0:
 		throw_charge = minf(1.0, throw_charge + delta / THROW_CHARGE_TIME)
 		pose.aim = move_toward(pose.aim, 0.0, delta * 6.0)
-		_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
+		zoom(pose.aim)
 		if _throw_released and (pose.gripping() or (pose.lying != &"" and equipped not in GUNS)):
 			var weapon := equipped
 			var power := throw_charge
@@ -244,7 +251,7 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 			ammo[equipped] = gun.capacity
 	var ready := _gun_ready(orbit)
 	pose.aim = move_toward(pose.aim, 1.0 if _aim_held and ready else 0.0, delta * 6.0)
-	_arm.spring_length = _arm_length * (1.0 - 0.34 * pose.aim)
+	zoom(pose.aim)
 	# Primero sale el disparo, después sube el cañón.
 	var elapsed := float(gun.interval) - cooldown
 	pose.recoil = smoothstep(0.018, 0.065, elapsed) * (1.0 - smoothstep(0.065, 0.22, elapsed)) if _last_gun == equipped else 0.0

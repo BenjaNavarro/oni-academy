@@ -2,8 +2,10 @@
 extends RigidBody3D
 ## Contenedor grande con ruedas: no se puede recoger, solo empujar o arrastrar. El
 ## jugador lo empuja al caminar contra una de sus caras, o agarra un asa con F y tira
-## de él (ver push_action.gd). Las ruedas no se
-## simulan: el cuerpo desliza con poca fricción, no vuelca y frena solo al soltarlo.
+## de él (ver push_action.gd). Las ruedas no se simulan: el cuerpo desliza con poca
+## fricción y frena solo al soltarlo. Rodando no vuelca; en el aire o apoyado sobre
+## alguien cae y se inclina como cualquier caja, con el peso abajo para que vuelva a
+## sus ruedas.
 ## El modelo y la colisión se construyen en código, también en el editor.
 
 ## Grupo que reconoce el jugador para empujar en vez de chocar.
@@ -22,17 +24,28 @@ const RUBBER := Color("1b1d21")
 		_rebuild()
 ## Altura de las ruedas bajo la caja (m).
 const WHEEL_HEIGHT := 0.14
+## Freno (1/s) al rodar y en el aire, y del giro.
+const ROLL_DAMP := Vector2(2.5, 4.0)
+const AIR_DAMP := Vector2(0.05, 0.6)
+## Tiempo sin tocar el suelo a partir del cual deja de rodar (s).
+const AIRBORNE_TIME := 0.08
+## Inclinación con la que vuelve a estar sobre sus ruedas (rad).
+const LEVEL := 0.05
+## Fuerza con la que se endereza (rad/s²) mientras lo sostiene la telequinesis.
+const LEVEL_PULL := 14.0
+
+## Sobre sus ruedas: rueda sin volcar.
+var rolling := true
+var _airborne := 0.0
 
 
 func _ready() -> void:
 	add_to_group(GROUP)
 	if mass == 1.0:
 		mass = 90.0
-	# Rueda y gira sobre sí mismo, pero no vuelca.
-	axis_lock_angular_x = true
-	axis_lock_angular_z = true
-	linear_damp = 2.5
-	angular_damp = 4.0
+	_set_rolling(true)
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0, WHEEL_HEIGHT + size.y * 0.25, 0)
 	can_sleep = true
 	if physics_material_override == null:
 		var surface := PhysicsMaterial.new()
@@ -41,6 +54,38 @@ func _ready() -> void:
 		surface.friction = 0.0
 		physics_material_override = surface
 	_rebuild()
+
+
+func _set_rolling(on: bool) -> void:
+	rolling = on
+	axis_lock_angular_x = on
+	axis_lock_angular_z = on
+	linear_damp = ROLL_DAMP.x if on else AIR_DAMP.x
+	if not is_in_group(&"telekinesis_held"):
+		angular_damp = ROLL_DAMP.y if on else AIR_DAMP.y
+
+
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if Engine.is_editor_hint():
+		return
+	var grounded := false
+	for i in state.get_contact_count():
+		var other := state.get_contact_collider_object(i)
+		# Vale cualquier escenario (también CSG), pero no otro objeto ni una persona.
+		if state.get_contact_local_normal(i).y > 0.8 and not (other is RigidBody3D or other is CharacterBody3D):
+			grounded = true
+	_airborne = 0.0 if grounded else _airborne + state.step
+	var up := state.transform.basis.y.normalized()
+	var tilt := up.angle_to(Vector3.UP)
+	if rolling:
+		if _airborne > AIRBORNE_TIME:
+			_set_rolling.call_deferred(false)
+	elif grounded and tilt < LEVEL and state.angular_velocity.length() < 1.0:
+		# Asentado: terminar de nivelarlo y volver a rodar.
+		state.transform.basis = Basis(Quaternion(up, Vector3.UP)) * state.transform.basis if tilt > 0.0001 else state.transform.basis
+		_set_rolling.call_deferred(true)
+	if is_in_group(&"telekinesis_held") and tilt > 0.01:
+		state.angular_velocity += up.cross(Vector3.UP).normalized() * tilt * LEVEL_PULL * state.step
 
 
 func _rebuild() -> void:

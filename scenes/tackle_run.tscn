@@ -1,0 +1,399 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/tackle_run/tackle_run.gd" id="1_run"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="2_player"]
+[ext_resource type="Script" path="res://scripts/tackle_run/run_course.gd" id="3_course"]
+[ext_resource type="Script" path="res://scripts/pause_controller.gd" id="4_pause"]
+[ext_resource type="Script" path="res://scripts/tackle_run/run_hud.gd" id="5_hud"]
+[ext_resource type="Script" path="res://scripts/status_panel.gd" id="6_status"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.2, 0.22, 0.42, 1)
+sky_horizon_color = Color(0.94, 0.66, 0.5, 1)
+ground_bottom_color = Color(0.16, 0.14, 0.2, 1)
+ground_horizon_color = Color(0.6, 0.44, 0.42, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.72, 0.7, 0.85, 1)
+ambient_light_energy = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_ground"]
+albedo_color = Color(0.25, 0.24, 0.27, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_path"]
+albedo_color = Color(0.36, 0.34, 0.36, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_wall"]
+albedo_color = Color(0.52, 0.47, 0.43, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_dark"]
+albedo_color = Color(0.13, 0.12, 0.16, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_red"]
+albedo_color = Color(0.56, 0.1, 0.08, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_gold"]
+albedo_color = Color(0.9, 0.66, 0.25, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_lantern"]
+albedo_color = Color(1, 0.78, 0.45, 1)
+emission_enabled = true
+emission = Color(1, 0.62, 0.28, 1)
+emission_energy_multiplier = 1.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_line"]
+albedo_color = Color(0.86, 0.83, 0.78, 1)
+roughness = 0.9
+
+[sub_resource type="BoxShape3D" id="LimitX"]
+size = Vector3(0.6, 12, 94)
+
+[sub_resource type="BoxShape3D" id="LimitZ"]
+size = Vector3(15.2, 12, 0.6)
+
+[node name="TackleRun" type="Node3D"]
+script = ExtResource("1_run")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.8, 0.75, 0)
+light_color = Color(1, 0.88, 0.76, 1)
+light_energy = 1.0
+shadow_enabled = true
+directional_shadow_max_distance = 55.0
+
+[node name="Map" type="Node3D" parent="."]
+
+[node name="Ground" type="CSGBox3D" parent="Map"]
+position = Vector3(0, -0.2, 0)
+size = Vector3(15.2, 0.4, 94)
+material_override = SubResource("Mat_ground")
+use_collision = true
+
+[node name="Walls" type="Node3D" parent="Map"]
+
+[node name="West" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(-7.3, 2.2, 0)
+size = Vector3(0.6, 4.4, 94)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="WestCap" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(-7.3, 4.5, 0)
+size = Vector3(1, 0.3, 94)
+material_override = SubResource("Mat_dark")
+
+[node name="WestBand" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(-7.3, 0.95, 0)
+size = Vector3(0.63, 0.22, 94)
+material_override = SubResource("Mat_red")
+
+[node name="East" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(7.3, 2.2, 0)
+size = Vector3(0.6, 4.4, 94)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="EastCap" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(7.3, 4.5, 0)
+size = Vector3(1, 0.3, 94)
+material_override = SubResource("Mat_dark")
+
+[node name="EastBand" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(7.3, 0.95, 0)
+size = Vector3(0.63, 0.22, 94)
+material_override = SubResource("Mat_red")
+
+[node name="North" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 2.2, -46.7)
+size = Vector3(15.2, 4.4, 0.6)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="NorthCap" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 4.5, -46.7)
+size = Vector3(15.2, 0.3, 1)
+material_override = SubResource("Mat_dark")
+
+[node name="NorthBand" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 0.95, -46.7)
+size = Vector3(15.2, 0.22, 0.63)
+material_override = SubResource("Mat_red")
+
+[node name="South" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 2.2, 46.7)
+size = Vector3(15.2, 4.4, 0.6)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="SouthCap" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 4.5, 46.7)
+size = Vector3(15.2, 0.3, 1)
+material_override = SubResource("Mat_dark")
+
+[node name="SouthBand" type="CSGBox3D" parent="Map/Walls"]
+position = Vector3(0, 0.95, 46.7)
+size = Vector3(15.2, 0.22, 0.63)
+material_override = SubResource("Mat_red")
+
+[node name="Lines" type="Node3D" parent="Map"]
+
+[node name="Start" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.006, 36)
+size = Vector3(14, 0.012, 0.4)
+material_override = SubResource("Mat_line")
+
+[node name="Line1" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.004, 24)
+size = Vector3(14, 0.008, 0.12)
+material_override = SubResource("Mat_path")
+
+[node name="Line2" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.004, 12)
+size = Vector3(14, 0.008, 0.12)
+material_override = SubResource("Mat_path")
+
+[node name="Line3" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.004, 0)
+size = Vector3(14, 0.008, 0.12)
+material_override = SubResource("Mat_path")
+
+[node name="Line4" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.004, -12)
+size = Vector3(14, 0.008, 0.12)
+material_override = SubResource("Mat_path")
+
+[node name="Line5" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.004, -24)
+size = Vector3(14, 0.008, 0.12)
+material_override = SubResource("Mat_path")
+
+[node name="Goal" type="CSGBox3D" parent="Map/Lines"]
+position = Vector3(0, 0.006, -36)
+size = Vector3(14, 0.012, 0.6)
+material_override = SubResource("Mat_gold")
+
+[node name="Torii" type="Node3D" parent="Map"]
+position = Vector3(0, 0, -36)
+
+[node name="PostLeft" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(-5.2, 2.5, 0)
+size = Vector3(0.5, 5, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="PostRight" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(5.2, 2.5, 0)
+size = Vector3(0.5, 5, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Tie" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(0, 4.1, 0)
+size = Vector3(11.4, 0.34, 0.36)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Lintel" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(0, 5.15, 0)
+size = Vector3(13, 0.42, 0.7)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(0, 5.46, 0)
+size = Vector3(13.8, 0.2, 0.95)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Plaque" type="CSGBox3D" parent="Map/Torii"]
+position = Vector3(0, 4.62, 0)
+size = Vector3(0.9, 0.62, 0.14)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="Lanterns" type="Node3D" parent="Map"]
+
+[node name="Lantern1" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.3, 30)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap1" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.66, 30)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern2" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.3, 30)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap2" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.66, 30)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern3" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.3, 10)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap3" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.66, 10)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern4" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.3, 10)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap4" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.66, 10)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern5" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.3, -10)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap5" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.66, -10)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern6" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.3, -10)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap6" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.66, -10)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern7" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.3, -30)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap7" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(-6.85, 3.66, -30)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Lantern8" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.3, -30)
+size = Vector3(0.3, 0.6, 0.5)
+material_override = SubResource("Mat_lantern")
+
+[node name="LanternCap8" type="CSGBox3D" parent="Map/Lanterns"]
+position = Vector3(6.85, 3.66, -30)
+size = Vector3(0.42, 0.12, 0.72)
+material_override = SubResource("Mat_dark")
+
+[node name="Light1" type="OmniLight3D" parent="Map/Lanterns"]
+position = Vector3(-5.8, 3.2, 30)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 8.0
+
+[node name="Light2" type="OmniLight3D" parent="Map/Lanterns"]
+position = Vector3(5.8, 3.2, 10)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 8.0
+
+[node name="Light3" type="OmniLight3D" parent="Map/Lanterns"]
+position = Vector3(-5.8, 3.2, -10)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 8.0
+
+[node name="Light4" type="OmniLight3D" parent="Map/Lanterns"]
+position = Vector3(5.8, 3.2, -30)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 8.0
+
+[node name="Limits" type="StaticBody3D" parent="."]
+
+[node name="West" type="CollisionShape3D" parent="Limits"]
+position = Vector3(-7.3, 10.4, 0)
+shape = SubResource("LimitX")
+
+[node name="East" type="CollisionShape3D" parent="Limits"]
+position = Vector3(7.3, 10.4, 0)
+shape = SubResource("LimitX")
+
+[node name="North" type="CollisionShape3D" parent="Limits"]
+position = Vector3(0, 10.4, -46.7)
+shape = SubResource("LimitZ")
+
+[node name="South" type="CollisionShape3D" parent="Limits"]
+position = Vector3(0, 10.4, 46.7)
+shape = SubResource("LimitZ")
+
+[node name="Course" type="Node3D" parent="."]
+script = ExtResource("3_course")
+width = 14.0
+
+[node name="Player" parent="." instance=ExtResource("2_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 40)
+starting_items = {}
+
+[node name="Tacklers" type="Node3D" parent="."]
+
+[node name="Instructions" type="CanvasLayer" parent="."]
+
+[node name="Controls" type="Label" parent="Instructions"]
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -445.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 220.0
+theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 16
+text = "CARRERA DE TACKLES
+WASD mover · Shift correr
+Toque de Espacio + A / D esquivar
+Mantener Espacio y soltar saltar
+Soltar Shift y C deslizarse · Shift + A / D y C rodar
+Shift + C correr agachado: aguanta un tackle
+Esc pausa"
+horizontal_alignment = 2
+
+[node name="StatusPanel" type="Control" parent="Instructions"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("6_status")
+
+[node name="RunHud" type="Control" parent="Instructions"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("5_hud")
+
+[node name="PauseController" type="CanvasLayer" parent="."]
+script = ExtResource("4_pause")

@@ -89,8 +89,13 @@ func _draw() -> void:
 		draw_arc(center, radius, 0, TAU, 40, Color.WHITE, 1.6, true)
 		if carry.charge > 0.0:
 			draw_arc(center, radius + 4.0, -PI / 2, -PI / 2 + TAU * carry.charge, 48, accent, 3.0, true)
-		var key := "G o clic izquierdo" if carry.held.is_in_group(&"throwable_ball") else "G"
-		label = "F   Soltar      ·      %s   Lanzar      ·      Mantén para cargar" % key
+		if not carry.holding_ball():
+			label = "F   Soltar      ·      G   Lanzar      ·      Mantén para cargar"
+		elif carry.aiming:
+			draw_circle(center, 2.0, accent, true, -1.0, true)
+			label = "Clic izq.   Mantén para cargar y suelta (toque: amagar)"
+		else:
+			label = "Clic izq.   Lanzar (toque: amagar)    ·    Clic der.   Apuntar    ·    F   Soltar"
 	elif is_instance_valid(carry.candidate):
 		var target: Vector3 = carry.candidate.global_position
 		var camera: Camera3D = player.player_camera

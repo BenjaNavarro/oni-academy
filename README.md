@@ -14,23 +14,36 @@ Las mecánicas actuales incluyen:
 
 El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
 
-**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots) y la [**arena con bots**](#mapa-con-bots). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
+**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots), la [**arena con bots**](#mapa-con-bots) y la [**carrera de tackles**](#carrera-de-tackles). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
 
 Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada y es la que usan los [bots](#mapa-con-bots).
 
 ## Tropiezo
 
-Correr contra algo que llega entre 8 y 50 cm sobre los pies engancha el pie: el personaje pasa por encima trastabillando, pierde postura y durante un momento no puede girar, saltar ni atacar. **C** al volver a apoyar lo convierte en una rodada, que salva parte del equilibrio. Caminando o agachado no se tropieza, y un salto apurado todavía libra el obstáculo.
+Correr contra algo que llega entre 8 y 50 cm sobre los pies engancha el pie: el personaje pasa por encima trastabillando, pierde equilibrio y durante un momento no puede girar, saltar ni atacar. **C** al volver a apoyar lo convierte en una rodada, que salva parte del equilibrio. Caminando o agachado no se tropieza, y un salto apurado todavía libra el obstáculo.
 
-Se cae (ragdoll) desde 7,5 m/s, sin postura o al engancharse otra vez antes de recuperarse. Los límites se ajustan en los grupos **Tropiezo** y **Empujones** del inspector.
+Se cae (ragdoll) desde 7,5 m/s, sin equilibrio o al engancharse otra vez antes de recuperarse. Los límites se ajustan en los grupos **Tropiezo** y **Empujones** del inspector.
 
 ### Empujones, choques y tackles
 
 El mismo desequilibrio responde a los golpes: el torso se encorva hacia donde lo empujan, los brazos manotean y la mano se apoya en la pared que tenga cerca. Se puede seguir avanzando un poco mientras tanto.
 
-- **Paredes y obstáculos móviles:** los lentos hacen trastabillar; los rápidos derriban. Rebotar de un lado a otro agota la postura y termina en caída.
+- **Paredes y obstáculos móviles:** los lentos hacen trastabillar; los rápidos derriban. Rebotar de un lado a otro agota el equilibrio y termina en caída.
 - **Choques:** chocar corriendo hace rebotar; desde 11 m/s se cae.
-- **Tackle:** derriba al rival, salvo que esté en guardia y de frente.
+- **Tackle:** los dos cuerpos chocan pieza contra pieza y caen agarrados (ver *Física de los cuerpos*). En guardia y de frente el rival aguanta de pie, pero el tackle lo arrolla: a 7 m/s retrocede 1,6 m y pierde 31 de equilibrio. Quien se lanzó se estrella contra la guardia y cae a sus pies. Si al rival no le queda tanto equilibrio, cae.
+- **Correr agachado (Shift + C):** aguanta un tackle de frente con el hombro. Trastabilla medio segundo, sigue adelante y quien se lanzó sale despedido. Cuesta 46 de equilibrio a 7 m/s y 59 a 9 m/s. Sin equilibrio suficiente, de lado, por la espalda o todavía trastabillando, cae. Se ajusta con `RAM_BALANCE`, `RAM_STUMBLE_TIME` y `RAM_THROW` en [player.gd](scripts/player.gd).
+
+### Física de los cuerpos
+
+Al caer, cada personaje son 16 piezas con su masa (72 kg en total), que chocan con el escenario, con los objetos sueltos y con las piezas de los demás.
+
+- **Tackle:** el hombro entra por la parte más cercana, casi siempre la cintura, y los brazos la rodean durante un segundo o menos. La velocidad se reparte entre los dos según su masa y la que llevaba cada uno: quien está quieto se dobla sobre el hombro, quien corre de frente se frena en seco y quien huye cae hacia delante. Quien se lanza también cae, pero se levanta antes, no cuenta como derribado y no recupera el equilibrio gastado. El agarre está en [grapple.gd](scripts/ragdoll/grapple.gd) (`SHOULDER_FORCE`, `HAND_FORCE`, `HOLD_TIME`).
+- **Objetos que caen o se lanzan:** cuenta el impulso (masa × velocidad). Un contenedor de 90 kg soltado sobre alguien lo tira, le hace unos 30 de trauma si cae desde poco más de un metro sobre la cabeza y lo deja atrapado. Una caja de 10 kg solo hace trastabillar. Sobre la cabeza se aguantan hasta **40 kg** (más con Fuerza); con más, ceden las piernas.
+- **Atrapado:** con algo de más de 15 kg encima no se puede levantar. Consciente, lo aparta con las manos, cada vez con más fuerza, y a los 9 s sale en cualquier caso. Inconsciente, se queda debajo.
+- **Cuerpos lanzados:** un personaje arrojado con telequinesis tira a quien encuentre.
+- **Músculos:** el golpe los afloja una décima de segundo, reaccionan y luego se relajan. Cada pieza sale con el movimiento que llevaba en la animación.
+
+Se ajusta en el grupo **Objetos que golpean** del Player. La detección está en [loose_impact.gd](scripts/player/loose_impact.gd). Para que un `RigidBody3D` nuevo note el peso de los caídos, su `collision_mask` debe incluir la capa 4, como las cajas y el contenedor. Comprobación: `godot --headless --fixed-fps 60 --script tools/test_body_physics.gd`.
 
 En el mapa, el **pasillo de paredes** está al oeste de la pista de derribos. En el mapa, la pista de tropiezos está entre el recorrido principal y la pista de derribos, con vallas de 15 a 45 cm. Comprobación: `godot --headless --fixed-fps 60 --script tools/test_stumble.gd`.
 
@@ -61,7 +74,7 @@ godot --headless --fixed-fps 60 --script tools/test_motion_matching.gd
 
 ## Prueba de armas
 
-En el mapa de movimiento, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
+En el mapa de movimiento, recoge las armas del suelo, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
 
 | Tecla | Equipo | Manos | Clic izquierdo | Clic derecho |
 | --- | --- | --- | --- | --- |
@@ -117,7 +130,7 @@ La lógica está en [off_hand.gd](scripts/player/off_hand.gd), la pose en [off_h
 
 ## Escudo
 
-El personaje empieza con un **escudo** (3,5 kg) colgado a la espalda, por fuera de la mochila. **Rueda hacia arriba** lo pasa a la mano secundaria; también se puede elegir desde el menú de **Tab**. Va con los puños, la pistola o la vara corta. El rifle y la vara larga ocupan las dos manos y lo devuelven a la espalda.
+El **escudo** (3,5 kg) va colgado a la espalda, por fuera de la mochila. En el mapa de movimiento hay que recogerlo del suelo. **Rueda hacia arriba** lo pasa a la mano secundaria; también se puede elegir desde el menú de **Tab**. Va con los puños, la pistola o la vara corta. El rifle y la vara larga ocupan las dos manos y lo devuelven a la espalda.
 
 - **Bloquear (clic derecho).** Levanta el escudo, adelanta su hombro y pie, y permite avanzar con el paso de arrastre. Con la pistola, el mismo clic apunta y cubre a la vez.
 - **Desvío.** Pulsar justo antes del impacto (0,16 s; sin escudo son 0,20 s) aturde al atacante.
@@ -142,6 +155,8 @@ Las reglas están en [melee_guard.gd](scripts/player/melee/melee_guard.gd) y [me
 ## Inventario
 
 El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de movimiento, la esquina inferior izquierda muestra la carga y **Tab** abre el menú de inventario.
+
+En ese mapa el personaje aparece **sin nada encima**. Su equipo (vara larga, rifle, vara corta, pistola, escudo y mochila) está en fila en el suelo, a la izquierda del punto de partida: recógelo con **F** o desde el menú. Lo que hay en la fila se cambia en `items` del nodo `LooseGear` de [movement_test.tscn](scenes/movement_test.tscn). Para volver a aparecer equipado, restablece *Starting Items* en el nodo Player de esa escena.
 
 | Objeto | Peso |
 | --- | --- |
@@ -191,7 +206,7 @@ A partir de carga media, el peso total (inventario y lo que lleva en brazos) fre
 - **Qué se frena:** la velocidad afecta a caminar, correr, agacharse y reptar. El salto reduce la velocidad vertical del salto normal y del bunny hop. El costo afecta a todas las acciones que gastan estamina.
 - **Sobrecarga** (más del 100 %): Shift ya no hace correr y no se puede hacer bunny hop.
 
-El menú de inventario muestra el efecto actual bajo la carga, por ejemplo "Velocidad −13 % · Salto −9 %". Junto a la salida del mapa hay tres sacos de arena para probarlo: con los tres, la carga es pesada; si además sueltas la mochila, entras en sobrecarga. La tabla está en `LOAD_EFFECTS` de [item_catalog.gd](scripts/inventory/item_catalog.gd).
+El menú de inventario muestra el efecto actual bajo la carga, por ejemplo "Velocidad −13 % · Salto −9 %". Junto a la salida del mapa hay tres sacos de arena para probarlo: con los tres y todo el equipo, la carga es pesada; si además sueltas la mochila, entras en sobrecarga. La tabla está en `LOAD_EFFECTS` de [item_catalog.gd](scripts/inventory/item_catalog.gd).
 
 Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catalog.gd) y las reglas en [inventory.gd](scripts/inventory/inventory.gd). La capacidad y los objetos iniciales se ajustan en el grupo *Inventario* del Player o en un `CharacterProfile`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_inventory.gd`.
 
@@ -204,15 +219,19 @@ Recoger y dejar tienen gesto. Al pulsar **F** en el suelo, el personaje da un pa
 | Control | Acción |
 | --- | --- |
 | F | Recoger el objeto seleccionado o dejar en el suelo el que llevas, sin lanzarlo. Con una carga en curso, la cancela y lo deja caer. |
-| G | Un toque hace un lanzamiento corto. Mantén y suelta para lanzarlo con más fuerza. |
-| Clic izquierdo | Con el balón en las manos, funciona igual que G. Las cajas solo se lanzan con G. |
+| Clic derecho | Con el balón, mantén para apuntar: el personaje arma el brazo, la cámara se acerca y camina más despacio. Soltarlo durante una carga la cancela. |
+| Clic izquierdo (apuntando) | Mantén para cargar y suelta para lanzar. Un toque amaga. |
+| Clic izquierdo (sin apuntar) | Mantén para lanzar: el balón sale solo, siempre con la misma potencia. Un toque amaga. |
+| G | Un toque hace un lanzamiento corto. Mantén y suelta para lanzarlo con más fuerza. Es la única forma de lanzar las cajas. |
 | Ratón | Apuntar con la cámara. Levanta la vista para dar altura al pase. |
+
+**Amague.** Soltar el clic antes de **0,16 s** (`FEINT_TIME` en [object_carry.gd](scripts/player/object_carry.gd)) hace el mismo gesto del pase, pero el brazo frena a medio camino y el balón sigue en la mano. No cuesta estamina y se puede enlazar con un lanzamiento real u otro amague. Si estabas apuntando, sigues apuntando.
 
 **E** solo sirve para agarrarse, trepar y subir; **F** recoge, suelta y recibe el balón en vuelo. Si te sujetas a un borde con algo en las manos, lo sueltas para trepar. Ya colgado, **E** sigue sirviendo para subir. Una pulsación se resuelve una sola vez.
 
 El objeto conserva sus colisiones con el escenario durante el transporte. La velocidad de lanzamiento incorpora la del personaje. La masa reduce el alcance y la Fuerza aumenta la velocidad y el límite de peso. La carga consume estamina al soltar, con una reducción por Fuerza y Atleticismo. Si no alcanza la estamina, sale el pase corto. Perder el equilibrio o la conciencia deja caer el objeto.
 
-En el inspector de Player, **Agarre y lanzamiento** permite configurar la distancia de selección (2,05 m), el límite de masa base (15 kg) y el tiempo de carga completa (0,70 s). Para añadir un objeto, usa un `RigidBody3D` activo con colisión, visible para la máscara del jugador, y agrégalo al grupo `pickup`. Para ajustar las manos automáticamente, usa un hijo `CollisionShape3D` con esfera o caja centrada. El grupo adicional `throwable_ball` habilita el clic izquierdo y la pose de balón. La escena reutilizable está en `scenes/arena_ball.tscn`.
+En el inspector de Player, **Agarre y lanzamiento** permite configurar la distancia de selección (2,05 m), el límite de masa base (15 kg) el tiempo de carga completa (0,70 s) y la potencia fija del pase sin apuntar (`quick_throw_power`, 0,40). Para añadir un objeto, usa un `RigidBody3D` activo con colisión, visible para la máscara del jugador, y agrégalo al grupo `pickup`. Para ajustar las manos automáticamente, usa un hijo `CollisionShape3D` con esfera o caja centrada. El grupo adicional `throwable_ball` habilita los dos clics y la pose de balón. La escena reutilizable está en `scenes/arena_ball.tscn`.
 
 Los balones usan la capa física 2. El jugador los detecta para recogerlos, pero su movimiento solo usa la capa 1. Al caer sobre un balón suelto, el personaje llega al suelo y la pelota recibe un desvío horizontal por contacto. El balón conserva los rebotes contra el escenario y el torso. Para añadir otro balón, instancia `scenes/arena_ball.tscn` con su script y sus capas.
 
@@ -264,7 +283,46 @@ Para probarlo con **T**, da varios puños rectos y pulsa **S + clic** cuando qui
 
 Se recuerda **una** pulsación anticipada durante 0,38 s. Conectar permite iniciar antes el siguiente ataque. Fallar exige más recuperación y un bloqueo obliga a completarla. Los puños y pies siguen el mismo arco que se usa para comprobar los impactos. Los barridos empujan en el sentido del golpe y cada blanco recibe un solo impacto por ataque.
 
-Levantar la guardia y mantenerla sin recibir golpes es gratis. Al pulsarla tienes **0,20 s** para desviar un golpe sin gastar estamina. El desvío aturde al atacante durante 0,55 s y abre una réplica durante 0,70 s. Solo el siguiente ataque recibe un 25 % más de daño y una preparación más corta. Si absorbes un impacto con la guardia mantenida, pierdes postura y estamina y recibes el 20 % del trauma. La guardia no cubre la espalda. Un impacto directo que agota la postura derriba al personaje con el ragdoll. Al recobrar la conciencia y estabilizarse puede levantarse.
+Levantar la guardia y mantenerla sin recibir golpes es gratis. Al pulsarla tienes **0,20 s** para desviar un golpe sin gastar estamina. El desvío aturde al atacante durante 0,55 s y abre una réplica durante 0,70 s. Solo el siguiente ataque recibe un 25 % más de daño y una preparación más corta. Si absorbes un impacto con la guardia mantenida, pierdes postura y estamina y recibes el 20 % del trauma. La guardia no cubre la espalda.
+
+### Postura y equilibrio
+
+Son dos barras distintas. La **postura** es la defensa y el **equilibrio**, lo que mantiene en pie.
+
+| | Postura | Equilibrio |
+| --- | --- | --- |
+| La gastan | Golpes, bloqueos, que te desvíen, caídas de altura y choques contra paredes | Patadas, vara larga, escudo, tropiezos, empujones, tackles y, un poco, los puños |
+| Al llegar a 0 | Quedas **expuesto** unos 2 s: de pie y tambaleándote, sin atacar, cubrirte ni esquivar | Caes al suelo (ragdoll) |
+| Vuelve | 25 por segundo tras 1 s; el doble de rápido si está rota | 25 por segundo tras 1 s |
+
+A un rival expuesto cada golpe le hace un **50 % más de daño** y le quita **4 veces más equilibrio**. Los puños aprovechan para herir. Una patada tira a quien ya venía tambaleándose, y dos, a cualquiera. Los golpes no alargan la ventana, y quien se levanta del suelo lo hace con las dos barras llenas.
+
+| Golpe | Postura | Equilibrio |
+| --- | --- | --- |
+| Puño | 14 | 3 |
+| Vara corta | 21 | 6 |
+| Vara larga | 35 | 14 |
+| Patada recta / baja | 26 / 39 | 15 / 18 |
+| Golpe de escudo | 38 | 18 |
+| Patada aérea | 35 | 22 |
+
+Los valores por golpe (`posture` y `topple`) están en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd); la recuperación y el multiplicador, en los grupos **Postura** y **Equilibrio** del inspector.
+
+### Arrollamiento
+
+Los golpes que se lanzan con todo el cuerpo empujan aunque se paren. Cada uno tiene un valor `trample` de 0 a 1: la parte de su empuje y de su desequilibrio que atraviesa la guardia. Desviarlo deja pasar la mitad, no hace daño y aturde igual al atacante.
+
+| Golpe | `trample` | Sin cubrirse | Bloqueado | Desviado |
+| --- | --- | --- | --- | --- |
+| Puños, varas y patadas desde el suelo | 0 | Según el golpe | No mueve | No mueve |
+| Patada aérea | 0,4 | 0,9 m | 0,4 m y 9 de equilibrio | 0,2 m y 4 |
+| Carga con escudo (atacar corriendo) | 0,4 | 1,6 m | 0,6 m y 10 de equilibrio | 0,3 m y 5 |
+| Tackle a 7 m/s | 0,4 | Derriba, 5,8 m | 1,6 m y 31 de equilibrio | No se desvía |
+
+Mientras dura el empujón la guardia sigue arriba, pero no se puede avanzar. Si el equilibrio llega a 0, se cae.
+
+Está pensado también para criaturas grandes, que todavía no existen. Su golpe sería un `MeleeController.Hit` con `trample = 1`: con 12 de `knockback` y 110 de `topple`, bloquearlo lanza por los aires con solo el 20 % del daño, y desviarlo no hiere pero arrastra 2,7 m. Los valores están en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y [melee_controller.gd](scripts/player/melee/melee_controller.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_combat_flow.gd`.
+
 
 Ajusta tiempos, daño y trayectorias en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd). La lectura de los ataques y los contactos se resuelven en [melee_controller.gd](scripts/player/melee/melee_controller.gd), las poses en [melee_pose.gd](scripts/player/animation/melee_pose.gd) y el rival en [combat_practice.gd](scripts/combat_practice.gd).
 
@@ -291,10 +349,13 @@ Elige **Arena con bots** en el menú principal, o ve directo con `godot scenes/b
 Es un **todos contra todos**: tú y cinco bots, cada uno por su cuenta, con el inventario vacío y a puños y patadas. Los bots rondan el patio y van a por el rival más cercano que ven, que los golpea o que oyen disparar; si lo pierden, lo buscan un rato. Cuando a uno le pega otro que tiene más cerca, cambia de rival. Cada bot tiene un color, que es también su nombre en el marcador.
 
 - **Mismas reglas:** los bots usan el cuerpo del jugador y pulsan las mismas acciones. Se cansan, pierden la postura, caen y se pueden levantar con telequinesis.
+- **Defensa:** ven venir los golpes de cualquiera que tengan delante, no solo de su rival. Responden con el paso en guardia, hacia atrás o en diagonal, que cuesta la mitad que la esquiva. La esquiva larga queda para embestidas, patadas aéreas y patadas bajas, y solo si les sobra estamina.
+- **Estamina:** no alargan un combo por debajo del 35 % y se retiran cubiertos por debajo del 20 %.
+- **Remate:** si a su rival se le rompe la postura, se lanzan sin esperar su descanso (35, 75 o 100 % de las veces según la dificultad).
 - **Marcador:** arriba a la izquierda, derribos y caídas de cada uno. Un derribo es del último que golpeó en los 8 s anteriores (o tuyo, si lo tenías levantado con telequinesis); sin nadie detrás, solo cuenta como caída.
 - **Turnos:** solo unos pocos atacan a la vez al mismo rival; los demás lo rodean.
 - **Reaparición:** los bots vuelven a los 6 s y tú a los 4 s, en el punto más despejado de rivales.
-- **HUD:** abajo a la izquierda, tu vitalidad, postura y estamina. Sobre cada bot a la vista, su vitalidad y su postura; **!** es que va a por ti y **?** que busca a alguien.
+- **HUD:** abajo a la izquierda, tu vitalidad, postura, equilibrio, estamina y concentración. Sobre cada bot a la vista, su vitalidad, su postura y su equilibrio; **ABIERTO** es que tiene la postura rota; **!** es que va a por ti y **?** que busca a alguien.
 
 En el nodo `BotArena` se ajustan la cantidad (1 a 8), la dificultad, los tiempos de reaparición y dos variantes:
 
@@ -306,12 +367,32 @@ En el nodo `BotArena` se ajustan la cantidad (1 a 8), la dificultad, los tiempos
 | Púgil | Naranja | Puños y patadas, muy de cerca |
 | Vara corta | Azul | Golpes direccionales y estocadas en carrera |
 | Vara larga | Morado | Lo mismo, con más alcance |
-| Escudero | Verde | Espera cubierto y empuja con el escudo para abrir tu guardia |
+| Escudero | Verde | Espera cubierto, empuja con el escudo para abrir tu guardia y carga con él para arrollarte |
 | Tirador | Rojo | Apunta, dispara y recarga guardando la distancia. Muévete para que falle |
 
 Las piezas del mapa se pueden mover en el editor: la malla de navegación se calcula al empezar con lo que hay bajo `Navigation/Map`. Los bots no usan escaleras de mano ni saltan huecos, así que cada zona necesita una rampa o una escalera de escalones.
 
 Los tipos y las dificultades están en [bot_catalog.gd](scripts/bots/bot_catalog.gd), las decisiones en [bot_brain.gd](scripts/bots/bot_brain.gd) y los turnos y la reaparición en [bot_arena.gd](scripts/bots/bot_arena.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_bots.gd`.
+
+## Carrera de tackles
+
+Elige **Carrera de tackles** en el menú principal, o ve directo con `godot scenes/tackle_run.tscn`. Es un modo por oleadas: cruza una pista de 72 m hasta el torii esquivando a los rivales que se lanzan a por ti y los obstáculos del camino. Tienes **3 vidas**. Si te derriban, repites la misma oleada, que siempre trae la misma pista; al llegar a la meta empieza la siguiente. Las ocho primeras presentan algo nuevo cada una, y desde la novena no hay final.
+
+Los rivales usan el cuerpo y las reglas del jugador: su tackle es una zambullida de verdad, así que fallan, chocan entre ellos y tardan en levantarse. Antes de lanzarse avisan con un **!** rojo, y desde ahí apenas corrigen el rumbo; en las oleadas avanzadas, algo más.
+
+| Rival | Color | Cómo juega |
+| --- | --- | --- |
+| Guardián | Azul | Cierra el paso de lado y espera. Si lo dejas atrás, no te sigue |
+| Cazador | Naranja | Va a donde vas a estar. Cambia de rumbo |
+| Toro | Rojo | Corre más que tú y se lanza desde lejos, pero apunta a donde estás |
+
+**Cómo librarse de un tackle:** esquiva lateral, rodada lateral, deslizarse por debajo o un quiebro a tiempo. También puedes **aguantarlo corriendo agachado** (Shift + C): te lo llevas por delante y puntúa, pero gasta casi la mitad del equilibrio y vas más lento, así que no sirve contra varios seguidos. En guardia y de frente lo aguantas de pie, sin puntos. En las oleadas avanzadas se lanzan de dos en dos y esperan a que termines si te deslizas demasiado pronto.
+
+**Obstáculos:** vallas para saltar, vigas para pasar por debajo, muros con un hueco, barrida, péndulos y empujadores.
+
+**Puntos:** cada maniobra vale entre 100 y 300. Si es distinta de la anterior, sube la cadena, que multiplica hasta ×5. Que dos rivales choquen cerca de ti suma 300, y la meta suma por oleada y por tiempo. Al caer pierdes la cadena y lo sumado en ese intento. Cada cinco oleadas recuperas una vida. El récord se guarda en `user://tackle_run.cfg`.
+
+En el nodo `TackleRun` se ajustan las vidas, la oleada inicial, las pausas y la cámara lenta al caer. Las oleadas y los tipos de rival están en [wave_catalog.gd](scripts/tackle_run/wave_catalog.gd), el valor de cada maniobra en [technique.gd](scripts/tackle_run/technique.gd), las decisiones de los rivales en [tackler_brain.gd](scripts/tackle_run/tackler_brain.gd) y las reglas en [tackle_run.gd](scripts/tackle_run/tackle_run.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_tackle_run.gd`.
 
 ## Movimiento tumbado
 
@@ -434,6 +515,24 @@ Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_
 
 ## Registro de avances
 
+### 25 de diciembre de 2026 — Cuerpos que pesan
+
+- **Aplastar:** un objeto pesado se quedaba apoyado en el aire sobre la cabeza, porque la cápsula del personaje lo sostenía como una columna. Ahora lo tira, le hace daño y lo atrapa.
+- **Tackles:** las 16 piezas del rival salían a la misma velocidad y quien se lanzaba se frenaba en el aire. Ahora los dos cuerpos chocan, se agarran y caen juntos.
+- **Contenedor:** en el aire caía despacio y siempre derecho. Ahora cae a su peso, se inclina y vuelve a sus ruedas.
+
+Ver *Física de los cuerpos*. Prueba: `godot --headless --fixed-fps 60 --script tools/test_body_physics.gd`.
+
+### 25 de diciembre de 2026 — Carrera de tackles
+
+Modo nuevo por oleadas en el que se esquivan tackles y obstáculos hasta la meta (ver *Carrera de tackles*). Correr agachado aguanta un tackle de frente a cambio de equilibrio, en cualquier mapa (ver *Empujones, choques y tackles*). Además, un tackle de frente ya no tira dos veces: el choque quedaba pendiente y se cobraba al levantarse o al reaparecer. Pruebas: `godot --headless --fixed-fps 60 --script tools/test_tackle_run.gd` y `tools/test_main_menu.gd`.
+
+### 25 de diciembre de 2026 — Equilibrio y bots que se defienden
+
+- **Equilibrio:** barra nueva, aparte de la postura. Quedarse sin postura ya no tira al suelo: deja expuesto a un contraataque. Ver *Postura y equilibrio*.
+- **Bots:** esquivan con el paso en guardia, guardan estamina para defenderse y rematan a quien queda abierto. Ver *Mapa con bots*.
+- **Arrollamiento:** las patadas aéreas, la carga con escudo y los tackles hacen retroceder y desequilibran aunque los pares. Ver *Arrollamiento*.
+
 ### 24 de diciembre de 2026 — Los cuerpos ya no se separan en trozos
 
 Al caminar sobre un personaje derribado, las articulaciones físicas cedían y el modelo copiaba ese estirón: se levantaba con partes del cuerpo separadas y así se quedaba. Ahora los huesos solo copian el giro de sus cuerpos, y la cadera también la posición (ver [ragdoll_controller.gd](scripts/ragdoll/ragdoll_controller.gd)). Prueba: `godot --headless --script tools/test_ragdoll.gd`.
@@ -467,7 +566,7 @@ El ritmo y la altura se ajustan en [sprint_cycle.gd](scripts/player/animation/sp
 
 ### 25 de diciembre de 2026 — Concentración para las habilidades
 
-La telequinesis deja de gastar estamina y usa una barra propia, **concentración**. Vitalidad, postura, estamina y concentración se ven siempre abajo a la izquierda en los dos mapas ([status_panel.gd](scripts/status_panel.gd)), y con sus valores en el panel **F3**. Los costos no cambian, pero el peso cargado ya no los encarece. Perder la postura o la conciencia sigue soltando el objeto. Pruebas: `godot --headless --fixed-fps 60 --script tools/test_hands.gd` y `tools/test_telekinesis_characters.gd`.
+La telequinesis deja de gastar estamina y usa una barra propia, **concentración**. Vitalidad, postura, equilibrio, estamina y concentración se ven siempre abajo a la izquierda en los dos mapas ([status_panel.gd](scripts/status_panel.gd)), y con sus valores en el panel **F3**. Los costos no cambian, pero el peso cargado ya no los encarece. Perder la postura o la conciencia sigue soltando el objeto. Pruebas: `godot --headless --fixed-fps 60 --script tools/test_hands.gd` y `tools/test_telekinesis_characters.gd`.
 
 ### 24 de diciembre de 2026 — Bunny hop y esquivas más fluidos
 

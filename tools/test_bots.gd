@@ -2,7 +2,7 @@ extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/test_bots.gd
 ## Mapa con bots: arranque, todos contra todos, rutas, ronda, pelea de cada tipo,
 ## turnos y reaparición. Con el nombre de una sección (arranque, todos, rutas, piezas,
-## ronda, pelea, turnos, caidas, vista) solo se ejecuta esa:
+## ronda, pelea, defensa, turnos, caidas, vista) solo se ejecuta esa:
 ## godot ... --script tools/test_bots.gd -- pelea
 ## BOT_SEED=n repite la prueba con otro azar.
 
@@ -11,6 +11,8 @@ const Keys = preload("res://scripts/bots/bot_input.gd")
 const Catalog = preload("res://scripts/bots/bot_catalog.gd")
 const Brain = preload("res://scripts/bots/bot_brain.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
+const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
+const Guard = preload("res://scripts/player/melee/melee_guard.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 
 var failures := 0
@@ -31,7 +33,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
-	var sections := {"arranque": _startup, "todos": _everyone, "rutas": _routes, "piezas": _solids, "ronda": _patrol, "pelea": _kinds, "turnos": _turns, "caidas": _defeats, "vista": _sight}
+	var sections := {"arranque": _startup, "todos": _everyone, "rutas": _routes, "piezas": _solids, "ronda": _patrol, "pelea": _kinds, "defensa": _defence, "turnos": _turns, "caidas": _defeats, "vista": _sight}
 	var chosen := OS.get_cmdline_user_args()
 	for section in sections:
 		if chosen.is_empty() or section in chosen:
@@ -228,6 +230,101 @@ func _kinds() -> void:
 			check(brain.body.global_position.distance_to(player.global_position) > 4.0, "El tirador guarda la distancia")
 			brain.body._weapons.ammo[&"pistol"] = 0
 			check(await until(func() -> bool: return brain.body._weapons.ammo[&"pistol"] > 0, 4.0), "El tirador recarga")
+
+
+## Con las probabilidades al máximo se ve qué respuesta elige.
+func _defence() -> void:
+	await open(2, [], true)
+	var brain: Brain = arena.brains[0]
+	var bot: CharacterBody3D = brain.body
+	var other: CharacterBody3D = arena.brains[1].body
+	other.set_physics_process(false)
+	arena.brains[1].set_physics_process(false)
+	brain.level = brain.level.duplicate()
+	brain.level.merge({"parry": 0.0, "dodge": 1.0, "guard": 0.0, "charge": 0.0, "punish": 1.0}, true)
+	var results := []
+	player._melee.hit_landed.connect(func(target: Node3D, result: int) -> void:
+		if target == bot: results.append(result))
+	# [acción, dirección, estamina, ¿paso en guardia?, texto]
+	for case in [[&"attack", Vector2.ZERO, 1.0, true, "un puño"], [&"attack", Vector2.LEFT, 1.0, true, "un gancho"],
+			[&"attack", Vector2.ZERO, 0.1, true, "un puño, casi sin estamina"],
+			[&"kick", Vector2.UP, 1.0, false, "una patada baja"], [&"kick", Vector2.UP, 0.4, true, "una patada baja, cansado"]]:
+		other.global_position = Vector3(0, 60, 0)
+		await _face_off(brain)
+		bot.stamina = bot.max_stamina * case[2]
+		var before: float = bot.stamina
+		var evade := await _attacked_by(player, bot, case[0], case[1])
+		check(evade.moved, "Se aparta de %s" % case[4])
+		check(evade.step == case[3], "%s de %s" % ["Con el paso en guardia" if case[3] else "Con la esquiva larga", case[4]])
+		check(not evade.step or (evade.guarded and before - bot.stamina < 4.5 + 4.0), "Cubierto y a mitad de costo ante %s" % case[4])
+	check(not Guard.Result.PARRIED in results, "El paso no regala desvíos")
+	# Lo ataca otro mientras mira a su rival.
+	await _face_off(brain)
+	other.set_physics_process(true)
+	other.global_position = bot.global_position + Vector3(0.75, 0, 0.75)
+	other.rotation.y = atan2(0.75, 0.75)
+	await frames(2)
+	brain.target = player
+	check((await _attacked_by(other, bot, &"attack", Vector2.ZERO)).moved, "También se defiende de quien no es su rival")
+	other.set_physics_process(false)
+	other.global_position = Vector3(0, 60, 0)
+	# Al rival se le rompe la postura: no espera su descanso.
+	await _face_off(brain)
+	brain._pause_left = 30.0
+	player.posture.lose(1000.0, 1.0)
+	var trauma: float = player.vitality.trauma
+	check(await until(func() -> bool: return player.vitality.trauma > trauma, 2.0), "Castiga a un rival expuesto")
+	# El escudero entra detrás del escudo.
+	var roster: Array[Catalog.Kind] = [Catalog.Kind.GUARD]
+	await open(1, roster)
+	brain = arena.brains[0]
+	brain.level = brain.level.duplicate()
+	brain.level.charge = 1.0
+	player.global_position = Vector3.ZERO
+	brain.body.global_position = Vector3(0, 0, -7)
+	brain.body.rotation.y = PI
+	var strikes := []
+	var shoved := [false]
+	brain.body._melee.strike_started.connect(func(kind: int, cut: int) -> void: strikes.append([kind, cut]))
+	brain.body._melee.hit_landed.connect(func(_target: Node3D, result: int) -> void:
+		shoved[0] = shoved[0] or (result == Guard.Result.BLOCKED and player._melee.is_shoved))
+	await frames(20)
+	player.movement_input.set_held(&"block-aim", true)
+	check(await until(func() -> bool: return not strikes.is_empty(), 6.0), "El escudero ataca")
+	await frames(40)
+	check(not strikes.is_empty() and strikes[0] == [Strikes.Kind.BASH, Strikes.Cut.THRUST], "Carga con el escudo (%s)" % [strikes])
+	check(shoved[0], "Y arrolla la guardia del jugador")
+	player.movement_input.set_held(&"block-aim", false)
+
+
+## Bot y jugador frente a frente, a distancia de golpe y sin que el bot ataque.
+func _face_off(brain: Brain) -> void:
+	brain.reset()
+	brain.body.respawn(Vector3(0, 0, -1.15), PI)
+	player.respawn(Vector3.ZERO, 0.0)
+	for i in 20:
+		brain._pause_left = 3.0
+		await physics_frame
+	brain.body.global_position = Vector3(0, 0, -1.15)
+	brain.body.rotation.y = PI
+	brain._engage(player)
+	await frames(2)
+
+
+## Un golpe completo contra el bot; cuenta cómo se aparta.
+func _attacked_by(attacker: CharacterBody3D, bot: CharacterBody3D, action: StringName, move: Vector2) -> Dictionary:
+	var seen := {"moved": false, "step": false, "guarded": false}
+	attacker.movement_input.move = move
+	attacker.movement_input.set_held(action, true)
+	for i in 40:
+		await physics_frame
+		attacker.movement_input.move = Vector2.ZERO
+		if bot._dash.dodging and not seen.moved:
+			seen.moved = true
+			seen.step = bot._dash.stepping
+			seen.guarded = bot._melee.guard.active
+	attacker.movement_input.set_held(action, false)
+	return seen
 
 
 func _turns() -> void:

@@ -85,7 +85,7 @@ func _running_heights() -> void:
 			var tag := "%.2f m, fondo %.2f" % [height, depth]
 			check(await _until_trip(), "Corriendo tropieza (%s)" % tag)
 			check(player.is_stumbling and not player.is_knocked_down, "Tropieza sin caerse (%s)" % tag)
-			check(player.posture.current < player.posture.max_posture, "Pierde postura (%s)" % tag)
+			check(player.balance.current < player.balance.max_posture and player.posture.ratio() == 1.0, "Pierde equilibrio, no postura (%s)" % tag)
 			var peak := 0.0
 			var frames_left := 0
 			while player.is_stumbling and frames_left < 120:
@@ -139,7 +139,7 @@ func _recovery_roll() -> void:
 	_hurdle(0.25)
 	await _go(true)
 	check(await _until_trip(), "Tropieza")
-	var before: float = player.posture.current
+	var before: float = player.balance.current
 	var stamina: float = player.stamina
 	await frames(5)
 	bot.held.assign([&"sprint", &"crouch"])
@@ -150,7 +150,7 @@ func _recovery_roll() -> void:
 		rolled = rolled or player.is_rolling
 	check(rolled and not player.is_stumbling, "C convierte el tropiezo en rodada")
 	check(player.stamina < stamina, "La rodada cuesta estamina")
-	check(player.posture.current > before, "Y salva equilibrio (%.0f -> %.0f)" % [before, player.posture.current])
+	check(player.balance.current > before, "Y salva equilibrio (%.0f -> %.0f)" % [before, player.balance.current])
 
 
 func _fast_fall() -> void:
@@ -224,9 +224,9 @@ func _shoved() -> void:
 	check(not player.receive_push(Vector3(0.4, 0, 0)), "Un roce lento no desequilibra")
 	check(player.receive_push(Vector3(2.0, 0, 0)), "Un empujón sí")
 	check(player.is_stumbling and not player.is_knocked_down, "Trastabilla sin caerse")
-	var lost: float = player.posture.max_posture - player.posture.current
+	var lost: float = player.balance.max_posture - player.balance.current
 	player.receive_push(Vector3(2.0, 0, 0))
-	check(is_equal_approx(player.posture.max_posture - player.posture.current, lost), "El mismo empujón sostenido no cuesta dos veces")
+	check(is_equal_approx(player.balance.max_posture - player.balance.current, lost), "El mismo empujón sostenido no cuesta dos veces")
 	await frames(20)
 	check(player.global_position.x > 0.35, "Se va hacia donde lo empujan (x=%.2f)" % player.global_position.x)
 	check(player._stumble_pose.weight > 0.8, "Con la pose de desequilibrio")
@@ -287,7 +287,11 @@ func _tackled() -> void:
 	await frames(20)
 	check(other._melee.guard.active, "El rival se cubre")
 	check(other.receive_tackle(Vector3(0, 0, -6)), "Recibe el tackle en guardia")
-	check(other.is_stumbling and not other.is_knocked_down, "De frente y cubierto, aguanta trastabillando")
+	var from: float = other.position.z
+	await frames(60)
+	check(other._melee.guard.active and not other.is_knocked_down, "De frente y cubierto, aguanta en pie sin bajar la guardia")
+	check(from - other.position.z > 1.0, "Pero el tackle lo arrastra (%.2f m)" % (from - other.position.z))
+	check(other.balance.ratio() < 1.0 and other.posture.ratio() == 1.0, "Y le quita equilibrio, no postura")
 
 
 func _crashes() -> void:

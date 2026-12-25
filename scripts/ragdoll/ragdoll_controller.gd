@@ -7,26 +7,36 @@ extends Node
 ##
 ## Músculos: con `muscle_strength` > 0, cada articulación lleva su giro relativo hacia
 ## la pose del inicio, así que el cuerpo cae con forma en vez de desplomarse. Con 0 el
-## ragdoll es pasivo, como al morir. No mantiene el equilibrio.
+## ragdoll es pasivo, como al morir. No mantiene el equilibrio. `set_tone` afloja o
+## tensa una parte, y `aim_bone` la dirige hacia un punto del mundo en vez de la pose.
+##
+## Cuerpos: las piezas chocan con el escenario, los objetos sueltos, las piezas de otros
+## personajes y el bulto de quien está de pie (BodyCore), nunca con las propias. Un objeto suelto solo nota el peso del
+## caído si su máscara incluye RAGDOLL_LAYER.
 ##
 ## Necesita Jolt Physics (project.godot): con Godot Physics, las articulaciones
 ## entran en resonancia al golpear el suelo y el ragdoll sale disparado.
 ##
 ## Uso: add_child(controller); controller.setup(skeleton, animation_player)
 ##      controller.start(velocidad_heredada, impulso, hueso, músculos)
+##      controller.strike(velocidad, punto)  # golpe localizado
 ##      controller.stop(tiempo_de_mezcla)  # vuelve a la animación
 
 signal started
 signal stopped
 
-## Capa física propia: choca solo con el mundo (capa 1). No choca con la cápsula del
-## personaje ni consigo mismaWAs, así que los miembros no se enganchan entre sí.
+## Capa física propia. Las piezas de un mismo cuerpo no chocan entre sí, para que los
+## miembros no se enganchen; con las de otro personaje, sí.
 const RAGDOLL_LAYER := 1 << 3
 const WORLD_MASK := 1
+const BodyCore = preload("res://scripts/ragdoll/body_core.gd")
+const PIECE_MASK := WORLD_MASK | RAGDOLL_LAYER | BodyCore.LAYER
+## Contactos que recuerda cada pieza por paso (ver pressing_bodies).
+const PIECE_CONTACTS := 6
 
-## hueso -> { end: hueso donde termina el segwWWWmento, mass, radius (m), swing/twist (°) }
+## hueso -> { end: hueso donde termina el segmento, mass, radius (m), swing/twist (°) }
 ## El padre físico es el ancestro más cercano de esta tabla (lo resuelve _nearest_body).
-## Sin deWAdos, cuello ni punta de pie: 16 cuerpos por personaje.
+## Sin dedos, cuello ni punta de pie: 16 cuerpos por personaje.
 const BONES := {
 	"mixamorig_Hips": {"end": "mixamorig_Spine", "mass": 12.0, "radius": 0.14},
 	"mixamorig_Spine": {"end": "mixamorig_Spine2", "mass": 8.0, "radius": 0.13, "swing": 20.0, "twist": 15.0},
@@ -63,15 +73,33 @@ const MUSCLE_MAX_SPIN := 30.0
 ## Velocidades máximas de cada pieza (m/s y rad/s); ver _limit_speeds.
 const MAX_LINEAR_SPEED := 20.0
 const MAX_ANGULAR_SPEED := 30.0
+## Cada pieza hereda el movimiento que llevaba en la animación, hasta estos límites
+## (m/s y rad/s): una pierna que daba un paso sigue dándolo al caer.
+const MAX_LIMB_SPEED := 5.0
+const MAX_LIMB_SPIN := 12.0
+## Golpe localizado: distancia (m) a la que ya se nota mucho menos, y parte que recibe
+## incluso la pieza más lejana.
+const STRIKE_REACH := 0.4
+const STRIKE_REST := 0.12
 
 var _container: Node3D
 ## Por hueso simulado: { "idx": int, "body": RigidBody3D, "parent": RigidBody3D,
-## "rest": Quaternion (rotación respecto del padre al empezar), "inertia": float }, padre → hijo.
+## "rest": Quaternion (rotación respecto del padre al empezar), "inertia": float,
+## "center" y "axis": Vector3 (locales), "velocity" y "spin": las que llevaba en la
+## animación, "tone": float, "aim": Vector3 }, padre → hijo.
 var _entries: Array[Dictionary] = []
 ## Mezcla de vuelta a la animación al terminar (ver stop).
 var _blend: PoseBlend
 ## Modificadores del esqueleto apagados durante el ragdoll, para reactivarlos.
 var _paused_modifiers: Array[SkeletonModifier3D] = []
+## Últimas dos poses dibujadas (en ejes del esqueleto) de los huesos que importan, con
+## los modificadores ya aplicados: fuera de skeleton_updated el esqueleto devuelve la
+## animación sin ellos, y el cuerpo saltaría a otra pose al caer.
+var _drawn := {}
+var _drawn_before := {}
+var _drawn_frame := -1
+var _drawn_gap := 0.0
+var _tracked: PackedInt32Array = []
 
 
 func setup(target_skeleton: Skeleton3D, target_animation_player: AnimationPlayer = null) -> void:
@@ -82,15 +110,83 @@ func setup(target_skeleton: Skeleton3D, target_animation_player: AnimationPlayer
 	_blend = PoseBlend.new()
 	_blend.name = "RagdollBlend"
 	skeleton.add_child(_blend)
+	for bone_name in BONES:
+		for idx in [_find_bone(bone_name), _find_bone(BONES[bone_name]["end"])]:
+			if idx >= 0 and not _tracked.has(idx):
+				_tracked.append(idx)
+	skeleton.skeleton_updated.connect(_remember_pose)
+
+
+func _remember_pose() -> void:
+	if is_active:
+		return
+	# Varias actualizaciones en el mismo cuadro son la misma pose.
+	if Engine.get_process_frames() != _drawn_frame:
+		_drawn_frame = Engine.get_process_frames()
+		_drawn_before = _drawn
+		_drawn_gap = get_process_delta_time()
+		_drawn = {}
+	for idx in _tracked:
+		_drawn[idx] = skeleton.get_bone_global_pose(idx)
 
 
 ## Cuerpo físico de un hueso (p. ej. "mixamorig_Hips"), o null.
 func body_for(bone_name: String) -> RigidBody3D:
+	return _entry_for(bone_name).get("body")
+
+
+func _entry_for(bone_name: String) -> Dictionary:
 	var idx := _find_bone(bone_name)
 	for entry in _entries:
 		if entry["idx"] == idx:
-			return entry["body"]
-	return null
+			return entry
+	return {}
+
+
+## Fuerza de una parte respecto de `muscle_strength`: 0 la deja suelta.
+func set_tone(bone_names: Array, tone: float) -> void:
+	for bone_name in bone_names:
+		var entry := _entry_for(bone_name)
+		if entry:
+			entry["tone"] = tone
+
+
+## El músculo lleva el hueso a apuntar hacia `direction` (global) en vez de a su pose.
+## Con Vector3.ZERO vuelve a la pose.
+func aim_bone(bone_name: String, direction: Vector3) -> void:
+	var entry := _entry_for(bone_name)
+	if entry:
+		entry["aim"] = direction.normalized()
+
+
+## Golpe en `at` (global) que cambia en `velocity` la velocidad del centro de masas.
+## Lo que está cerca del punto sale primero y arrastra al resto por las articulaciones:
+## en la cadera barre las piernas y dobla el tronco; en el pecho lo tumba de espaldas.
+func strike(velocity: Vector3, at: Vector3, reach := STRIKE_REACH) -> void:
+	var weights := PackedFloat32Array()
+	var mean := 0.0
+	for entry in _entries:
+		var far := _center_of(entry).distance_to(at) / reach
+		var weight := STRIKE_REST + exp(-far * far)
+		weights.append(weight)
+		mean += weight * (entry["body"] as RigidBody3D).mass
+	mean /= maxf(total_mass(), 0.001)
+	for i in _entries.size():
+		(_entries[i]["body"] as RigidBody3D).linear_velocity += velocity * weights[i] / mean
+
+
+## Objetos sueltos en contacto con el cuerpo. El valor es verdadero si alguna pieza lo
+## tiene encima, y no solo al lado.
+func loose_contacts() -> Dictionary:
+	var result := {}
+	for entry in _entries:
+		var state := PhysicsServer3D.body_get_direct_state((entry["body"] as RigidBody3D).get_rid())
+		for i in state.get_contact_count():
+			var other := state.get_contact_collider_object(i) as RigidBody3D
+			if other and not other.collision_layer & RAGDOLL_LAYER:
+				# La normal va del otro cuerpo hacia la pieza.
+				result[other] = result.get(other, false) or state.get_contact_local_normal(i).y < -0.35
+	return result
 
 
 func bodies() -> Array[RigidBody3D]:
@@ -114,6 +210,24 @@ func center_velocity() -> Vector3:
 		var body: RigidBody3D = entry["body"]
 		total += body.linear_velocity * body.mass
 	return total / maxf(total_mass(), 0.001)
+
+
+## Centro de masas (global): lo que de verdad cae y pesa, no la cadera.
+func center_of_mass() -> Vector3:
+	var total := Vector3.ZERO
+	for entry in _entries:
+		total += _center_of(entry) * (entry["body"] as RigidBody3D).mass
+	return total / maxf(total_mass(), 0.001)
+
+
+func _center_of(entry: Dictionary) -> Vector3:
+	return (entry["body"] as RigidBody3D).global_transform * (entry["center"] as Vector3)
+
+
+## Extremo del hueso (la muñeca del antebrazo, el cuello del pecho), global.
+func tip_of(bone_name: String) -> Vector3:
+	var entry := _entry_for(bone_name)
+	return (entry["body"] as RigidBody3D).global_transform * (entry["center"] * 2.0) if entry else Vector3.ZERO
 
 
 ## Velocidad media de los cuerpos, ponderada por su masa (m/s).
@@ -166,7 +280,8 @@ func start(inherited_velocity := Vector3.ZERO, impulse := Vector3.ZERO, impulse_
 		animation_player.active = false
 	for entry in _entries:
 		var body: RigidBody3D = entry["body"]
-		body.linear_velocity = inherited_velocity
+		body.linear_velocity = inherited_velocity + entry["velocity"]
+		body.angular_velocity = entry["spin"]
 		if impulse != Vector3.ZERO and skeleton.get_bone_name(entry["idx"]) == impulse_bone:
 			body.apply_central_impulse(impulse)
 	set_process(true)
@@ -229,16 +344,23 @@ func _physics_process(delta: float) -> void:
 		if parent == null:
 			continue
 		var body: RigidBody3D = entry["body"]
-		var target: Quaternion = parent.global_basis.get_rotation_quaternion() * entry["rest"]
-		var error := target * body.global_basis.get_rotation_quaternion().inverse()
+		var tone: float = entry["tone"]
+		if tone <= 0.0:
+			continue
+		var turn := body.global_basis.get_rotation_quaternion()
+		var error: Quaternion
+		if (entry["aim"] as Vector3).is_zero_approx():
+			error = parent.global_basis.get_rotation_quaternion() * (entry["rest"] as Quaternion) * turn.inverse()
+		else:
+			error = Quaternion(turn * (entry["axis"] as Vector3), entry["aim"])
 		if error.w < 0.0:
 			error = -error
 		var angle := 2.0 * acos(clampf(error.w, -1.0, 1.0))
 		var axis := Vector3(error.x, error.y, error.z)
 		var correction := axis.normalized() * angle if axis.length_squared() > 1e-10 else Vector3.ZERO
 		var spin := body.angular_velocity - parent.angular_velocity
-		var wanted := (correction * rate).limit_length(MUSCLE_MAX_SPIN)
-		body.angular_velocity = parent.angular_velocity + spin.lerp(wanted, blend)
+		var wanted := (correction * rate * tone).limit_length(MUSCLE_MAX_SPIN)
+		body.angular_velocity = parent.angular_velocity + spin.lerp(wanted, minf(blend * tone, 1.0))
 
 
 ## Freno de seguridad: ningún golpe del juego pide más que esto, así que una pieza
@@ -293,6 +415,11 @@ func _build() -> void:
 	_container.global_transform = Transform3D.IDENTITY
 
 	var skeleton_world := skeleton.global_transform
+	var capsules := get_tree().get_nodes_in_group(&"characters").filter(func(node: Node) -> bool: return node is CharacterBody3D and node.has_node(^"BodyCore"))
+	# El bulto propio tarda un paso en apagarse: que no empuje a sus piezas.
+	var own_core := get_parent().get_node_or_null(^"BodyCore")
+	if own_core:
+		capsules.append(own_core)
 	var body_by_bone := {}
 	var pending_joints: Array[Dictionary] = []
 	for bone_name in BONES:
@@ -302,8 +429,8 @@ func _build() -> void:
 		if idx < 0 or end_idx < 0:
 			push_warning("RagdollController: falta el hueso %s o %s." % [bone_name, spec["end"]])
 			continue
-		var bone_world := skeleton_world * skeleton.get_bone_global_pose(idx)
-		var to_end := (skeleton_world * skeleton.get_bone_global_pose(end_idx)).origin - bone_world.origin
+		var bone_world := skeleton_world * _pose_of(idx)
+		var to_end := (skeleton_world * _pose_of(end_idx)).origin - bone_world.origin
 		var length := to_end.length()
 		if length < 0.005:
 			continue
@@ -316,7 +443,10 @@ func _build() -> void:
 		body.linear_damp = 0.1
 		body.angular_damp = 3.0
 		body.collision_layer = RAGDOLL_LAYER
-		body.collision_mask = WORLD_MASK
+		body.collision_mask = PIECE_MASK
+		body.max_contacts_reported = PIECE_CONTACTS
+		for other: PhysicsBody3D in body_by_bone.values() + capsules:
+			body.add_collision_exception_with(other)
 		_container.add_child(body)
 		body.global_transform = Transform3D(rotation, bone_world.origin)
 
@@ -339,7 +469,8 @@ func _build() -> void:
 		# músculo dé la misma respuesta a un brazo y al torso.
 		var inertia: float = body.mass * (length * length / 12.0 + radius * radius / 4.0)
 		_entries.append({"idx": idx, "body": body, "parent": parent_body, "rest": rest, "inertia": inertia,
-			"center": direction_local * length * 0.5})
+			"center": direction_local * length * 0.5, "axis": direction_local, "tone": 1.0, "aim": Vector3.ZERO,
+			"velocity": _limb_velocity(idx, end_idx), "spin": _limb_spin(idx)})
 		if parent_body and spec.has("swing"):
 			pending_joints.append({"parent": parent_body, "child": body, "origin": bone_world.origin,
 				"axis": to_end.normalized(), "swing": spec["swing"], "twist": spec["twist"]})
@@ -347,6 +478,32 @@ func _build() -> void:
 	for data in pending_joints:
 		_make_joint(data)
 
+
+
+## Pose dibujada del hueso, o la de la animación si todavía no se dibujó ninguna.
+func _pose_of(idx: int) -> Transform3D:
+	return _drawn[idx] if _drawn.has(idx) else skeleton.get_bone_global_pose(idx)
+
+
+## Velocidad (global, m/s) del medio del hueso por la animación, sin la del personaje.
+func _limb_velocity(idx: int, end_idx: int) -> Vector3:
+	if _drawn_gap <= 0.0 or not (_drawn_before.has(idx) and _drawn_before.has(end_idx)):
+		return Vector3.ZERO
+	var now := (_pose_of(idx).origin + _pose_of(end_idx).origin) * 0.5
+	var before: Vector3 = (_drawn_before[idx].origin + _drawn_before[end_idx].origin) * 0.5
+	return (skeleton.global_basis * (now - before) / _drawn_gap).limit_length(MAX_LIMB_SPEED)
+
+
+func _limb_spin(idx: int) -> Vector3:
+	if _drawn_gap <= 0.0 or not _drawn_before.has(idx):
+		return Vector3.ZERO
+	var turn := _pose_of(idx).basis.get_rotation_quaternion() * (_drawn_before[idx] as Transform3D).basis.get_rotation_quaternion().inverse()
+	if turn.w < 0.0:
+		turn = -turn
+	var angle := turn.get_angle()
+	if angle < 0.001:
+		return Vector3.ZERO
+	return (skeleton.global_basis.orthonormalized() * turn.get_axis() * angle / _drawn_gap).limit_length(MAX_LIMB_SPIN)
 
 
 ## Joint cónico en el origen del hueso hijo. Su eje de torsión es X, así que se orienta

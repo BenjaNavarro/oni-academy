@@ -1,6 +1,12 @@
 extends RefCounted
 ## El mismo cuerpo físico se recoge, acompaña al jugador y vuelve al escenario.
 ## Las señales solo registran intenciones. Player resuelve la cornisa antes de tick.
+##
+## Con el balón:
+## - attack: un toque amaga; mantenido, lanza. Sin apuntar sale solo y siempre con
+##   la misma potencia. Apuntando, carga mientras se mantiene y lanza al soltar.
+## - block-aim: apunta. Soltarlo durante una carga la cancela.
+## - throw_object: lanzamiento con carga, también para las cajas.
 
 const CarryPose = preload("res://scripts/player/animation/carry_pose.gd")
 const PickupPose = preload("res://scripts/player/animation/pickup_pose.gd")
@@ -25,11 +31,29 @@ const STEP_SPEED := 1.8
 ## Distancia del cuerpo a la que se deja un objeto (m, más medio objeto).
 const SET_DISTANCE := 0.55
 enum Gesture { NONE, PICK, SET }
+## Soltar el clic antes de este tiempo (s) amaga; mantenerlo más, lanza.
+const FEINT_TIME := 0.16
+## Segundos que tarda el brazo en extenderse al lanzar.
+const DELIVERY_TIME := 0.065
+## El amague extiende el brazo hasta esta fracción del pase y lo recoge en este tiempo (s).
+const FEINT_REACH := 0.6
+const FEINT_RETURN := 0.16
+## Rapidez con la que se entra y se sale de la mira, igual que con las armas.
+const AIM_RATE := 6.0
 
 var held: RigidBody3D
 var candidate: RigidBody3D
 var use_requested := false
 var charge := 0.0
+## Apuntando con el balón (clic derecho mantenido).
+var aiming := false
+## Mezcla 0..1 de la mira, para la cámara y la velocidad.
+var aim_blend := 0.0
+var _press_time := 0.0
+## Pase sin apuntar: usa la potencia fija en vez de la carga.
+var _quick := false
+var _quick_power := 0.4
+var _feinting := false
 var _button: StringName = &""
 var _throw_pending := false
 var _carrier: CharacterBody3D
@@ -73,12 +97,13 @@ var _set_blend := 0.0
 var stow := Callable()
 
 
-func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: float, charge_time: float, limit: float) -> void:
+func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: float, charge_time: float, limit: float, quick_power: float) -> void:
 	_carrier = body
 	_camera = camera
 	_reach = reach
 	_charge_time = charge_time
 	_weight_limit = limit
+	_quick_power = quick_power
 	var sphere := SphereShape3D.new()
 	# La búsqueda abarca también lo que está en el suelo o en alto; el alcance se
 	# mide después en horizontal.
@@ -98,25 +123,71 @@ func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: floa
 
 func switch_ball_hand() -> void:
 	# Una vez soltado el botón de pase, completar el gesto ya elegido.
-	if is_instance_valid(held) and held.is_in_group(BALL) and not _throw_pending:
+	if holding_ball() and not _throw_pending:
 		_target_hand = 1.0 - _target_hand
 
 
+func holding_ball() -> bool:
+	return is_instance_valid(held) and held.is_in_group(BALL)
+
+
 func press(action: StringName) -> void:
+	if action == &"block-aim":
+		aiming = holding_ball()
+		return
 	if not is_instance_valid(held) or _button != &"":
 		return
-	if action == &"throw_object" or (action == &"attack" and held.is_in_group(BALL)):
+	if action == &"throw_object" or (action == &"attack" and holding_ball()):
 		_button = action
+		_press_time = 0.0
 
 
 func release(action: StringName) -> void:
-	if action == _button and _button != &"":
+	if action == &"block-aim":
+		aiming = false
+		# Sin apuntar no hay potencia que elegir: la carga a medias se pierde.
+		if _button == &"attack" and charge > 0.0 and not _throw_pending:
+			_button = &""
+			charge = 0.0
+		return
+	if _button == &"" or action != _button or _throw_pending:
+		return
+	if action == &"attack" and (_press_time < FEINT_TIME or gesture == Gesture.SET):
+		_button = &""
+		_feinting = gesture != Gesture.SET
+		return
+	_throw_pending = true
+
+
+## Clic mantenido: pasado el margen del amague, carga si apunta o lanza si no.
+func _advance_click(delta: float) -> void:
+	_press_time += delta
+	if _press_time < FEINT_TIME:
+		return
+	if aiming:
+		charge = minf(1.0, charge + delta / _charge_time)
+	else:
+		_quick = true
 		_throw_pending = true
+
+
+## Avanza la mezcla de la mira. Verdadero si la cámara tiene que seguirla.
+func update_aim(delta: float) -> bool:
+	var before := aim_blend
+	aim_blend = move_toward(aim_blend, 1.0 if aiming else 0.0, delta * AIM_RATE)
+	return before > 0.0 or aim_blend > 0.0
+
+
+func reset_aim() -> void:
+	aiming = false
+	aim_blend = 0.0
 
 
 func cancel_charge() -> void:
 	_button = &""
 	_throw_pending = false
+	_quick = false
+	_feinting = false
 	charge = 0.0
 	_pose.delivery = 0.0
 
@@ -224,6 +295,7 @@ func _detach(grace := 0.0) -> void:
 	_end_turn()
 	held.sleeping = false
 	held = null
+	aiming = false
 	cancel_charge()
 
 
@@ -288,7 +360,7 @@ func _aim() -> Vector3:
 
 
 func _throw(strength: float, spend: Callable) -> void:
-	var power := charge
+	var power := _quick_power if _quick else charge
 	var cost := (5.0 + 0.7 * held.mass) * power
 	# Con la estamina agotada aún se puede hacer el pase corto.
 	if cost > 0.0 and not spend.call(cost, &"throw_object"):
@@ -378,7 +450,7 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		# También mientras se incorpora tras recoger: dejarlo empieza desde ahí.
 		if use and gesture != Gesture.SET:
 			# Con un pase preparándose, F lo cancela y suelta al instante.
-			var passing := _button != &"" or _throw_pending or charge > 0.0
+			var passing := _button != &"" or _throw_pending or _feinting or charge > 0.0
 			var spot := _set_point() if _carrier.is_on_floor() and not turning and not passing else {}
 			if spot.is_empty():
 				drop()
@@ -401,7 +473,10 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		_set_target = spot["point"]
 		_set_blend = smoothstep(0.0, 0.5, progress)
 	if _button != &"" and not _throw_pending and not setting:
-		charge = minf(1.0, charge + delta / _charge_time)
+		if _button == &"attack":
+			_advance_click(delta)
+		else:
+			charge = minf(1.0, charge + delta / _charge_time)
 	var ball := held.is_in_group(BALL)
 	var lift := smoothstep(0.0, 1.0, charge)
 	var offset: Vector3
@@ -409,11 +484,22 @@ func tick(delta: float, height: float, strength: float, spend: Callable, show_hi
 		_pose.hand_blend = move_toward(_pose.hand_blend, _target_hand, delta / HANDOFF_TIME)
 		# La preparación del brazo es independiente de la potencia. Un toque
 		# rápido completa el gesto sin sumar carga después de soltar el botón.
-		var duration := 0.10 if _throw_pending else 0.22
+		var duration := 0.10 if _throw_pending or _feinting else 0.22
 		# Si se soltó el botón en el cruce, la carga ya quedó fija. Esperar a la mano receptora.
-		if _throw_pending and is_equal_approx(_windup, 1.0) and is_equal_approx(_pose.hand_blend, _target_hand):
-			_pose.delivery = minf(1.0, _pose.delivery + delta / 0.065)
-		_windup = move_toward(_windup, 1.0 if _button != &"" else 0.0, delta / duration)
+		var raised := is_equal_approx(_windup, 1.0) and is_equal_approx(_pose.hand_blend, _target_hand)
+		if _throw_pending:
+			_feinting = false
+			if raised:
+				_pose.delivery = minf(1.0, _pose.delivery + delta / DELIVERY_TIME)
+		elif _feinting:
+			# El amague sale igual que el pase, pero el brazo frena a medio camino.
+			if raised:
+				_pose.delivery = move_toward(_pose.delivery, FEINT_REACH, delta / DELIVERY_TIME)
+				_feinting = _pose.delivery < FEINT_REACH
+		else:
+			_pose.delivery = move_toward(_pose.delivery, 0.0, delta / FEINT_RETURN)
+		var up_high := _button != &"" or _feinting or _pose.delivery > 0.0 or (aiming and not setting)
+		_windup = move_toward(_windup, 1.0 if up_high else 0.0, delta / duration)
 		lift = smoothstep(0.0, 1.0, _windup)
 	if ball and turning:
 		_pose.roll_clearance = (_size.y * 0.5 + 0.035) / up.length() if rolling else 0.0

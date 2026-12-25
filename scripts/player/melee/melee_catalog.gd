@@ -14,31 +14,38 @@ enum Cut { STRAIGHT, UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_R
 
 const MOVE_DEADZONE := 0.35
 
+## Arrollamiento de lo que se lanza con todo el cuerpo: patada aérea, carga y tackle.
+const TRAMPLE := 0.4
+
 ## Valores de partida de cada tipo de golpe. Distancias en metros para un personaje
 ## de escala 1; el controlador las multiplica por la escala real.
+## `posture` abre la defensa del rival y `topple` le quita equilibrio (lo tira). Los
+## puños rompen la postura casi sin mover al rival; patadas, vara larga y escudo, sí.
+## `trample` (0..1) es la parte del empuje y del desequilibrio que atraviesa una guardia:
+## 0 en los golpes que se detienen del todo; 1 en algo que no se puede frenar.
 const _BASE := {
 	Kind.BATON: {
-		"stamina": 7.0, "trauma": 12.0, "posture": 21.0,
+		"stamina": 7.0, "trauma": 12.0, "posture": 21.0, "topple": 6.0,
 		"knockback": 2.0, "hitstun": 0.26,
 		"reach": 0.80, "radius": 0.12,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.STAFF: {
-		"stamina": 12.0, "trauma": 17.0, "posture": 35.0,
+		"stamina": 12.0, "trauma": 17.0, "posture": 35.0, "topple": 14.0,
 		"knockback": 3.8, "hitstun": 0.34,
 		"reach": 1.44, "radius": 0.14,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.PUNCH: {
 		"windup": 0.115, "active": 0.125, "recover": 0.225,
-		"stamina": 5.0, "trauma": 7.0, "posture": 14.0,
+		"stamina": 5.0, "trauma": 7.0, "posture": 14.0, "topple": 3.0,
 		"knockback": 0.95, "hitstun": 0.22,
 		"reach": 0.95, "radius": 0.18, "height": 1.44,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
 	Kind.KICK: {
 		"windup": 0.18, "active": 0.16, "recover": 0.31,
-		"stamina": 9.0, "trauma": 6.0, "posture": 26.0,
+		"stamina": 9.0, "trauma": 6.0, "posture": 26.0, "topple": 12.0,
 		"knockback": 4.0, "hitstun": 0.38,
 		"reach": 1.20, "radius": 0.21, "height": 1.04,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
@@ -46,7 +53,7 @@ const _BASE := {
 	# Golpe de escudo: casi no hiere, pero empuja y desarma la postura.
 	Kind.BASH: {
 		"windup": 0.19, "active": 0.14, "recover": 0.34,
-		"stamina": 11.0, "trauma": 4.0, "posture": 38.0,
+		"stamina": 11.0, "trauma": 4.0, "posture": 38.0, "topple": 18.0,
 		"knockback": 4.6, "hitstun": 0.36,
 		"reach": 0.92, "radius": 0.26, "height": 1.22,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
@@ -68,22 +75,23 @@ const _PUNCH_CUTS := {
 }
 
 const _KICK_CUTS := {
-	Cut.STRAIGHT: {"mul": {"knockback": 1.3}},
+	Cut.STRAIGHT: {"mul": {"knockback": 1.3, "topple": 1.25}},
 	Cut.UP: {"mul": {"windup": 1.25, "recover": 1.15, "trauma": 1.6, "reach": 0.95, "stamina": 1.2}, "height": 1.55},
-	Cut.DOWN: {"mul": {"windup": 0.9, "recover": 0.95, "trauma": 0.8, "posture": 1.5, "stamina": 0.9}, "height": 0.45},
+	# A las piernas: poco daño, pero es lo que más desequilibra.
+	Cut.DOWN: {"mul": {"windup": 0.9, "recover": 0.95, "trauma": 0.8, "posture": 1.5, "topple": 1.5, "stamina": 0.9}, "height": 0.45},
 	Cut.LEFT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "stamina": 1.2}, "height": 1.0},
 	Cut.RIGHT: {"mul": {"windup": 1.1, "recover": 1.05, "trauma": 1.4, "posture": 1.2, "stamina": 1.2}, "height": 1.0},
 	Cut.UP_LEFT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "stamina": 1.2}, "height": 1.4},
 	Cut.UP_RIGHT: {"mul": {"windup": 1.2, "recover": 1.1, "trauma": 1.4, "posture": 1.1, "stamina": 1.2}, "height": 1.4},
-	Cut.DOWN_LEFT: {"mul": {"posture": 1.4, "trauma": 0.9}, "height": 0.6},
-	Cut.DOWN_RIGHT: {"mul": {"posture": 1.4, "trauma": 0.9}, "height": 0.6},
-	Cut.THRUST: {"mul": {"windup": 1.2, "recover": 1.6, "trauma": 1.6, "posture": 1.5, "reach": 1.08, "knockback": 1.4, "stamina": 1.7}, "height": 1.0, "lunge_speed": 7.5, "lunge_time": 0.24},
+	Cut.DOWN_LEFT: {"mul": {"posture": 1.4, "topple": 1.4, "trauma": 0.9}, "height": 0.6},
+	Cut.DOWN_RIGHT: {"mul": {"posture": 1.4, "topple": 1.4, "trauma": 0.9}, "height": 0.6},
+	Cut.THRUST: {"mul": {"windup": 1.2, "recover": 1.6, "trauma": 1.6, "posture": 1.5, "topple": 1.5, "reach": 1.08, "knockback": 1.4, "stamina": 1.7}, "height": 1.0, "lunge_speed": 7.5, "lunge_time": 0.24},
 }
 
 
 ## Al correr, el golpe de escudo es una carga.
 const _BASH_CUTS := {
-	Cut.THRUST: {"mul": {"windup": 1.15, "recover": 1.45, "trauma": 1.5, "posture": 1.35, "knockback": 1.35, "stamina": 1.6}, "lunge_speed": 7.0, "lunge_time": 0.26},
+	Cut.THRUST: {"mul": {"windup": 1.15, "recover": 1.45, "trauma": 1.5, "posture": 1.35, "topple": 1.35, "knockback": 1.35, "stamina": 1.6}, "lunge_speed": 7.0, "lunge_time": 0.26, "trample": TRAMPLE},
 }
 
 
@@ -134,6 +142,7 @@ static func _set_rod_timing(result: Dictionary, kind: int, strength: float) -> v
 
 static func technique(kind: int, cut: int, crouched := false, aerial := false, stats: CharacterStats = null) -> Dictionary:
 	var result: Dictionary = _BASE[kind].duplicate()
+	result["trample"] = 0.0
 	var rod := kind in [Kind.BATON, Kind.STAFF]
 	if rod:
 		_set_rod_timing(result, kind, stats.efficiency(&"fuerza") if stats else 0.0)
@@ -158,7 +167,7 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 	var vertical := vertical_sign(cut)
 	if aerial:
 		result.merge({"windup": 0.085, "active": 0.21, "recover": 0.30,
-			"stamina": 13.0, "posture": 35.0, "knockback": 5.0, "height": 0.68 + vertical * 0.32}, true)
+			"stamina": 13.0, "posture": 35.0, "topple": 22.0, "knockback": 5.0, "trample": TRAMPLE, "height": 0.68 + vertical * 0.32}, true)
 	elif rod and cut == Cut.THRUST:
 		# El paso de ambas varas conserva la velocidad de marcha.
 		result["recover"] *= 1.3

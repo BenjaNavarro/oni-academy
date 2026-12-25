@@ -3,5 +3,7 @@
 [ext_resource type="Script" path="res://scripts/push_container.gd" id="1_push"]
 
 [node name="PushContainer" type="RigidBody3D"]
+collision_mask = 9
 mass = 90.0
+max_contacts_reported = 8
 script = ExtResource("1_push")

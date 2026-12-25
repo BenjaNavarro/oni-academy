@@ -17,6 +17,11 @@ const MAPS := [
 		"detail": "Todos contra todos, a puños y patadas.",
 		"scene": "res://scenes/bot_arena.tscn",
 	},
+	{
+		"name": "Carrera de tackles",
+		"detail": "Por oleadas. Esquiva tackles y obstáculos hasta el torii.",
+		"scene": "res://scenes/tackle_run.tscn",
+	},
 ]
 
 ## Un botón por mapa, en el orden de MAPS.

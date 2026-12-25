@@ -21,6 +21,13 @@ func check(ok: bool, message: String) -> void:
 		push_error(message)
 
 
+## Recoge el equipo que el mapa de movimiento deja en el suelo.
+func gear_up() -> void:
+	for item in get_nodes_in_group(&"inventory_items"):
+		if preload("res://scripts/inventory/item_catalog.gd").is_equipment(item.item_id):
+			player.pick_up(item)
+
+
 func frames(n: int) -> void:
 	for i in n:
 		await physics_frame
@@ -47,6 +54,14 @@ func tap(code: Key) -> void:
 func mouse(down: bool) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func aim(down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_RIGHT
 	event.pressed = down
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
@@ -129,6 +144,7 @@ func _run() -> void:
 	await _test_ball_arm()
 	await _test_ball_handoff()
 	await _test_throw()
+	await _test_click()
 	await _test_pickup()
 	await _test_ledge()
 	await _test_lifecycle()
@@ -182,6 +198,7 @@ func _test_ball_arm() -> void:
 		"Solo la mano derecha sujeta el balón al correr")
 	grip.clear()
 	free_hand.clear()
+	aim(true)
 	mouse(true)
 	await frames(19)
 	var prepared := item.position
@@ -193,6 +210,7 @@ func _test_ball_arm() -> void:
 	rig.skeleton_updated.disconnect(measure)
 	mouse(false)
 	await _await_pass()
+	aim(false)
 	check(item.position.z < prepared.z - 0.12 and item.linear_velocity.z < -8.0,
 		"La pelota avanza en la mano antes de salir hacia la mira")
 	await frames(25)
@@ -270,8 +288,8 @@ func _test_ball_handoff() -> void:
 	tap(KEY_Q)
 	await frames(5)
 	mouse(true)
+	await frames(12)
 	mouse(false)
-	await frames(5)
 	check(player.held_object == item and is_zero_approx(player._carry.charge), "El cruce no añade potencia al pase")
 	for i in 24:
 		await physics_frame
@@ -299,10 +317,9 @@ func _test_throw() -> void:
 	check(player.held_object == item, "El mismo balón se puede recuperar")
 	player.camera_mount.rotation.x = 0.42
 	await frames(3)
-	mouse(true)
-	mouse(false)
+	tap(KEY_G)
 	await _await_pass()
-	check(not player.held_object and item.linear_velocity.y > 2.0, "Clic y elevación de la cámara")
+	check(not player.held_object and item.linear_velocity.y > 2.0, "Toque de G y elevación de la cámara")
 	check(item.linear_velocity.length() > 6.0 and item.linear_velocity.length() < 9.0, "Pase corto")
 	fixture()
 	item = ball()
@@ -329,6 +346,115 @@ func _test_throw() -> void:
 	key(KEY_G, false)
 	await _await_pass()
 	check(not player.held_object and item.linear_velocity.length() < 9.0, "Sin estamina queda el pase corto")
+
+
+## Prepara un personaje con el balón ya en la mano.
+func _with_ball() -> RigidBody3D:
+	fixture()
+	var item := ball()
+	await frames(6)
+	tap(KEY_F)
+	await frames(30)
+	check(player.held_object == item, "Prepara la prueba: el balón está en las manos")
+	return item
+
+
+## Mantiene el clic hasta que el balón sale (o `limit` cuadros), lo suelta y devuelve la rapidez.
+func _hold_click(item: RigidBody3D, limit: int) -> float:
+	mouse(true)
+	for i in limit:
+		await physics_frame
+		if not player.held_object:
+			break
+	mouse(false)
+	if player.held_object:
+		await _await_pass()
+	return item.linear_velocity.length()
+
+
+## Clic izquierdo: un toque amaga y mantenido lanza. La potencia solo se elige apuntando.
+func _test_click() -> void:
+	var item := await _with_ball()
+	var carry = player._carry
+	var tucked := item.position
+
+	# Amague sin apuntar.
+	var stamina: float = player.stamina
+	mouse(true)
+	await frames(5)
+	mouse(false)
+	var highest := -INF
+	var cocked := -INF
+	var swing := 0.0
+	for i in 50:
+		await physics_frame
+		highest = maxf(highest, item.position.y)
+		# Recorrido hacia delante desde que el brazo queda armado atrás.
+		cocked = maxf(cocked, item.position.z)
+		if item.position.y > tucked.y + 0.35:
+			swing = maxf(swing, cocked - item.position.z)
+	check(player.held_object == item, "Un toque de clic no suelta el balón")
+	check(highest > tucked.y + 0.35 and swing > 0.2, "El amague sube el balón y extiende el brazo")
+	check(item.position.distance_to(tucked) < 0.08, "Tras el amague el balón vuelve bajo el brazo")
+	check(player.stamina >= stamina, "Amagar no cuesta estamina")
+
+	# Sin apuntar sale solo y siempre con la misma potencia.
+	mouse(true)
+	await frames(8)
+	check(player.held_object == item and carry.charge == 0.0, "Sin apuntar el clic no carga")
+	await frames(12)
+	check(not player.held_object, "Mantener el clic sin apuntar lanza sin esperar a soltarlo")
+	mouse(false)
+	var speeds: Array[float] = []
+	for hold in [11, 90]:
+		item = await _with_ball()
+		speeds.append(await _hold_click(item, hold))
+	check(absf(speeds[0] - speeds[1]) < 0.3, "Mantener más el clic no cambia la potencia (%.1f y %.1f m/s)" % speeds)
+	check(speeds[0] > 10.0 and speeds[0] < 14.0, "El pase sin apuntar tiene potencia media (%.1f m/s)" % speeds[0])
+
+	# Apuntar: levanta el balón, acerca la cámara y no sube la guardia.
+	item = await _with_ball()
+	carry = player._carry
+	aim(true)
+	await frames(30)
+	check(carry.aiming and carry.aim_blend == 1.0 and player.camera_arm.spring_length < 1.4, "El clic derecho apunta y acerca la cámara")
+	check(item.position.y > tucked.y + 0.35 and player.held_object == item and carry.charge == 0.0, "Apuntar prepara el brazo sin cargar")
+	check(not player._melee.guard.active and not player._melee.guard.held, "Con el balón no se levanta la guardia")
+	mouse(true)
+	await frames(5)
+	mouse(false)
+	await frames(40)
+	check(player.held_object == item and item.position.y > tucked.y + 0.35, "También se amaga apuntando y se sigue en la mira")
+	mouse(true)
+	await frames(30)
+	check(carry.charge > 0.2 and player.held_object == item, "Apuntando, mantener el clic carga")
+	aim(false)
+	mouse(false)
+	await frames(40)
+	check(player.held_object == item and carry.charge == 0.0 and item.position.distance_to(tucked) < 0.08, "Dejar de apuntar cancela la carga sin lanzar")
+	check(is_equal_approx(player.camera_arm.spring_length, 1.8), "La cámara vuelve a su distancia")
+
+	# Apuntando la potencia depende del tiempo.
+	speeds.clear()
+	for hold in [14, 60]:
+		item = await _with_ball()
+		aim(true)
+		await frames(6)
+		speeds.append(await _hold_click(item, hold))
+		check(not player._carry.aiming, "Al lanzar termina la mira")
+		await frames(20)
+		check(not player._melee.guard.active and is_equal_approx(player.camera_arm.spring_length, 1.8), "Tras lanzar no queda ni guardia ni acercamiento")
+		aim(false)
+	check(speeds[0] < 10.0 and speeds[1] > 16.0, "Apuntando se controla la potencia (%.1f y %.1f m/s)" % speeds)
+
+	# Perder la conciencia apuntando devuelve la cámara.
+	item = await _with_ball()
+	aim(true)
+	await frames(20)
+	player.take_damage(player.max_vitality)
+	await frames(2)
+	check(not player.held_object and is_equal_approx(player.camera_arm.spring_length, 1.8), "Caer inconsciente apuntando libera balón y cámara")
+	aim(false)
 
 
 func _test_pickup() -> void:

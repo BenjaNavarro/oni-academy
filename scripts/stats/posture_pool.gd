@@ -1,7 +1,7 @@
 extends RefCounted
-## Postura (equilibrio): se pierde con caídas e impactos y se recupera en segundos.
-## Al agotarse el personaje pierde el equilibrio hasta recuperar una fracción de
-## la postura. Una instancia por personaje.
+## Reserva que se rompe al agotarse y vuelve a servir al recuperar una fracción.
+## Cada personaje tiene dos: la postura (rota, queda expuesto) y el equilibrio
+## (roto, se cae). Ver «Postura y equilibrio» en el README.
 
 signal posture_broken
 signal posture_recovered
@@ -10,9 +10,9 @@ var max_posture: float
 var current: float
 var recovery_left := 0.0
 var is_broken := false
-## Fracción del máximo necesaria para recuperar el equilibrio (histéresis).
+## Fracción del máximo necesaria para dejar de estar rota (histéresis).
 var recover_ratio := 0.5
-## Espera extra antes de recuperarse cuando la postura se rompe.
+## Espera extra antes de recuperarse cuando se rompe.
 var break_delay := 1.0
 
 
@@ -30,13 +30,14 @@ func set_max(maximum: float) -> void:
 	current = minf(current, max_posture)
 
 
-## Pierde postura y reinicia la espera de recuperación. Devuelve true si se rompió.
+## Resta y reinicia la espera de recuperación. Devuelve true si se rompió. Una vez rota
+## no pierde más: los golpes que siguen no alargan la espera.
 func lose(amount: float, delay: float) -> bool:
-	if amount <= 0.0:
+	if amount <= 0.0 or is_broken:
 		return false
 	current = maxf(0.0, current - amount)
 	recovery_left = maxf(recovery_left, delay)
-	if current <= 0.0 and not is_broken:
+	if current <= 0.0:
 		is_broken = true
 		recovery_left = maxf(recovery_left, break_delay)
 		posture_broken.emit()
@@ -44,7 +45,7 @@ func lose(amount: float, delay: float) -> bool:
 	return false
 
 
-## Equilibrio completo de inmediato.
+## Llena de inmediato.
 func restore() -> void:
 	current = max_posture
 	recovery_left = 0.0

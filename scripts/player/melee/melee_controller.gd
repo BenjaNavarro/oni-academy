@@ -41,6 +41,12 @@ const FEINT_REFUND := 0.7
 const RIPOSTE_TIME := 0.7
 const RIPOSTE_WINDUP := 0.6
 const RIPOSTE_DAMAGE := 1.25
+## Con la postura rota no hay defensa: el golpe hiere más.
+const EXPOSED_DAMAGE := 1.5
+## Desviar un golpe que arrolla deja pasar la mitad que bloquearlo.
+const PARRY_TRAMPLE := 0.5
+## Frenado de un cuerpo empujado (m/s²), aturdido o en guardia.
+const RECOIL_BRAKE := 13.0
 const PARRY_STAGGER := 0.55
 const PARRY_POSTURE_LOSS := 22.0
 const BLOCK_TRAUMA := 0.2
@@ -90,6 +96,8 @@ class Context extends RefCounted:
 	## (lado: int) -> void. +1 cámara sobre el hombro derecho, -1 sobre el izquierdo.
 	var set_camera_side: Callable
 	var posture_delay := 1.0
+	## (cantidad: float) -> void. El personaje decide si se cae.
+	var lose_balance: Callable
 
 
 ## Un golpe en vuelo hacia un defensor.
@@ -101,6 +109,10 @@ class Hit extends RefCounted:
 	var direction := Vector3.ZERO
 	var trauma := 0.0
 	var posture := 0.0
+	## Equilibrio que quita si entra limpio.
+	var topple := 0.0
+	## Parte del empuje y del desequilibrio que atraviesa la guardia (0..1).
+	var trample := 0.0
 	var knockback := 0.0
 	var hitstun := 0.0
 	var low := false
@@ -128,6 +140,8 @@ var stagger_left := 0.0
 var riposte_left := 0.0
 var lunge_left := 0.0
 var lunge_velocity := Vector3.ZERO
+## Arrastre de un golpe que arrolla la guardia. Se retrocede sin bajarla.
+var shove := Vector3.ZERO
 var reaction := Vector3.ZERO
 var impact_left := 0.0
 var _air_allowed := false
@@ -135,9 +149,16 @@ var _air_used := false
 var _crouched := false
 var _swept_to := 0.0
 
+var is_shoved: bool:
+	get:
+		return shove != Vector3.ZERO
 var is_lunging: bool:
 	get:
 		return lunge_left > 0.0
+## Postura rota: abierto a un contraataque.
+var exposed: bool:
+	get:
+		return _ctx != null and _ctx.posture.is_broken
 var is_busy: bool:
 	get:
 		return strike.is_busy() or stagger_left > 0.0
@@ -298,6 +319,7 @@ func tick(delta: float) -> void:
 	if advance > 0.0:
 		_tick_strike(advance)
 	_tick_lunge(delta)
+	shove = shove.move_toward(Vector3.ZERO, RECOIL_BRAKE * delta)
 	if _buffer_left <= 0.0:
 		_buffered_kind = -1
 	if _buffered_kind < 0 or not _free or stagger_left > 0.0:
@@ -356,7 +378,7 @@ func _tick_lunge(delta: float) -> void:
 
 ## Factor de velocidad según lo que esté haciendo el personaje.
 func speed_factor() -> float:
-	if stagger_left > 0.0:
+	if stagger_left > 0.0 or exposed:
 		return SPEED_STAGGER
 	match strike.phase:
 		Strike.Phase.WINDUP: return SPEED_WINDUP
@@ -381,6 +403,7 @@ func cancel() -> void:
 	stagger_left = 0.0
 	riposte_left = 0.0
 	shield_impact = 0.0
+	shove = Vector3.ZERO
 	reaction = Vector3.ZERO
 	readiness = 0.0
 	_combat_time = 0.0
@@ -561,7 +584,9 @@ func _make_hit(direction: Vector3) -> Hit:
 	var bonus := RIPOSTE_DAMAGE if strike.riposte else 1.0
 	hit.trauma = float(strike.tech["trauma"]) * bonus
 	hit.posture = float(strike.tech["posture"]) * bonus
+	hit.topple = float(strike.tech["topple"]) * bonus
 	hit.knockback = float(strike.tech["knockback"])
+	hit.trample = float(strike.tech["trample"])
 	hit.hitstun = float(strike.tech["hitstun"])
 	return hit
 
@@ -602,7 +627,26 @@ func receive(hit: Hit) -> int:
 				_take_hit(hit)
 		_:
 			_take_hit(hit)
+	# Con todo el cuerpo detrás, parar el golpe no para el empuje.
+	if result == Guard.Result.BLOCKED:
+		trample(hit.direction, hit.knockback, hit.topple, hit.trample)
+	elif result == Guard.Result.PARRIED:
+		trample(hit.direction, hit.knockback, hit.topple, hit.trample * PARRY_TRAMPLE)
 	return result
+
+
+## Arrastra a quien aguantó la embestida y le quita equilibrio. `through` es la parte que
+## pasa: con 0,4 retrocede el 40 % de lo que retrocedería sin defenderse (la distancia de
+## frenado va con el cuadrado de la velocidad).
+func trample(direction: Vector3, knockback: float, topple: float, through: float) -> void:
+	if through <= 0.0:
+		return
+	_ctx.lose_balance.call(topple * through)
+	var push := direction * knockback * sqrt(through)
+	if push.length() > shove.length():
+		shove = push
+	_ctx.body.velocity += push
+	react(direction, lerpf(0.4, 1.0, through), lead_side)
 
 
 ## El escudo absorbe todo el daño: cuesta estamina y algo de postura, empuja un poco
@@ -643,7 +687,9 @@ func _shield_jolt(direction: Vector3, force: float, side: int) -> void:
 
 
 func _take_hit(hit: Hit) -> void:
-	_ctx.take_damage.call(hit.trauma)
+	_ctx.take_damage.call(hit.trauma * (EXPOSED_DAMAGE if exposed else 1.0))
+	# Antes que la postura: el golpe que la rompe todavía no cuenta como remate.
+	_ctx.lose_balance.call(hit.topple)
 	_lose_posture(hit.posture)
 	if strike.is_busy():
 		cancel_strike()
@@ -651,6 +697,7 @@ func _take_hit(hit: Hit) -> void:
 		stagger_left = hit.hitstun
 		staggered.emit()
 	react(hit.direction, clampf(hit.posture / 24.0, 0.65, 1.4), hit.side)
+	shove = Vector3.ZERO
 	_ctx.body.velocity += hit.direction * hit.knockback
 
 

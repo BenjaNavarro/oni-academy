@@ -1,12 +1,16 @@
 extends "res://tools/test_melee.gd"
 ## godot --headless --fixed-fps 60 --script tools/test_combat_flow.gd
 
+const MeleeController = preload("res://scripts/player/melee/melee_controller.gd")
+
 
 func _run() -> void:
 	await _free_attacks()
 	await _directions_by_weapon()
 	await _input_window()
 	await _defense()
+	await _exposed()
+	await _trampled()
 	await _contact()
 	await _rods_and_shots()
 	await _practice()
@@ -196,9 +200,160 @@ func _defense() -> void:
 	mouse(true)
 	await frames(16)
 	mouse(false)
-	check(other.is_knocked_down and other._ragdoll.is_active, "Romper postura con un golpe activa el ragdoll")
-	await frames(360)
-	check(not other.is_knocked_down and not other.is_getting_up and other.vitality.is_conscious(), "Recuperación tras el derribo")
+	check(other.is_exposed and not other.is_knocked_down, "Romper la postura con un golpe lo deja expuesto, de pie")
+	check(other.is_stumbling, "Y trastabilla hacia atrás")
+
+
+## Un golpe limpio de la técnica dada, sin depender de la distancia.
+func _strike_on(target: Node, kind: int, cut := Catalog.Cut.STRAIGHT, aerial := false) -> int:
+	return target.receive_melee_hit(_hit(Catalog.technique(kind, cut, false, aerial)))
+
+
+func _hit(tech: Dictionary) -> MeleeController.Hit:
+	var hit := MeleeController.Hit.new()
+	hit.attacker = player
+	hit.source = player._melee
+	hit.kind = tech.kind
+	hit.cut = tech.cut
+	hit.direction = Vector3.FORWARD
+	hit.low = tech.low_attack
+	for field in ["trauma", "posture", "topple", "trample", "knockback", "hitstun"]:
+		hit.set(field, float(tech[field]))
+	return hit
+
+
+## Un rival que recibe el golpe sin cubrirse, bloqueando o desviando. Devuelve
+## [resultado, retroceso en metros, equilibrio perdido, trauma, rival].
+func _absorb(tech: Dictionary, defence: StringName) -> Array:
+	fixture()
+	var other := _dummy(Vector3(0, 0, -1.2))
+	await frames(10)
+	if defence != &"":
+		other.movement_input.emit_action(&"block-aim", true)
+		if defence == &"block":
+			await frames(30)
+	var from: float = other.position.z
+	var result: int = other.receive_melee_hit(_hit(tech))
+	var lost: float = other.balance.max_posture - other.balance.current
+	var trauma: float = other.vitality.trauma
+	await frames(75)
+	return [result, from - other.position.z, lost, trauma, other]
+
+
+## Lo que se lanza con todo el cuerpo empuja aunque lo paren.
+func _trampled() -> void:
+	var kind := Catalog.Kind
+	for tech in [Catalog.technique(kind.KICK, Catalog.Cut.STRAIGHT, false, true), Catalog.technique(kind.BASH, Catalog.Cut.THRUST)]:
+		var label := "Patada aérea" if tech.aerial else "Carga con escudo"
+		var clean := await _absorb(tech, &"")
+		var blocked := await _absorb(tech, &"block")
+		check(blocked[0] == Guard.Result.BLOCKED and blocked[4]._melee.guard.active, label + ": bloqueada, la guardia sigue arriba")
+		check(absf(blocked[1] / clean[1] - Catalog.TRAMPLE) < 0.12, "%s: arrastra parte de lo que haría limpia (%.2f de %.2f m)" % [label, blocked[1], clean[1]])
+		check(is_equal_approx(blocked[2], clean[2] * Catalog.TRAMPLE), "%s: y quita equilibrio (%.1f)" % [label, blocked[2]])
+		var parried := await _absorb(tech, &"parry")
+		check(parried[0] == Guard.Result.PARRIED and parried[3] == 0.0, label + ": desviada no hiere")
+		check(parried[1] > 0.1 and parried[1] < blocked[1] * 0.7 and parried[2] < blocked[2] * 0.6, "%s: desviarla deja pasar la mitad (%.2f m, %.1f)" % [label, parried[1], parried[2]])
+	for tech in [Catalog.technique(kind.PUNCH, Catalog.Cut.STRAIGHT), Catalog.technique(kind.KICK, Catalog.Cut.STRAIGHT), Catalog.technique(kind.STAFF, Catalog.Cut.LEFT)]:
+		var blocked := await _absorb(tech, &"block")
+		check(absf(blocked[1]) < 0.05 and blocked[2] == 0.0, "Un golpe normal bloqueado no mueve (%d: %.2f m)" % [tech.kind, blocked[1]])
+	# De verdad, en el aire y contra una guardia alta.
+	fixture()
+	var other := _dummy(Vector3(0, 0, -1.25))
+	await frames(10)
+	other.movement_input.emit_action(&"block-aim", true)
+	await frames(30)
+	var results := _record_hits(player)
+	player.position.y = 0.9
+	await frames(3)
+	tap(KEY_V)
+	await frames(60)
+	check(results == [Guard.Result.BLOCKED] and other.position.z < -1.45, "Una patada en salto hace retroceder a quien la bloquea (%s, z=%.2f)" % [results, other.position.z])
+	await _giant()
+
+
+## Los números de una criatura grande: nada de su golpe se detiene.
+func _giant() -> void:
+	var blow := Catalog.technique(Catalog.Kind.PUNCH, Catalog.Cut.STRAIGHT)
+	blow.merge({"trauma": 40.0, "posture": 60.0, "topple": 110.0, "knockback": 12.0, "trample": 1.0}, true)
+	fixture()
+	var other := _dummy(Vector3(0, 0, -1.2))
+	await frames(10)
+	other.movement_input.emit_action(&"block-aim", true)
+	await frames(30)
+	check(other.receive_melee_hit(_hit(blow)) == Guard.Result.BLOCKED and other.is_knocked_down, "Bloquear a un gigante no evita salir lanzado")
+	check(is_equal_approx(other.vitality.trauma, 8.0), "Aunque sí casi todo el daño (%.1f)" % other.vitality.trauma)
+	var top := 0.0
+	for i in 420:
+		await physics_frame
+		if other._ragdoll.is_active:
+			top = maxf(top, other._ragdoll.average_speed())
+		if not (other.is_knocked_down or other.is_getting_up):
+			break
+	check(other.position.z < -4.0 and top < 20.0, "Vuela varios metros y el ragdoll no explota (z=%.1f, %.1f m/s)" % [other.position.z, top])
+	check(not other.is_knocked_down and other.vitality.is_conscious(), "Y se levanta")
+	var parried := await _absorb(blow, &"parry")
+	check(parried[0] == Guard.Result.PARRIED and parried[3] == 0.0 and not parried[4].is_knocked_down, "Desviarlo salva del daño y de la caída")
+	check(parried[1] > 2.0, "Pero arrastra varios metros (%.2f)" % parried[1])
+	check(parried[4]._melee.shove == Vector3.ZERO and absf(parried[4].velocity.z) < 0.05, "Y se acaba deteniendo")
+
+
+func _exposed() -> void:
+	# Con la postura entera, una patada cuesta equilibrio pero no tira.
+	fixture()
+	var other := _dummy(Vector3(0, 0, -1.2))
+	await frames(10)
+	_strike_on(other, Catalog.Kind.KICK)
+	check(not other.is_knocked_down and other.balance.ratio() < 1.0 and other.balance.ratio() > 0.8, "Una patada suelta apenas desequilibra (%.2f)" % other.balance.ratio())
+	# Expuesto: sin acciones, unos 2 s, y los golpes no alargan ese tiempo.
+	fixture()
+	other = _dummy(Vector3(0, 0, -1.2))
+	await frames(10)
+	other.posture.current = 1.0
+	_strike_on(other, Catalog.Kind.PUNCH)
+	var trauma: float = other.vitality.trauma
+	check(other.is_exposed and is_equal_approx(trauma, 7.0), "El golpe que rompe la postura hace el daño normal (%.1f)" % trauma)
+	other.movement_input.emit_action(&"block-aim", true)
+	var time := 0
+	var guarded := false
+	while other.is_exposed and time < 300:
+		await physics_frame
+		time += 1
+		guarded = guarded or other._melee.guard.active
+		if time == 30:
+			trauma = other.vitality.trauma
+			check(_strike_on(other, Catalog.Kind.PUNCH) == Guard.Result.HIT, "Expuesto no se cubre")
+			check(is_equal_approx(other.vitality.trauma - trauma, 10.5), "Y el golpe hiere la mitad más (%.1f)" % (other.vitality.trauma - trauma))
+	await frames(3)
+	check(not other.is_stumbling and other.position.z > -3.2, "El tambaleo acaba con la exposición y no lo aleja (z=%.2f)" % other.position.z)
+	check(not guarded and not other.is_knocked_down, "Aguanta de pie los puños, sin guardia")
+	check(time > 90 and time < 150, "Queda expuesto unos 2 s (%.2f)" % (time / 60.0))
+	# Los golpes pesados rematan.
+	for start in [100.0, 55.0]:
+		fixture()
+		other = _dummy(Vector3(0, 0, -1.2))
+		await frames(10)
+		other.balance.current = start
+		other.posture.lose(1000.0, 1.0)
+		await frames(2)
+		check(other.is_exposed and not other.is_knocked_down, "Sin postura sigue en pie")
+		_strike_on(other, Catalog.Kind.KICK)
+		check(other.is_knocked_down == (start < 60.0), "Una patada tira a quien ya se tambalea (equilibrio %.0f)" % start)
+		if not other.is_knocked_down:
+			await frames(10)
+			_strike_on(other, Catalog.Kind.KICK)
+			check(other.is_knocked_down and other._ragdoll.is_active, "La segunda patada lo tira")
+	for i in 420:
+		await physics_frame
+		if not (other.is_knocked_down or other.is_getting_up):
+			break
+	check(not other.is_knocked_down and other.vitality.is_conscious(), "Recuperación tras el derribo")
+	check(other.balance.ratio() == 1.0 and other.posture.ratio() == 1.0, "Se levanta con postura y equilibrio llenos")
+	# Un desvío también puede romper la postura del atacante.
+	fixture()
+	await frames(10)
+	player.posture.current = 5.0
+	player._melee.on_parried()
+	check(player.is_exposed and player.is_stumbling and not player.is_knocked_down, "Desviado sin postura, el atacante queda expuesto")
 
 
 func _contact() -> void:

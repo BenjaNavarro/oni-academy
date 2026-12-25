@@ -18,10 +18,12 @@ var concentration_label: Label
 var concentration_bar: ProgressBar
 var posture_label: Label
 var posture_bar: ProgressBar
+var balance_label: Label
+var balance_bar: ProgressBar
 var vitality_label: Label
 var vitality_bar: ProgressBar
 
-## Filas de concentración, postura y vitalidad, creadas en código para no tocar la escena.
+## Filas de concentración, postura, equilibrio y vitalidad, creadas en código para no tocar la escena.
 func _add_resource_row(after: Node) -> Array:
 	var box := after.get_parent()
 	var label := Label.new()
@@ -41,7 +43,11 @@ func _update_resources() -> void:
 	var posture = player_ref.posture
 	posture_bar.max_value = maxf(posture.max_posture, 1.0)
 	posture_bar.value = posture.current
-	posture_label.text = "Postura: %.0f / %.0f%s" % [posture.current, posture.max_posture, "  DESEQUILIBRADO" if posture.is_broken else ""]
+	posture_label.text = "Postura: %.0f / %.0f%s" % [posture.current, posture.max_posture, "  EXPUESTO" if posture.is_broken else ""]
+	var balance = player_ref.balance
+	balance_bar.max_value = balance.max_posture
+	balance_bar.value = balance.current
+	balance_label.text = "Equilibrio: %.0f / %.0f" % [balance.current, balance.max_posture]
 	var vitality = player_ref.vitality
 	vitality_bar.max_value = maxf(vitality.max_vitality, 1.0)
 	vitality_bar.value = vitality.available()
@@ -62,7 +68,10 @@ func _ready():
 	var posture_row := _add_resource_row(concentration_bar)
 	posture_label = posture_row[0]
 	posture_bar = posture_row[1]
-	var vitality_row := _add_resource_row(posture_bar)
+	var balance_row := _add_resource_row(posture_bar)
+	balance_label = balance_row[0]
+	balance_bar = balance_row[1]
+	var vitality_row := _add_resource_row(balance_bar)
 	vitality_label = vitality_row[0]
 	vitality_bar = vitality_row[1]
 

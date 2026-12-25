@@ -41,6 +41,7 @@ func _range() -> void:
 	root.add_child(stage)
 	player = stage.get_node("Player")
 	await frames(10)
+	gear_up()
 	player.rotation.y = -PI / 2.0
 	tap(KEY_1)
 	await frames(10)
@@ -739,8 +740,9 @@ func _compatibility() -> void:
 	await frames(20)
 	check(player.held_object == item and player._weapons.equipped == &"unarmed", "Recoger el balón guarda el arma")
 	tap(KEY_1)
-	_click()
+	mouse(true)
 	await frames(20)
+	mouse(false)
 	check(not player.held_object and player._weapons.ammo.pistol == 10, "El clic con balón sigue siendo el pase")
 	tap(KEY_1)
 	await frames(8)

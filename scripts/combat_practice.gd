@@ -107,7 +107,7 @@ func _physics_process(delta: float) -> void:
 	if not partner.vitality.is_conscious():
 		_feedback.text = "Fin del asalto    ·    T  Retirar rival"
 		return
-	if partner.is_knocked_down or partner.is_getting_up or partner.is_off_balance:
+	if partner.is_knocked_down or partner.is_getting_up or partner.is_exposed:
 		_input_source.defend(false)
 		return
 	var toward: Vector3 = _player.global_position - partner.global_position
@@ -231,6 +231,8 @@ func _report(target: Node3D, result: int) -> void:
 	var outcome := ["Impacto", "Bloqueo", "Desvío"][result] as String
 	if outcome == "Bloqueo" and partner.has_shield():
 		outcome = "Bloqueo con escudo"
+	if partner._melee.is_shoved:
+		outcome += " arrollado"
 	if partner.is_knocked_down:
 		outcome = "Derribo"
 	_feedback.text = "%s    ·    %s    ·    %s" % [TITLES[mode], _trajectory, outcome]

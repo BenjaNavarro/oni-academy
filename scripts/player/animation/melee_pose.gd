@@ -121,7 +121,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_parry = melee.guard.parry_flash
 	_hit = melee.reaction
 	_shield = melee.shield
-	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 else 0.0, delta * 12.0)
+	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 or melee.exposed else 0.0, delta * 12.0)
 	if _stance > 0.001:
 		_idle_phase = fmod(_idle_phase + delta * 4.2, TAU)
 	_low_guard = move_toward(_low_guard, 1.0 if melee.guard.low and melee.guard.active else 0.0, delta * 9.0)

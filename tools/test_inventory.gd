@@ -207,6 +207,7 @@ func _panel() -> void:
 	var inv = player.inventory
 	check(panel.visible and not menu.visible, "Empieza con la barra de carga y el menú cerrado")
 	check(get_nodes_in_group_count(ItemPickup.ITEMS) >= 4, "El mapa deja suministros sueltos cerca de la salida")
+	await _bare_start()
 
 	# Abrir: se agacha, guarda el arma y la mochila baja al suelo.
 	tap(KEY_2)
@@ -279,6 +280,39 @@ func _panel() -> void:
 	player.velocity.y = 6.0
 	await frames(3)
 	check(not player.set_inventory_open(true), "En el aire no se puede abrir")
+
+
+## En el mapa de movimiento se aparece sin nada: el equipo espera en el suelo.
+func _bare_start() -> void:
+	check(player.inventory.items().is_empty() and player._weapons.equipped == &"unarmed", "En el mapa se aparece sin objetos")
+	await frames(60)
+	var gear := get_tree_items().filter(func(item) -> bool: return ItemCatalog.is_equipment(item.item_id))
+	check(gear.size() == ItemCatalog.EQUIPMENT.size(), "Cada pieza del equipo está en el suelo, una vez")
+	check(gear.all(func(item) -> bool: return item.global_position.y > 0.0 and item.global_position.y < 0.3 and item.linear_velocity.length() < 0.05), "El equipo reposa sobre el suelo")
+	# F recoge lo que está en el centro de la vista: mirar cada pieza, como un jugador.
+	var start: Vector3 = player.global_position
+	var arm: SpringArm3D = player.camera_arm
+	var view := Vector2(arm.rotation.x, player.rotation.y)
+	for item in gear:
+		var id: StringName = item.item_id
+		player.global_position = Vector3(item.global_position.x, 0.0, item.global_position.z + 0.8)
+		player.velocity = Vector3.ZERO
+		await frames(5)
+		for i in 4:
+			var aim: Vector3 = player.player_camera.global_position.direction_to(item.global_position)
+			var facing: Vector3 = -player.player_camera.global_basis.z
+			player.rotation.y += wrapf(atan2(-aim.x, -aim.z) - atan2(-facing.x, -facing.z), -PI, PI)
+			arm.rotation.x += asin(aim.y) - asin(facing.y)
+			await frames(2)
+		tap(KEY_F)
+		await frames(45)
+		check(player.inventory.has(id), "F recoge del suelo: %s" % id)
+	check(player.inventory.items().size() == ItemCatalog.EQUIPMENT.size(), "Queda con todo el equipo y nada más")
+	player.global_position = start
+	player.velocity = Vector3.ZERO
+	arm.rotation.x = view.x
+	player.rotation.y = view.y
+	await frames(5)
 
 
 ## Pisar objetos sueltos no lanza al personaje: no son suelo ni escalón.

@@ -8,6 +8,8 @@ const INK := Color("102136")
 const ACCENT := Color("7ff3de")
 const HEALTH := StatusPanel.HEALTH
 const POSTURE := StatusPanel.POSTURE
+const BALANCE := StatusPanel.BALANCE
+const EXPOSED := StatusPanel.EXPOSED
 const TAG_RANGE := 26.0
 
 @onready var arena = $"../.."
@@ -75,10 +77,15 @@ func _draw_tag(brain: Brain, font: Font) -> void:
 	var width := clampf(420.0 / maxf(camera.global_position.distance_to(head), 1.0), 34.0, 84.0)
 	var vitality = brain.body.vitality
 	_draw_bar(Rect2(at.x - width * 0.5, at.y - 5, width, 5), vitality.available() / vitality.max_vitality, HEALTH, alpha)
-	_draw_bar(Rect2(at.x - width * 0.5, at.y + 1, width, 3), brain.body.posture.ratio(), POSTURE, alpha)
+	var exposed: bool = brain.body.is_exposed and not brain.body.is_knocked_down
+	_draw_bar(Rect2(at.x - width * 0.5, at.y + 1, width, 3), brain.body.posture.ratio(), EXPOSED if exposed else POSTURE, alpha)
+	_draw_bar(Rect2(at.x - width * 0.5, at.y + 5, width, 3), brain.body.balance.ratio(), BALANCE, alpha)
 	var text := brain.label
 	var color := Color.WHITE
-	if brain.state == Brain.State.FIGHT and brain.target == player:
+	if exposed:
+		text = "ABIERTO"
+		color = Color("ffe066")
+	elif brain.state == Brain.State.FIGHT and brain.target == player:
 		text = "!  " + text
 		color = Color("ffb1a6")
 	elif brain.state == Brain.State.SEARCH:

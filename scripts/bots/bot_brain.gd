@@ -2,6 +2,9 @@ extends Node
 ## Cerebro de un bot. Mira, decide y pulsa: todo pasa por BotInput, así que el bot
 ## se mueve, golpea, se cansa y cae con las mismas reglas que el jugador.
 ##
+## Se defiende de cualquiera que lo ataque, no solo de su rival: casi siempre con el paso
+## en guardia, que cuesta la mitad que la esquiva y sigue cubriendo.
+##
 ## Ronda entre puntos del mapa; si ve, oye o siente a un rival, va a por él. Cuerpo a
 ## cuerpo espera su turno alrededor (BotArena reparte los turnos) y el tirador guarda
 ## la distancia. Al perder al rival busca donde lo vio por última vez.
@@ -30,6 +33,16 @@ const STUCK_TIME := 0.6
 ## Estamina (fracción) con la que se retira a descansar y con la que vuelve.
 const TIRED := 0.2
 const RESTED := 0.55
+## Por debajo de esta fracción no alarga un combo: lo que queda es para defenderse.
+const RESERVE := 0.35
+## La esquiva larga cuesta el doble que el paso: solo si le sobra estamina.
+const LONG_DODGE := 0.6
+## Lo que se acercan ambos mientras se prepara el golpe (m).
+const REACH_MARGIN := 0.3
+## Lo que puede quedar más lejos de la distancia que busca sin corregirla (m).
+const HOLD_SLACK := 0.12
+## A esta distancia (m) más allá del alcance del rival ya conviene ir cubierto.
+const WARY_MARGIN := 0.6
 
 var body: CharacterBody3D
 var input: BotKeys
@@ -72,7 +85,13 @@ var _dodge_left := 0.0
 var _dodge_move := Vector2.ZERO
 var _strike_action: StringName = &""
 var _combo_left := 0
-var _seen_strike := -1
+## Rival -> último golpe suyo al que ya respondió (o decidió no responder).
+var _answered := {}
+## En este acercamiento va con la guardia arriba.
+var _wary := false
+## Castiga la postura rota de su rival. Se decide una vez cada vez que se rompe.
+var _punishing := false
+var _saw_exposed := false
 var _finished_strike := 0
 var _tired := false
 var _charging := false
@@ -115,6 +134,9 @@ func reset() -> void:
 	_guard_left = 0.0
 	_dodge_left = 0.0
 	_pause_left = 0.0
+	_answered.clear()
+	_punishing = false
+	_saw_exposed = false
 	_tired = false
 	_was_far = true
 	_stuck_count = 0
@@ -133,7 +155,7 @@ func _physics_process(delta: float) -> void:
 		return
 	# Sin control: soltar todo y ceder el turno.
 	if not body.vitality.is_conscious() or body.is_knocked_down or body.is_getting_up \
-			or body.is_stumbling or body.is_off_balance:
+			or body.is_stumbling or body.is_exposed:
 		input.release_all()
 		_strike_action = &""
 		_combo_left = 0
@@ -239,7 +261,6 @@ func _engage(other: CharacterBody3D) -> void:
 	_aim_error = _miss()
 	_aim_time = 0.0
 	_was_far = true
-	_seen_strike = -1
 	_enter(State.FIGHT)
 	arena.raise_alarm(self, other.global_position)
 
@@ -358,6 +379,8 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 	if _was_far:
 		_was_far = false
 		_charging = randf() < float(level.charge) and not _tired
+		_wary = randf() < float(level.guard)
+	_watch_opening()
 	var strike: Strike = body._melee.strike
 	if strike.is_busy() or _strike_action != &"":
 		_set_guard(false)
@@ -366,16 +389,21 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 			input.move = Vector2.UP
 		return
 	_tired = body.stamina < body.max_stamina * (RESTED if _tired else TIRED)
-	if _react(distance):
+	if _react():
+		return
+	if body.is_dashing:
+		# A medio paso no se puede golpear, y bajar la guardia lo dejaría vendido.
 		return
 	var down: bool = target.is_knocked_down or target.is_getting_up
-	var my_turn: bool = not _tired and not down and _pause_left <= 0.0 and arena.take_turn(self)
+	var ready: bool = _punishing or (not _tired and _pause_left <= 0.0)
+	var my_turn: bool = ready and not down and arena.take_turn(self)
 	if _charging and my_turn:
 		_set_guard(false)
 		if distance < float(kind.reach) + 0.75:
 			_charging = false
 			_combo_left = 0
-			_begin_strike(&"attack", Vector2.UP)
+			# El escudero carga detrás del escudo: eso arrolla una guardia.
+			_begin_strike(&"function" if body.has_shield() else &"attack", Vector2.UP)
 			return
 		input.set_held(&"sprint", true)
 		input.move = Vector2.UP
@@ -386,16 +414,30 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 		_combo_left = randi_range(0, int(level.combo) - 1)
 		_attack(distance)
 		return
-	_set_guard(_guard_left > 0.0 or _tired)
-	var wanted: float = float(kind.reach) * 0.92 if my_turn else float(kind.ring) + (0.8 if _tired else 0.0)
+	_set_guard(_guard_left > 0.0 or _tired or (_wary and not _punishing and _in_danger()))
+	# Con su turno se para bien dentro del alcance: HOLD_SLACK no debe dejarlo fuera.
+	var wanted: float = float(kind.reach) - HOLD_SLACK - 0.03 if my_turn else float(kind.ring) + (0.8 if _tired else 0.0)
 	_hold_distance(distance, wanted, 0.0 if my_turn else 0.8, delta)
 
 
-## Elige golpe según la distancia y la guardia del rival.
+## Al rival se le rompe la postura: durante un par de segundos no puede defenderse.
+func _watch_opening() -> void:
+	var open: bool = target.is_exposed and not target.is_knocked_down
+	if open and not _saw_exposed:
+		_punishing = randf() < float(level.punish)
+	elif not open:
+		_punishing = false
+	_saw_exposed = open
+
+
+## Elige golpe según la distancia, la guardia y el equilibrio del rival.
 func _attack(distance: float) -> void:
 	var guarding: bool = target._melee.guard.active
 	var low_guard: bool = target._melee.guard.low
-	if guarding and body.has_shield() and distance < 1.3 and randf() < 0.5:
+	if _punishing and distance < Catalog.KICK_REACH and (target.balance.ratio() < 0.65 or randf() < 0.5):
+		# Abierto: los puños hieren más, pero una patada o el escudo lo tiran.
+		_begin_strike(&"function" if body.has_shield() and distance < 1.3 else &"kick", Vector2.ZERO)
+	elif guarding and body.has_shield() and distance < 1.3 and randf() < 0.5:
 		_begin_strike(&"function", Vector2.ZERO)
 	elif guarding and not low_guard and distance < Catalog.KICK_REACH and randf() < 0.55:
 		# Una patada baja pasa por debajo de la guardia de pie.
@@ -427,7 +469,8 @@ func _advance_strike() -> void:
 	if strike.phase == Strike.Phase.RECOVER and _combo_left > 0:
 		_combo_left -= 1
 		var distance := _flat(target.global_position - body.global_position).length() if is_instance_valid(target) else INF
-		if distance < float(kind.reach) + 0.15 and not strike.blocked and not target.is_knocked_down:
+		var spare: bool = _punishing or body.stamina > body.max_stamina * RESERVE
+		if spare and distance < float(kind.reach) + 0.15 and not strike.blocked and not target.is_knocked_down:
 			_attack(distance)
 		else:
 			_combo_left = 0
@@ -436,23 +479,21 @@ func _advance_strike() -> void:
 		_rest_after_attack()
 
 
-
 func _rest_after_attack() -> void:
 	_pause_left = randf_range(level.pause[0], level.pause[1])
 	arena.end_turn(self)
+	_wary = randf() < float(level.guard)
 	# El escudero espera cubierto casi siempre.
 	if randf() < float(level.guard) + (0.4 if body.has_shield() else 0.0):
 		_guard_left = _pause_left
 
 
 ## Responde una sola vez a cada golpe que le lanzan. Verdadero si esquiva.
-func _react(distance: float) -> bool:
-	var foe: Strike = target._melee.strike
-	if foe.phase != Strike.Phase.WINDUP or foe.sequence == _seen_strike or distance > 2.7:
+func _react() -> bool:
+	var foe := _incoming()
+	if foe == null:
 		return false
-	_seen_strike = foe.sequence
-	if (-target.global_basis.z).normalized().dot((body.global_position - target.global_position).normalized()) < 0.5:
-		return false
+	_answered[foe] = foe._melee.strike.sequence
 	var roll := randf()
 	if roll < float(level.parry):
 		# Pulsar la guardia justo antes del contacto desvía el golpe.
@@ -460,17 +501,83 @@ func _react(distance: float) -> bool:
 		_set_guard(true)
 		_guard_left = 0.4
 		return false
-	if roll < float(level.parry) + float(level.dodge):
-		return _dodge([Vector2.LEFT, Vector2.RIGHT, Vector2.DOWN].pick_random())
+	# Cansado, un paso atrás sale más barato que aguantar el golpe.
+	if roll < float(level.parry) + float(level.dodge) * (1.4 if _tired else 1.0):
+		return _evade(foe)
 	return false
 
 
-## Un toque de Espacio con dirección, como lo haría el jugador.
-func _dodge(direction: Vector2) -> bool:
-	if body.stamina < body.max_stamina * 0.3 or not body._can_dodge() or not _is_open(direction, 3.4):
+## El rival más cercano que prepara un golpe que lo va a alcanzar y que puede ver venir.
+func _incoming() -> CharacterBody3D:
+	var nearest: CharacterBody3D
+	var nearest_distance := INF
+	for other: CharacterBody3D in arena.rivals_of(body):
+		var strike: Strike = other._melee.strike
+		if strike.phase != Strike.Phase.WINDUP or _answered.get(other, -1) == strike.sequence:
+			continue
+		var away := _flat(body.global_position - other.global_position)
+		var distance := away.length()
+		if distance >= nearest_distance or distance > _reach_of(strike) + REACH_MARGIN:
+			continue
+		away = away.normalized()
+		if _flat(-other.global_basis.z).normalized().dot(away) < 0.5:
+			continue
+		# Por la espalda no lo ve venir.
+		if other != target and _forward().dot(-away) < SIGHT_COS:
+			continue
+		nearest = other
+		nearest_distance = distance
+	return nearest
+
+
+func _reach_of(strike: Strike) -> float:
+	return float(Catalog.STRIKE_REACH[strike.kind]) + float(strike.tech.lunge_speed) * float(strike.tech.lunge_time) * 0.5
+
+
+## Tiene a alguien encarado y casi al alcance de sus golpes.
+func _in_danger() -> bool:
+	for other: CharacterBody3D in arena.rivals_of(body):
+		var gap := _flat(body.global_position - other.global_position)
+		var reach: float = Catalog.WEAPON_REACH.get(other._weapons.equipped, Catalog.KICK_REACH)
+		if gap.length() < reach + WARY_MARGIN and _flat(-other.global_basis.z).normalized().dot(gap.normalized()) > 0.5:
+			return true
+	return false
+
+
+## Sale del alcance con el paso en guardia, hacia atrás o en diagonal: de lado, un paso
+## tan corto no libra el ancho del cuerpo. La esquiva larga la guarda para lo que el paso
+## no resuelve: embestidas y patadas aéreas, que llegan más lejos, y las bajas, que
+## pasan por debajo de la guardia.
+func _evade(foe: CharacterBody3D) -> bool:
+	var strike: Strike = foe._melee.strike
+	var sides: Array[Vector2] = [Vector2.LEFT, Vector2.RIGHT]
+	sides.shuffle()
+	var back: Array[Vector2] = [Vector2(-1, 1), Vector2(1, 1), Vector2.DOWN]
+	back.shuffle()
+	var far_reaching: bool = strike.tech.aerial or float(strike.tech.lunge_speed) > 0.0
+	if (far_reaching or strike.tech.low_attack) and body.stamina > body.max_stamina * LONG_DODGE:
+		for way in (sides if far_reaching else back):
+			if _dodge(way, false):
+				return true
+	for way in back + sides:
+		if _dodge(way, true):
+			return true
+	return false
+
+
+## Un toque de Espacio con dirección, como lo haría el jugador. Con `guarded` mantiene la
+## guardia (o la mira): paso corto, a mitad de costo y cubierto.
+func _dodge(direction: Vector2, guarded: bool) -> bool:
+	var distance: float = body.defensive_step_distance if guarded else body.dodge_distance
+	if body.stamina < body.action_cost(body.next_dodge_cost(guarded), &"dodge") or not body._can_dodge() or not _is_open(direction, distance):
 		return false
-	_set_guard(false)
-	input.set_held(&"block-aim", false)
+	var covered: bool = body._melee.guard.held
+	_set_guard(guarded)
+	if guarded:
+		_guard_left = maxf(_guard_left, 0.5)
+		if not covered:
+			# Cubrirse para dar el paso no regala un desvío: eso lo decide `parry`.
+			body._melee.guard.parry_left = 0.0
 	_dodge_move = direction
 	_dodge_left = 0.05
 	input.move = direction
@@ -502,7 +609,7 @@ func _hold_distance(distance: float, wanted: float, strafe: float, delta: float)
 		_strafe_left = randf_range(1.0, 2.6)
 		_strafe = -_strafe if randf() < 0.6 else _strafe
 	var move := Vector2(_strafe * strafe, 0.0)
-	if distance > wanted + 0.12:
+	if distance > wanted + HOLD_SLACK:
 		move.y = -1.0
 	elif distance < wanted - 0.35:
 		move.y = 1.0
@@ -539,7 +646,7 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		_begin_strike(&"kick", Vector2.ZERO)
 		_turn_to(atan2(-gap.x, -gap.z), delta)
 		return
-	if _react(distance):
+	if _react():
 		return
 	if gun.equipped in gun.GUNS and gun.ammo[gun.equipped] == 0 and gun.reload_left <= 0.0:
 		input.tap(&"reload-grab")

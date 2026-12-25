@@ -294,12 +294,15 @@ func _test_posture() -> void:
 	check(not p.lose(0.0, 1.0) and not p.lose(-5.0, 1.0) and p.recovery_left == 0.0, "Pérdida nula no reinicia la espera")
 	check(p.lose(150.0, 1.0) and p.current == 0.0 and p.is_broken and events == ["rota"], "Se rompe una vez")
 	check(not p.lose(10.0, 1.0) and events == ["rota"], "No se rompe dos veces")
+	var wait := p.recovery_left
+	p.lose(10.0, 9.0)
+	check(p.recovery_left == wait, "Rota, los golpes no alargan la espera")
 	check(p.recovery_left >= p.break_delay, "Espera extra al romperse")
 	p.tick(1.0, 20.0)
 	p.tick(1.0, 20.0)
 	check(near(p.current, 20.0) and p.is_broken, "Sigue roto bajo el umbral")
 	p.tick(1.5, 20.0)
-	check(near(p.current, 50.0) and not p.is_broken and events == ["rota", "recuperada"], "Recupera el equilibrio al 50 %")
+	check(near(p.current, 50.0) and not p.is_broken and events == ["rota", "recuperada"], "Vuelve a servir al 50 %")
 	p.set_max(40.0)
 	check(p.current == 40.0 and p.max_posture == 40.0, "Reducir el máximo recorta la postura")
 	var impact := FallImpact.evaluate(9.0, 10.0, 6.0, 18.0, 8.0, 6.0, 12.0)
@@ -363,15 +366,15 @@ func _test_falls() -> void:
 	check(speed > 18.0 and speed < 21.0, "Velocidad de impacto razonable: " + str(speed))
 	check(near(p.vitality.trauma, expected.trauma, 0.5) and near(p.vitality.wounds, expected.wounds, 0.01), "Daño de una caída alta")
 	check(p.vitality.wounds > 0.0 and p.vitality.trauma > 0.0, "Trauma y heridas")
-	check(p.is_off_balance, "Pierde el equilibrio")
+	check(p.is_exposed, "Queda expuesto")
 	var hud = p.get_node("BhopDebugger")
 	hud._update_resources()
-	check(hud.posture_label.text.contains("DESEQUILIBRADO") and hud.vitality_label.text.contains("heridas"), "Panel F3 muestra postura y vitalidad")
-	check(not p._spend_stamina(8.0, &"dodge") and p.stamina == p.max_stamina, "Sin equilibrio no ejecuta acciones")
+	check(hud.posture_label.text.contains("EXPUESTO") and hud.vitality_label.text.contains("heridas"), "Panel F3 muestra postura y vitalidad")
+	check(not p._spend_stamina(8.0, &"dodge") and p.stamina == p.max_stamina, "Expuesto no ejecuta acciones")
 	var unrolled_trauma: float = p.vitality.trauma
 	for frame in 400:
 		await physics_frame
-	check(not p.is_off_balance and p._spend_stamina(8.0, &"dodge"), "Recupera el equilibrio y vuelve a actuar")
+	check(not p.is_exposed and p._spend_stamina(8.0, &"dodge"), "Recupera la postura y vuelve a actuar")
 	high[0].queue_free()
 	await process_frame
 
@@ -482,7 +485,7 @@ func _test_collisions() -> void:
 	check(dp.is_dashing, "El dash arranca")
 	for frame in 40:
 		await physics_frame
-	check(near(dp.last_collision_speed, dp.collision_cap_speed, 0.001) and dp.is_off_balance, "Dash contra la pared: velocidad acotada " + str(dp.last_collision_speed))
+	check(near(dp.last_collision_speed, dp.collision_cap_speed, 0.001) and dp.is_exposed, "Dash contra la pared: velocidad acotada " + str(dp.last_collision_speed))
 	check(dp.vitality.is_conscious() and dp.vitality.wounds > 0.0 and dp.vitality.wounds < 20.0, "El dash hiere pero no mata: " + str(dp.vitality.wounds))
 	dash_world[0].queue_free()
 	await process_frame

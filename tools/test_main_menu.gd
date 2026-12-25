@@ -53,6 +53,15 @@ func _run() -> void:
 	await click(current_scene.map_buttons[1])
 	check(await arrives(MainMenu.MAPS[1].scene), "La arena se puede volver a abrir")
 	await bots_move()
+	await back_to_menu()
+
+	# La carrera de tackles, y salir en plena cámara lenta.
+	await click(current_scene.map_buttons[2])
+	check(await arrives(MainMenu.MAPS[2].scene), "Un clic abre la carrera de tackles")
+	check(current_scene.is_running() and current_scene.lives == 3, "Y empieza la primera oleada")
+	current_scene.runner.knock_down(Vector3.ZERO)
+	await back_to_menu()
+	check(Engine.time_scale == 1.0, "Al volver, el juego va a su velocidad")
 	current_scene.free()
 	await process_frame
 	print("Menú. Comprobaciones: ", checks, ". Fallos: ", failures)

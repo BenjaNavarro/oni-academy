@@ -156,7 +156,7 @@ func _add_bot(index: int) -> void:
 	# El teclado del jugador no debe llegar a los bots (panel F3, tecla K...).
 	bot.set_process_input(false)
 	bot.get_node("BhopDebugger").set_process_input(false)
-	_paint(bot, look.color)
+	paint(bot, look.color)
 	_add_fighter(bot)
 	var brain := Brain.new()
 	brain.name = "Brain"
@@ -170,7 +170,7 @@ func _add_bot(index: int) -> void:
 
 
 ## Para reconocerlos de lejos.
-func _paint(bot: Node, color: Color) -> void:
+static func paint(bot: Node, color: Color) -> void:
 	for part in [["Beta_Surface", color], ["Beta_Joints", color.darkened(0.55)]]:
 		var mesh := bot.get_node("visuals/mixamo_base/Armature/Skeleton3D/" + part[0]) as MeshInstance3D
 		var material := mesh.get_active_material(0).duplicate() as StandardMaterial3D
