@@ -1,13 +1,13 @@
 extends Control
-## Marcador del mapa con bots: la clasificación, tu estado y una barra sobre cada bot
-## que tienes a la vista.
+## Marcador del mapa con bots: la clasificación y una barra sobre cada bot que tienes
+## a la vista. Tu estado lo dibuja status_panel.gd.
 
 const Brain = preload("res://scripts/bots/bot_brain.gd")
+const StatusPanel = preload("res://scripts/status_panel.gd")
 const INK := Color("102136")
 const ACCENT := Color("7ff3de")
-const HEALTH := Color("f0605f")
-const POSTURE := Color("f3c95f")
-const STAMINA := Color("7ff3de")
+const HEALTH := StatusPanel.HEALTH
+const POSTURE := StatusPanel.POSTURE
 const TAG_RANGE := 26.0
 
 @onready var arena = $"../.."
@@ -36,7 +36,6 @@ func _draw() -> void:
 	for brain: Brain in arena.brains:
 		_draw_tag(brain, font)
 	_draw_score(font)
-	_draw_status(font)
 	if arena.player_wait > 0.0:
 		_draw_centered("FUERA DE COMBATE", size.y * 0.42, 34, font)
 		_draw_centered("Vuelves en %d" % ceili(arena.player_wait), size.y * 0.42 + 34.0, 20, font)
@@ -64,22 +63,6 @@ func _draw_score(font: Font) -> void:
 		draw_string(font, Vector2(panel.position.x + 36, y), brain.label if brain else "Tú", HORIZONTAL_ALIGNMENT_LEFT, 92, 14, ink)
 		draw_string(font, Vector2(knockouts_at, y), str(arena.knockouts[body]), HORIZONTAL_ALIGNMENT_CENTER, 62, 14, ink)
 		draw_string(font, Vector2(falls_at, y), str(arena.falls[body]), HORIZONTAL_ALIGNMENT_CENTER, 58, 14, ink)
-
-
-## Encima de la barra de carga, abajo a la izquierda.
-func _draw_status(font: Font) -> void:
-	var rows := [
-		["Vitalidad", player.vitality.available() / player.vitality.max_vitality, HEALTH],
-		["Postura", player.posture.ratio(), POSTURE],
-		["Estamina", player.stamina / maxf(player.max_stamina, 1.0), STAMINA],
-	]
-	var panel := Rect2(16, size.y - 180, 330, 78)
-	draw_rect(panel, Color(INK, 0.82))
-	draw_rect(Rect2(panel.position, Vector2(3, panel.size.y)), ACCENT)
-	for i in rows.size():
-		var y := panel.position.y + 21 + i * 22
-		draw_string(font, Vector2(panel.position.x + 15, y), rows[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
-		_draw_bar(Rect2(panel.position.x + 95, y - 10, 220, 10), rows[i][1], rows[i][2], 1.0)
 
 
 func _draw_tag(brain: Brain, font: Font) -> void:

@@ -37,15 +37,17 @@ func _lift_and_drop() -> void:
 	other.got_up.connect(func(): events.append("up"))
 	check(player.Telekinesis.find(player, player.player_camera) == other, "La mira reconoce al personaje")
 	var stamina: float = player.stamina
+	var concentration: float = player.concentration
 	tap(KEY_F)
 	await frames(60)
 	check(player._tk.character == other and other.is_lifted and other.is_knocked_down, "F lo levanta")
 	var goal: Vector3 = player._tk.hold_point(player._tk_chest(), -player.player_camera.global_basis.z.normalized())
 	check(_hips(other).distance_to(goal) < 0.5, "Flota en su punto (%.2f m)" % _hips(other).distance_to(goal))
-	check(player.stamina < stamina - 4.0, "Sostenerlo cuesta más que una caja (%.1f)" % (stamina - player.stamina))
+	check(player.concentration < concentration - 4.0, "Sostenerlo cuesta más que una caja (%.1f)" % (concentration - player.concentration))
+	check(player.stamina >= stamina, "Y no gasta estamina")
 	# Más que el tiempo máximo de un derribo.
-	player.max_stamina = 1000.0
-	player.stamina = 1000.0
+	player.max_concentration = 1000.0
+	player.concentration = 1000.0
 	await frames(330)
 	check(other.is_lifted and other.is_knocked_down, "Suspendido no se levanta solo")
 	check(other._ragdoll.average_speed() < 1.0, "Queda quieto en el aire (%.2f m/s)" % other._ragdoll.average_speed())
@@ -146,7 +148,12 @@ func _interruptions() -> void:
 	await frames(20)
 	player.stamina = 0.0
 	await frames(3)
-	check(player._tk.held == null and not other.is_lifted, "Sin estamina se suelta")
+	check(player._tk.character == other and other.is_lifted, "Sin estamina lo sigue sosteniendo")
+	player.concentration = 0.0
+	await frames(3)
+	check(player._tk.held == null and not other.is_lifted, "Sin concentración se suelta")
+	await frames(120)
+	check(player.concentration > 0.0 and player.concentration < player.max_concentration, "La concentración se recupera tras la espera (%.1f)" % player.concentration)
 	other = await _face(4.0)
 	tap(KEY_F)
 	await frames(20)

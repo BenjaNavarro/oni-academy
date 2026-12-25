@@ -14,12 +14,14 @@ extends CanvasLayer
 @onready var result_label: Label = $PanelContainer/MarginContainer/VBoxContainer/ResultLabel
 @onready var real_speed_label: Label = $PanelContainer/MarginContainer/VBoxContainer/RealSpeedLabel
 
+var concentration_label: Label
+var concentration_bar: ProgressBar
 var posture_label: Label
 var posture_bar: ProgressBar
 var vitality_label: Label
 var vitality_bar: ProgressBar
 
-## Filas de postura y vitalidad, creadas en código para no tocar la escena.
+## Filas de concentración, postura y vitalidad, creadas en código para no tocar la escena.
 func _add_resource_row(after: Node) -> Array:
 	var box := after.get_parent()
 	var label := Label.new()
@@ -33,6 +35,9 @@ func _add_resource_row(after: Node) -> Array:
 	return [label, bar]
 
 func _update_resources() -> void:
+	concentration_bar.max_value = maxf(player_ref.max_concentration, 1.0)
+	concentration_bar.value = player_ref.concentration
+	concentration_label.text = "Concentración: %.0f / %.0f" % [player_ref.concentration, player_ref.max_concentration]
 	var posture = player_ref.posture
 	posture_bar.max_value = maxf(posture.max_posture, 1.0)
 	posture_bar.value = posture.current
@@ -51,7 +56,10 @@ func _ready():
 	if not player_ref:
 		push_error("BhopDebugger: No se encontró el player!")
 		return
-	var posture_row := _add_resource_row(stamina_bar)
+	var concentration_row := _add_resource_row(stamina_bar)
+	concentration_label = concentration_row[0]
+	concentration_bar = concentration_row[1]
+	var posture_row := _add_resource_row(concentration_bar)
 	posture_label = posture_row[0]
 	posture_bar = posture_row[1]
 	var vitality_row := _add_resource_row(posture_bar)

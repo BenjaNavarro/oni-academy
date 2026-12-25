@@ -356,6 +356,13 @@ var _jump_coyote_left := 0.0
 @export var trauma_recovery_rate: float = 0.5
 @export_group("")
 
+# --- CONCENTRACIÓN ---
+@export_group("Concentración")
+## Recurso de las habilidades (hoy, la telequinesis). No gasta estamina ni le afecta la carga.
+@export var max_concentration: float = 100.0
+@export var concentration_recover_rate: float = 8.0   # Por segundo
+@export var concentration_recover_delay: float = 1.0  # Segundos tras dejar de usar una habilidad
+
 # --- POSTURA ---
 @export_group("Postura")
 @export var max_posture: float = 100.0
@@ -612,6 +619,8 @@ var _bhop_landing_queued: bool:
 
 # El depurador y las acciones comparten un solo saldo por personaje.
 var _stamina_pool := preload("res://scripts/player/stamina_pool.gd").new(max_stamina)
+# Misma regla de gasto, espera y recuperación que la estamina, con su propio saldo.
+var _concentration_pool := preload("res://scripts/player/stamina_pool.gd").new(max_concentration)
 ## Atributos y su efecto sobre costos y recursos. Se reemplaza en _ready con los niveles del perfil.
 const CharacterStats = preload("res://scripts/stats/character_stats.gd")
 var stats := CharacterStats.new()
@@ -689,6 +698,11 @@ var stamina: float:
 var stamina_recover_timer: float:
 	get:
 		return _stamina_pool.recovery_left
+var concentration: float:
+	get:
+		return _concentration_pool.current
+	set(value):
+		_concentration_pool.current = value
 
 # Crouch Jump
 var is_crouch_jumping: bool:
@@ -745,6 +759,12 @@ func _spend_stamina(cost: float, action: StringName = &"") -> bool:
 	if not vitality.is_conscious() or posture.is_broken:
 		return false
 	return _stamina_pool.try_spend(action_cost(cost, action), stamina_recover_delay)
+
+## Gasto de las habilidades. Sin conciencia o sin postura tampoco se puede concentrar.
+func _spend_concentration(cost: float) -> bool:
+	if not vitality.is_conscious() or posture.is_broken:
+		return false
+	return _concentration_pool.try_spend(cost, concentration_recover_delay)
 
 ## Conecta el combate cuerpo a cuerpo con los recursos de este personaje.
 func _setup_melee() -> void:
@@ -1036,7 +1056,7 @@ func _start_telekinesis() -> bool:
 
 ## Lanza el objeto sostenido hacia la mira, con el gesto de la mano.
 func _throw_telekinesis() -> void:
-	if not _spend_stamina(Telekinesis.THROW_STAMINA, &"telekinesis"):
+	if not _spend_concentration(Telekinesis.THROW_COST):
 		_tk.release()
 		return
 	var from := player_camera.global_position
@@ -1051,7 +1071,7 @@ func _tk_chest() -> Vector3:
 	return global_position + Vector3.UP * 1.3
 
 
-## Sostiene el objeto: cuesta estamina y se suelta si la mano deja de estar disponible.
+## Sostiene el objeto: cuesta concentración y se suelta si la mano deja de estar disponible.
 func _update_telekinesis(delta: float, usable: bool) -> void:
 	if _tk.held == null:
 		_off_hand_pose.reach_point = Vector3.ZERO
@@ -1059,7 +1079,7 @@ func _update_telekinesis(delta: float, usable: bool) -> void:
 		return
 	var keep := usable and _off_hand.item == OffHand.TELEKINESIS and not held_object
 	if keep:
-		keep = _spend_stamina(_tk.hold_cost() * delta, &"telekinesis")
+		keep = _spend_concentration(_tk.hold_cost() * delta)
 	if keep:
 		var aim := -player_camera.global_basis.z.normalized()
 		keep = _tk.tick(_tk_chest(), aim, delta)
@@ -1259,6 +1279,7 @@ func _ready():
 		speed_base = profile.walk_speed
 		print("PROFILE ACTIVO: walk_speed = ", profile.walk_speed)
 		max_stamina = profile.max_stamina
+		max_concentration = profile.max_concentration
 		max_vitality = profile.max_vitality
 		max_posture = profile.max_posture
 		carry_capacity = profile.carry_capacity
@@ -1275,6 +1296,7 @@ func _ready():
 	stats.changed.connect(_apply_stats)
 	_apply_stats()
 	stamina = max_stamina
+	concentration = max_concentration
 	_ragdoll.name = "Ragdoll"
 	add_child(_ragdoll)
 	_ragdoll.setup($visuals/mixamo_base/Armature/Skeleton3D, animation_player)
@@ -1383,6 +1405,7 @@ func respawn(at: Vector3, yaw: float) -> void:
 	vitality.revive()
 	posture.restore()
 	stamina = max_stamina
+	concentration = max_concentration
 	for gun in _weapons.GUNS:
 		_weapons.ammo[gun] = _weapons.GUNS[gun].capacity
 	if _weapons.owns(_knockdown_weapon):
@@ -1933,6 +1956,7 @@ func _physics_process(delta):
 	if stamina_recover_timer <= 0.0 and _is_running_for_stamina_recovery():
 		rate *= running_stamina_recover_multiplier
 	_stamina_pool.tick(delta, rate, max_stamina)
+	_concentration_pool.tick(delta, concentration_recover_rate, max_concentration)
 	if inventory_open and not can_open_inventory():
 		set_inventory_open(false)
 	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())

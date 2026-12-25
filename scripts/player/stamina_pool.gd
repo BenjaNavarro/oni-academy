@@ -1,5 +1,6 @@
 extends RefCounted
-## Una instancia por personaje. Los ajustes exportados permanecen en player.gd.
+## Saldo que se gasta y se recupera tras una espera: estamina y concentración.
+## Una instancia por personaje y recurso. Los ajustes exportados permanecen en player.gd.
 
 var current: float
 var recovery_left := 0.0

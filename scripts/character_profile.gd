@@ -19,6 +19,9 @@ class_name CharacterProfile
 # Stamina
 @export var max_stamina: float = 100.0
 
+# Concentración (habilidades)
+@export var max_concentration: float = 100.0
+
 # Vitalidad
 @export var max_vitality: float = 100.0
 

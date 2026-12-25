@@ -11,6 +11,7 @@
 [ext_resource type="Script" path="res://scripts/inventory_panel.gd" id="9_panel"]
 [ext_resource type="Script" path="res://scripts/inventory_menu.gd" id="10_menu"]
 [ext_resource type="Script" path="res://scripts/bots/bot_hud.gd" id="11_hud"]
+[ext_resource type="Script" path="res://scripts/status_panel.gd" id="12_status"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
 sky_top_color = Color(0.2, 0.22, 0.42, 1)
@@ -812,6 +813,12 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("11_hud")
+
+[node name="StatusPanel" type="Control" parent="Instructions"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+script = ExtResource("12_status")
 
 [node name="ThrowHint" type="Control" parent="Instructions"]
 anchor_right = 1.0

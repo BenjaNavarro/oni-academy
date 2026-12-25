@@ -112,12 +112,12 @@ func _pickup_moves_to_f() -> void:
 	check(player.held_object == null, "F suelta lo que lleva")
 	# Con la habilidad elegida (cuenta como mano libre), F recoge si hay algo al alcance.
 	player._off_hand.choose(OffHand.TELEKINESIS)
-	var stamina: float = player.stamina
+	var concentration: float = player.concentration
 	await frames(30)
 	tap(KEY_F)
 	await frames(30)
 	check(player.held_object == item and player._off_hand.cooldown == 0.0, "Con la habilidad, F recoge antes que lanzarla")
-	check(player.stamina >= stamina - 0.01, "Recoger no gasta la habilidad")
+	check(player.concentration >= concentration - 0.01, "Recoger no gasta la habilidad")
 
 
 func _medkit() -> void:
@@ -192,6 +192,7 @@ func _telekinesis() -> void:
 	var crate := _crate_on_sight(6.0)
 	await frames(1)
 	var stamina: float = player.stamina
+	var concentration: float = player.concentration
 	tap(KEY_F)
 	await frames(3)
 	check(player._tk.held == crate, "F levanta con telequinesis lo que hay bajo la mira a 6 m")
@@ -203,7 +204,8 @@ func _telekinesis() -> void:
 	check(crate.global_position.distance_to(goal) < 0.4, "Lo trae a su punto delante del personaje (%.2f m)" % crate.global_position.distance_to(goal))
 	check(chest.distance_to(crate.global_position) < 5.0, "Queda a distancia de manejo (%.2f m)" % chest.distance_to(crate.global_position))
 	check(player._off_hand_pose.weight > 0.9 and player._off_hand_pose.reaching, "La mano secundaria apunta al objeto")
-	check(player.stamina < stamina, "Sostenerlo gasta estamina (%.1f → %.1f)" % [stamina, player.stamina])
+	check(player.concentration < concentration, "Sostenerlo gasta concentración (%.1f → %.1f)" % [concentration, player.concentration])
+	check(player.stamina >= stamina, "Sostenerlo no gasta estamina (%.1f → %.1f)" % [stamina, player.stamina])
 	check(player.held_object == null, "No cuenta como llevarlo en brazos")
 	# F lo suelta y cae.
 	tap(KEY_F)
@@ -219,12 +221,14 @@ func _telekinesis() -> void:
 	tap(KEY_F)
 	await frames(30)
 	stamina = player.stamina
+	concentration = player.concentration
 	tap(KEY_G)
 	await frames(2)
 	var speed := crate.linear_velocity.length()
 	check(player._tk.held == null and speed > 8.0, "G lo lanza (%.1f m/s)" % speed)
 	check(crate.linear_velocity.normalized().dot(aim) > 0.8, "Sale hacia la mira")
-	check(player.stamina < stamina - 3.0, "Lanzar gasta estamina")
+	check(player.concentration < concentration - 3.0, "Lanzar gasta concentración")
+	check(player.stamina >= stamina, "Lanzar no gasta estamina")
 	check(player._off_hand.cast_left > 0.0, "La mano hace el gesto de lanzar")
 	crate.free()
 

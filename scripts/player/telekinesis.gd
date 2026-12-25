@@ -1,7 +1,7 @@
 extends RefCounted
 ## Telequinesis: habilidad de la mano secundaria. F sobre un objeto lejano lo levanta
 ## y lo mantiene flotando delante del personaje, donde mira la cámara; F lo suelta y
-## G o el clic izquierdo lo lanzan hacia la mira. Mantenerlo cuesta estamina.
+## G o el clic izquierdo lo lanzan hacia la mira. Mantenerlo y lanzarlo cuesta concentración.
 ## El objeto sigue siendo un cuerpo físico: choca con el escenario mientras flota.
 
 const ArenaBall = preload("res://scripts/arena_ball.gd")
@@ -22,9 +22,9 @@ const FOLLOW := 7.0
 const MAX_SPEED := 11.0
 ## Velocidad de lanzamiento de un objeto de hasta 10 kg (m/s); más pesado, más lento.
 const THROW_SPEED := 17.0
-## Estamina: por segundo sosteniendo (más por cada 25 kg) y al lanzar.
-const HOLD_STAMINA := 2.0
-const THROW_STAMINA := 8.0
+## Concentración: por segundo sosteniendo (más por cada 25 kg) y al lanzar.
+const HOLD_COST := 2.0
+const THROW_COST := 8.0
 ## Personajes: se sostienen por la cadera, con el resto del cuerpo colgando un poco.
 const CHARACTER_THROW_SPEED := 12.0
 const LIMB_GRAVITY := 0.25
@@ -162,12 +162,12 @@ func tick(chest: Vector3, aim: Vector3, delta: float) -> bool:
 	return true
 
 
-## Estamina por segundo para sostener el objeto actual.
+## Concentración por segundo para sostener el objeto actual.
 func hold_cost() -> float:
 	if not is_instance_valid(held):
 		return 0.0
 	var mass: float = character._ragdoll.total_mass() if is_instance_valid(character) else held.mass
-	return HOLD_STAMINA * (1.0 + mass / 25.0)
+	return HOLD_COST * (1.0 + mass / 25.0)
 
 
 ## Lanza el objeto hacia `target` (global).
