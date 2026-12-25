@@ -73,6 +73,16 @@ func treat(amount: float) -> void:
 	_clamp_and_evaluate()
 
 
+## Recupera toda la vitalidad, también tras morir (reaparición en una arena).
+func revive() -> void:
+	trauma = 0.0
+	wounds = 0.0
+	bleed_rate = 0.0
+	if state != State.CONSCIOUS:
+		state = State.CONSCIOUS
+		state_changed.emit(state)
+
+
 func _clamp_and_evaluate() -> void:
 	wounds = minf(wounds, max_vitality)
 	trauma = clampf(trauma, 0.0, max_vitality - wounds)

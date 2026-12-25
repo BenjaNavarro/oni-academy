@@ -14,7 +14,9 @@ Las mecánicas actuales incluyen:
 
 El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
 
-La escena principal configurada es [`scenes/movement_test.tscn`](scenes/movement_test.tscn). Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada para facilitar la incorporación futura de bots.
+**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots) y la [**arena con bots**](#mapa-con-bots). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
+
+Los parámetros del personaje se ajustan desde el inspector. La interfaz [`MovementInput`](scripts/movement_input.gd) separa las acciones de su fuente de entrada y es la que usan los [bots](#mapa-con-bots).
 
 ## Tropiezo
 
@@ -34,9 +36,11 @@ En el mapa, el **pasillo de paredes** está al oeste de la pista de derribos. En
 
 ## Motion Matching de locomoción
 
-Con **F5**, camina con **WASD**, corre con **Shift** y cambia de dirección sin soltar Shift. Para comparar, desmarca **Motion Matching Enabled** en el nodo Player. El interruptor también funciona en el inspector remoto durante la partida. Las acciones especiales y la guardia conservan sus propias animaciones.
+En el mapa de movimiento, camina con **WASD**, corre con **Shift** y cambia de dirección sin soltar Shift. Para comparar, desmarca **Motion Matching Enabled** en el nodo Player. El interruptor también funciona en el inspector remoto durante la partida. Las acciones especiales y la guardia conservan sus propias animaciones.
 
 El controlador sigue moviendo el cuerpo. [Motion Matching](scripts/player/animation/motion_matching.gd) predice el desplazamiento a 0,2, 0,4 y 0,6 segundos y consulta la [búsqueda en C++](native/motion_matching/search.hpp) hasta 15 veces por segundo en marcha, con consultas inmediatas al cambiar el objetivo. Compara la trayectoria, la orientación, la velocidad y la postura de los pies. Continuar la toma actual tiene preferencia si el cambio apenas mejora el resultado. La toma de transiciones (`TR1`) lleva una penalización de 0,4 frente a la marcha estable: entra sobre todo al invertir la dirección. La animación se reproduce entre consultas. En el AnimationPlayer se ve la toma real (`neutral/FW`, por ejemplo). El estado lógico del jugador mantiene los nombres de siempre.
+
+Durante la importación, la columna compensa parte del balanceo lateral y el cuello acompaña suavemente el giro de los hombros. La mirada sigue al frente del personaje incluso al correr hacia atrás con **Shift + S**.
 
 Las velocidades del jugador son mayores que las grabadas. El importador amplía la zancada y el reproductor limita el ritmo de la captura. El [ajuste de los apoyos](scripts/player/animation/motion_contacts.gd) orienta el paso en diagonal y mantiene el pie apoyado mientras la IK se adapta al suelo. El ancla del pie apoyado vale también mientras el cuerpo acelera o pasa por velocidad cero al invertir, y el pie que cambia de sitio deprisa se levanta un poco más. Al frenar, los pies se quedan donde pisaron y pasan al reposo con un paso corto cada uno. La toma de carrera lateral se grabó con los brazos estirados, así que ahí [los brazos](scripts/player/animation/motion_arms.gd) vienen del clip de correr del juego, al ritmo de las piernas. Al arrancar corriendo y en giros de 90° caminando todavía puede haber algo de deslizamiento.
 
@@ -57,7 +61,7 @@ godot --headless --fixed-fps 60 --script tools/test_motion_matching.gd
 
 ## Prueba de armas
 
-Pulsa **F5**, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
+En el mapa de movimiento, gira unos 90° a la derecha y busca los dos blancos rojos. El disco se inclina al recibir un impacto y vuelve a su sitio. Para comparar el alcance de las varas, ponte a un metro y medio del blanco y prueba ambas sin moverte.
 
 | Tecla | Equipo | Manos | Clic izquierdo | Clic derecho |
 | --- | --- | --- | --- | --- |
@@ -137,7 +141,7 @@ Las reglas están en [melee_guard.gd](scripts/player/melee/melee_guard.gd) y [me
 
 ## Inventario
 
-El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de F5, la esquina inferior izquierda muestra la carga y **Tab** abre el menú de inventario.
+El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de movimiento, la esquina inferior izquierda muestra la carga y **Tab** abre el menú de inventario.
 
 | Objeto | Peso |
 | --- | --- |
@@ -193,7 +197,7 @@ Los pesos y los niveles están en [item_catalog.gd](scripts/inventory/item_catal
 
 ## Agarre y lanzamiento
 
-En el mapa de F5 hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **F** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás. Para recoger con la mano hay que estar cerca: el objeto debe quedar a menos de **1,2 m** en horizontal (`pickup_reach` en [player.gd](scripts/player.gd)), esté en el suelo o a la altura del pecho. Para lo que está más lejos está la telequinesis.
+En el mapa de movimiento hay un balón naranja y dos cajas a la derecha del punto de partida. Al aparecer puedes pulsar **F** sin moverte. La marca turquesa indica cuál de los objetos cercanos recogerás. Para recoger con la mano hay que estar cerca: el objeto debe quedar a menos de **1,2 m** en horizontal (`pickup_reach` en [player.gd](scripts/player.gd)), esté en el suelo o a la altura del pecho. Para lo que está más lejos está la telequinesis.
 
 Recoger y dejar tienen gesto. Al pulsar **F** en el suelo, el personaje da un paso corto hacia el objeto, dobla las rodillas, inclina el torso según la altura del objeto y estira la mano libre (la derecha sin arma; si no, la contraria al arma). A mitad del gesto lo toma o, si es un objeto de inventario, lo guarda, y luego se incorpora: unos 0,5 s desde el suelo y 0,3 s a la altura del pecho. Pulsar **F** con algo en brazos lo **deja en el suelo** delante, quieto: el personaje se agacha, lo apoya y se incorpora. En el aire, o con un pase preparándose, F sigue soltando al instante, y recibir un pase en vuelo sigue siendo inmediato. El gesto se cancela si el objeto se aleja o el personaje deja el suelo. El avance está en `_begin_gesture` y `_advance_gesture` de [object_carry.gd](scripts/player/object_carry.gd), la pose del torso y el brazo en [pickup_pose.gd](scripts/player/animation/pickup_pose.gd) y la bajada de la cadera en `pickup_dip` de [foot_ik.gd](scripts/player/animation/foot_ik.gd).
 
@@ -222,7 +226,7 @@ Para añadir otro, instancia [push_container.tscn](scenes/push_container.tscn) y
 
 ## Combate cuerpo a cuerpo
 
-En el mapa de **F5**, pulsa **T** al aparecer para colocar un rival al alcance de tus puños. Las siguientes pulsaciones pasan por **guardia alta**, **duelo** y **salir**. La práctica muestra la trayectoria y el resultado de cada contacto. En duelo, el rival elige la dirección según tu posición y usa patadas para alcanzar desde más lejos o superar una guardia alta. Ambos personajes sufren daño real. Si el rival queda inconsciente o muere, pulsa **T** para retirarlo y otra vez para crear uno nuevo.
+En el mapa de movimiento, pulsa **T** al aparecer para colocar un rival al alcance de tus puños. Las siguientes pulsaciones pasan por **guardia alta**, **duelo** y **salir**. La práctica muestra la trayectoria y el resultado de cada contacto. En duelo, el rival elige la dirección según tu posición y usa patadas para alcanzar desde más lejos o superar una guardia alta. Ambos personajes sufren daño real. Si el rival queda inconsciente o muere, pulsa **T** para retirarlo y otra vez para crear uno nuevo.
 
 | Control | Acción |
 | --- | --- |
@@ -280,6 +284,35 @@ godot --headless --fixed-fps 60 --script tools/test_object_carry.gd
 godot --headless --fixed-fps 60 --script tools/test_ball_contact.gd
 ```
 
+## Mapa con bots
+
+Elige **Arena con bots** en el menú principal, o ve directo con `godot scenes/bot_arena.tscn`. Es un patio de la academia con un ring central, una terraza con escalera y rampa, un almacén y coberturas ([`scenes/bot_arena.tscn`](scenes/bot_arena.tscn)).
+
+Es un **todos contra todos**: tú y cinco bots, cada uno por su cuenta, con el inventario vacío y a puños y patadas. Los bots rondan el patio y van a por el rival más cercano que ven, que los golpea o que oyen disparar; si lo pierden, lo buscan un rato. Cuando a uno le pega otro que tiene más cerca, cambia de rival. Cada bot tiene un color, que es también su nombre en el marcador.
+
+- **Mismas reglas:** los bots usan el cuerpo del jugador y pulsan las mismas acciones. Se cansan, pierden la postura, caen y se pueden levantar con telequinesis.
+- **Marcador:** arriba a la izquierda, derribos y caídas de cada uno. Un derribo es del último que golpeó en los 8 s anteriores (o tuyo, si lo tenías levantado con telequinesis); sin nadie detrás, solo cuenta como caída.
+- **Turnos:** solo unos pocos atacan a la vez al mismo rival; los demás lo rodean.
+- **Reaparición:** los bots vuelven a los 6 s y tú a los 4 s, en el punto más despejado de rivales.
+- **HUD:** abajo a la izquierda, tu vitalidad, postura y estamina. Sobre cada bot a la vista, su vitalidad y su postura; **!** es que va a por ti y **?** que busca a alguien.
+
+En el nodo `BotArena` se ajustan la cantidad (1 a 8), la dificultad, los tiempos de reaparición y dos variantes:
+
+- **`Free For All` sin marcar:** todos los bots van a por ti y se avisan entre ellos. Reapareces en la entrada y cada bot caído te quita 20 de trauma.
+- **`Armed`:** tú llevas las armas del `Player`, aparecen botiquines en la entrada, el almacén y la terraza, y cada bot lleva las de su tipo, en el orden de `Roster`:
+
+| Bot | Color | Cómo pelea |
+| --- | --- | --- |
+| Púgil | Naranja | Puños y patadas, muy de cerca |
+| Vara corta | Azul | Golpes direccionales y estocadas en carrera |
+| Vara larga | Morado | Lo mismo, con más alcance |
+| Escudero | Verde | Espera cubierto y empuja con el escudo para abrir tu guardia |
+| Tirador | Rojo | Apunta, dispara y recarga guardando la distancia. Muévete para que falle |
+
+Las piezas del mapa se pueden mover en el editor: la malla de navegación se calcula al empezar con lo que hay bajo `Navigation/Map`. Los bots no usan escaleras de mano ni saltan huecos, así que cada zona necesita una rampa o una escalera de escalones.
+
+Los tipos y las dificultades están en [bot_catalog.gd](scripts/bots/bot_catalog.gd), las decisiones en [bot_brain.gd](scripts/bots/bot_brain.gd) y los turnos y la reaparición en [bot_arena.gd](scripts/bots/bot_arena.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_bots.gd`.
+
 ## Movimiento tumbado
 
 Pulsa **Z** una vez para tumbarte y otra vez para levantarte. Al soltar la tecla conservas la postura. Si el techo es bajo, el personaje se agacha o permanece tumbado según el espacio disponible.
@@ -322,7 +355,7 @@ El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por 
 
 ## Vallas, rejas y equilibrio
 
-En el mapa de F5, la reja de práctica está unos pasos a la izquierda y hacia adelante desde el punto inicial. La primera franja turquesa marca su borde. El muro de carrera por pared mide 40 cm de ancho.
+En el mapa de movimiento, la reja de práctica está unos pasos a la izquierda y hacia adelante desde el punto inicial. La primera franja turquesa marca su borde. El muro de carrera por pared mide 40 cm de ancho.
 
 - **E de pie** frente a una valla baja permite pasarla con apoyo de manos. La cámara conserva su distancia e inclinación al cruzar una valla, subir a una caja o pisar una viga. Recoger objetos ahora es **F**, así que **E** ya no compite con ellos.
 - **E en el aire** permite agarrarse. Una vez colgado, pulsa **E** para subir al centro de un muro estrecho o **Shift + E** para pasarlo de largo. Si el borde es demasiado fino para caminar, basta con **E** para cruzar.
@@ -344,7 +377,7 @@ godot --headless --fixed-fps 60 --script tools/test_traversal_camera.gd
 
 ## Subir a cajas bajas
 
-Acércate de frente a un bloque amarillo o a una caja azul del mapa de F5 y pulsa **E** una vez. El personaje se apoya en el borde, recoge las piernas y planta los pies encima. Si mantienes **W**, continúa caminando al terminar. Si sueltas las teclas, se queda de pie sobre la caja.
+Acércate de frente a un bloque amarillo o a una caja azul del mapa de movimiento y pulsa **E** una vez. El personaje se apoya en el borde, recoge las piernas y planta los pies encima. Si mantienes **W**, continúa caminando al terminar. Si sueltas las teclas, se queda de pie sobre la caja.
 
 Desde el suelo, la subida se activa en superficies fijas de más de 46 cm de profundidad y entre 0,30 y 1,45 m de altura a escala 1. Debe haber espacio para el cuerpo y apoyo para los dos pies. Las vallas finas mantienen el salto al otro lado.
 
@@ -357,7 +390,7 @@ godot --headless --fixed-fps 60 --script tools/test_box_vault.gd
 
 ## Escalera de mano
 
-En el mapa de F5, avanza por el lado derecho, pasa la escalera de escalones y busca la escalera de madera junto a la última plataforma roja. Pulsa **E** de frente para agarrarte. **W** sube y **S** baja. Al soltar la dirección, el personaje se afirma en el travesaño más cercano. Otra **E** lo suelta incluso en el aire.
+En el mapa de movimiento, avanza por el lado derecho, pasa la escalera de escalones y busca la escalera de madera junto a la última plataforma roja. Pulsa **E** de frente para agarrarte. **W** sube y **S** baja. Al soltar la dirección, el personaje se afirma en el travesaño más cercano. Otra **E** lo suelta incluso en el aire.
 
 Mantén **W** hasta que el personaje pase a la plataforma de 4,5 m. Para volver, acércate a la marca naranja del borde, pulsa **E** y baja con **S**. Las armas se guardan mientras las manos están ocupadas.
 
@@ -388,7 +421,7 @@ La pista se genera desde [knockdown_course.gd](scripts/obstacles/knockdown_cours
 
 ## Wall run
 
-En el mapa de F5, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
+En el mapa de movimiento, busca el muro con franjas turquesa entre los escalones y las plataformas rojas. Sigue una de las líneas del suelo con **Shift + W** y salta en la marca blanca. Basta con correr en paralelo a una pared fija, a izquierda o derecha, a un mínimo de 3 m/s.
 
 - Mantén **Shift + W** y toca **Espacio** una vez por apoyo, cada **0,40 s**. El primer apoyo es automático. Mantener la tecla pulsada no repite pasos.
 - Un toque bueno añade **1 m/s** y uno perfecto **1,5 m/s**. La velocidad inicial es de al menos **6 m/s** y el tope del bunny hop es **13 m/s**. Cada apoyo cuesta **8 puntos de estamina** de base, aparte del salto. Parkour y Agilidad reducen el costo de cada apoyo.
@@ -401,6 +434,18 @@ Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_
 
 ## Registro de avances
 
+### 24 de diciembre de 2026 — Los cuerpos ya no se separan en trozos
+
+Al caminar sobre un personaje derribado, las articulaciones físicas cedían y el modelo copiaba ese estirón: se levantaba con partes del cuerpo separadas y así se quedaba. Ahora los huesos solo copian el giro de sus cuerpos, y la cadera también la posición (ver [ragdoll_controller.gd](scripts/ragdoll/ragdoll_controller.gd)). Prueba: `godot --headless --script tools/test_ragdoll.gd`.
+
+### 24 de diciembre de 2026 — Menú principal
+
+El juego arranca en un menú para elegir entre el mapa de movimiento y la arena con bots. La pausa (**Esc**) tiene ahora botones para continuar o volver al menú. Prueba: `godot --headless --fixed-fps 60 --script tools/test_main_menu.gd`.
+
+### 24 de diciembre de 2026 — Mapa con bots
+
+Primer mapa con rivales controlados por el juego, en un todos contra todos sin armas (ver *Mapa con bots*). `Player` tiene ahora `respawn(posición, rumbo)`, que lo devuelve entero tras un derribo, un desmayo o la muerte. Prueba: `godot --headless --fixed-fps 60 --script tools/test_bots.gd`.
+
 ### 24 de diciembre de 2026 — Esquiva hacia delante con salto y orillas
 
 - **Shift + W + toque de Espacio** esquiva hacia delante y enlaza con el bunny hop (ver *Esquivas con Espacio*). Antes era un salto en carrera.
@@ -409,16 +454,16 @@ Ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_wall_
 
 Prueba: `godot --headless --fixed-fps 60 --script tools/test_sprint_dodge.gd`.
 
-### 24 de diciembre de 2026 — El bunny hop se ve como un sprint
+### 24 de diciembre de 2026 — Sprint humano al encadenar saltos
 
-La mecánica no cambia: el timing, el salto, la velocidad y la estamina son los mismos. Cambia lo que se ve.
+El sprint humano conserva el ritmo de pulsación, la altura física, la velocidad y el gasto de estamina del bunny hop.
 
-- **Dos pasos por salto:** cada salto cubre un ciclo de carrera completo, y uno de los pies llega al suelo con el aterrizaje. Antes era una sola zancada lenta flotando en el aire.
-- **Pies en el suelo:** el modelo baja lo que sube el cuerpo físico (unos 16 cm) y la cámara conserva parte de ese vaivén. El ritmo del apoyo sigue la velocidad real para que el pie no patine. En diagonal, la cadera gira hacia el rumbo.
-- **Después del último salto** se sigue esprintando mientras dura el impulso, y de ahí pasa a la carrera normal. Sobre un borde o una bajada, sin suelo cerca, el paso se convierte en un salto largo.
-- **Velocidad humana y sobrehumana:** `Superhuman Speed` (12,5 m/s), en la sección *Jedi Sprint Animation* del Player, marca desde dónde vuelve la zancada enorme de un paso por salto. El tope del bunny hop está en 13 m/s para probarla: aparece tras unos cinco toques perfectos seguidos. Con `Bhop Max Speed` en 12 todos corren como humanos.
+- **Un apoyo por salto.** Los pies alternan en cada aterrizaje. La pierna que empuja sigue la velocidad del suelo. La otra se extiende según el tiempo de vuelo restante, incluso si se anticipa o se retrasa la siguiente pulsación.
+- **Zancada contenida.** El modelo acompaña un 30 % de la elevación del salto. Las rodillas suben menos y los brazos describen un arco más corto. En diagonal, la cadera gira hacia el rumbo.
+- **Salida del sprint.** Tras el último salto se sigue esprintando mientras dura el impulso y luego se vuelve a la carrera normal. Si el suelo se aleja al pasar un borde, el paso se convierte en un salto largo.
+- **Sprint sobrehumano.** A partir de `Superhuman Speed` (12,5 m/s en *Jedi Sprint Animation* del Player) el cuerpo se lanza hacia delante sobre la misma zancada, sin cambiar los apoyos ni la mecánica. `Superhuman Lean` (34°) fija la inclinación: un tercio lo pone la pelvis y el resto la columna, mientras la cabeza sigue mirando al frente. `Jedi Blend Time` (0,25 s) es lo que tarda en inclinarse y en enderezarse. El tope del bunny hop es de 13 m/s. Con `Bhop Max Speed` en 12 m/s se mantiene el sprint humano durante toda la cadena.
 
-El ritmo y la altura están en [sprint_cycle.gd](scripts/player/animation/sprint_cycle.gd). 100STYLE no incluye ningún sprint: de su toma más rápida (Rushed FR) salen el vaivén de pelvis y torso y las diferencias entre zancadas; piernas y brazos están reconstruidos con ángulos de sprint. Para regenerarlo: `godot --headless --script tools/build_sprint.gd -- /ruta/100STYLE.zip`. Pruebas: `tools/test_stride_feet.gd` y `tools/test_hop_flow.gd`.
+El ritmo y la altura se ajustan en [sprint_cycle.gd](scripts/player/animation/sprint_cycle.gd). La toma Rushed FR de 100STYLE aporta el movimiento de pelvis y torso y las diferencias entre zancadas. El [generador](tools/build_sprint.gd) reconstruye la trayectoria de brazos y piernas. Para regenerar el clip, ejecuta `godot --headless --script tools/build_sprint.gd -- /ruta/100STYLE.zip`. Las pruebas están en `tools/test_stride_feet.gd` y `tools/test_hop_flow.gd`.
 
 ### 24 de diciembre de 2026 — Bunny hop y esquivas más fluidos
 

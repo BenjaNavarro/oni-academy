@@ -141,13 +141,37 @@ func _ledge() -> void:
 	await dispose(world)
 
 
-## Por encima del umbral, una zancada por salto; al parar se frena esprintando.
+## Cruzar el umbral cambia la postura sin reiniciar la zancada ni bajar la mirada.
 func _superhuman() -> void:
 	var world := await _start()
 	var p = world.get_node("Player")
 	p.bhop_max_speed = 13.0
 	p.superhuman_speed = 12.5
+	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var neck := rig.find_bone("mixamorig_Neck")
+	var head := rig.find_bone("mixamorig_Head")
+	var skin: Skin = rig.get_node("Beta_Surface").skin
+	var bind := Basis.IDENTITY
+	for i in skin.get_bind_count():
+		if skin.get_bind_name(i) == &"mixamorig_Head":
+			bind = skin.get_bind_pose(i).basis
+			break
+	var pose := Vector2.ZERO
+	var samples: Array[Vector2] = []
+	rig.skeleton_updated.connect(func() -> void:
+		var torso := rig.global_transform * rig.get_bone_global_pose(neck).origin - _hips.origin
+		var gaze := rig.global_basis * rig.get_bone_global_pose(head).basis * bind
+		samples.append(Vector2(atan2(-torso.z, torso.y), gaze.z.angle_to(Vector3.FORWARD))))
 	var clips := []
+	# Cuadros hasta terminar de inclinarse o de enderezarse.
+	var settle := ceili(p.jedi_blend_time * Engine.physics_ticks_per_second) + 1
+	var fast := 0
+	var normal := 0
+	var recovered := 0
+	var max_step := 0.0
+	var max_gaze := 0.0
+	var min_lean := INF
+	var max_upright := -INF
 	var grounded := 3
 	var hops := 0
 	for frame in 260:
@@ -161,7 +185,30 @@ func _superhuman() -> void:
 		var clip: String = p.active_model_animation.trim_prefix("runtime/")
 		if hops >= 2 and p.get_horizontal_speed() > p.speed_run + 0.6 and (clips.is_empty() or clips[-1] != clip):
 			clips.append(clip)
-	check(clips == ["sprint", "jedi_sprint", "sprint"], "Sprint, zancada sobrehumana y sprint al frenar: %s" % " ".join(clips))
+		if clip != "sprint" or samples.is_empty():
+			continue
+		var prev := pose
+		pose = samples.back()
+		if p.get_horizontal_speed() >= p.superhuman_speed:
+			fast += 1
+			max_step = maxf(max_step, absf(pose.x - prev.x))
+			max_gaze = maxf(max_gaze, pose.y)
+			if fast >= settle:
+				min_lean = minf(min_lean, pose.x)
+		elif fast == 0 and hops >= 3:
+			normal += 1
+			max_upright = maxf(max_upright, pose.x)
+		elif fast > 0:
+			recovered += 1
+			max_step = maxf(max_step, absf(pose.x - prev.x))
+			if recovered >= settle:
+				max_upright = maxf(max_upright, pose.x)
+	check(clips == ["sprint"], "Se mantiene el mismo sprint al acelerar y frenar: %s" % " ".join(clips))
+	check(normal > 12 and fast > settle and recovered > settle, "Se probaron las dos transiciones")
+	check(min_lean > max_upright + deg_to_rad(15.0), "El cuerpo se lanza hacia delante a velocidad sobrehumana y vuelve al frenar (%.1f° y %.1f°)" % [rad_to_deg(min_lean), rad_to_deg(max_upright)])
+	check(max_step < deg_to_rad(7.0), "La inclinación entra y sale sin saltos (%.1f° por cuadro)" % rad_to_deg(max_step))
+	print("Inclinación: %.1f° humano, %.1f° sobrehumano, %.1f° por cuadro. Mirada: %.1f°" % [rad_to_deg(max_upright), rad_to_deg(min_lean), rad_to_deg(max_step), rad_to_deg(max_gaze)])
+	check(max_gaze < deg_to_rad(10.0), "La cabeza sigue mirando al frente en el sprint sobrehumano")
 	await dispose(world)
 
 

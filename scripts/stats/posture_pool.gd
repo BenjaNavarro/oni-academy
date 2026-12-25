@@ -44,6 +44,15 @@ func lose(amount: float, delay: float) -> bool:
 	return false
 
 
+## Equilibrio completo de inmediato.
+func restore() -> void:
+	current = max_posture
+	recovery_left = 0.0
+	if is_broken:
+		is_broken = false
+		posture_recovered.emit()
+
+
 func tick(delta: float, rate: float) -> void:
 	if recovery_left > 0.0:
 		recovery_left = maxf(0.0, recovery_left - delta)

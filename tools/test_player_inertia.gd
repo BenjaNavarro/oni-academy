@@ -116,6 +116,11 @@ func _initialize() -> void:
 	hop.bhop_speed_bonus = 0.0
 	velocity = locomotion.move(velocity, Vector3.BACK, player.speed_base, false, STEP, settings)
 	check(velocity.z < -8.0, "Perder el bonus bhop no elimina el impulso restante")
+	# Este Player se prueba fuera del árbol. No pasa por _ready(), donde
+	# los modificadores normalmente quedan como hijos del esqueleto.
+	for modifier in [player._push_pose, player._stumble_pose, player._off_hand_pose, player._gear]:
+		if is_instance_valid(modifier) and not modifier.get_parent():
+			modifier.free()
 	player.free()
 	print("Pruebas de inercia. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)

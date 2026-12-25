@@ -182,6 +182,29 @@ func _idle_stance(world: Array[Basis]) -> void:
 		world[thigh] = step * world[thigh]
 		world[thigh + 1] = step * Basis(Vector3.RIGHT, 0.21) * world[thigh + 1]
 
+## La dirección de la mirada es el frente del jugador, también al retroceder.
+## Trabajamos en el espacio del modelo (+Z hacia delante), antes de hornear
+## las rotaciones locales. Así la guardia y el apuntado conservan sus ajustes.
+func _steady_gaze(world: Array[Basis], hip: Vector3) -> void:
+	var chest := world[4] * rest[4].transposed()
+	var angles := chest.get_euler()
+	# La columna absorbe parte del balanceo lateral. Girar la cadena superior
+	# alrededor de su base conserva la longitud del cuello y el giro de hombros.
+	var base := hip + world[0] * local_offsets[1]
+	var spine := world[1] * local_offsets[2] + world[2] * local_offsets[4] + world[4] * local_offsets[5]
+	var tilt := clampf(atan2(base.x + spine.x, spine.y) * 0.60, -0.10, 0.10)
+	var balance := Basis(Vector3.BACK, tilt)
+	for j in range(1, 15):
+		world[j] = balance * world[j]
+	# Repartir el contragiro con el cuello. La cabeza acompaña una fracción
+	# del torso sin seguir al actor cuando mira por encima del hombro.
+	var yaw := clampf(angles.y, -0.45, 0.45)
+	var pitch := clampf(angles.x, -0.1, 0.48)
+	var roll := clampf(angles.z + tilt, -0.18, 0.18)
+	world[5] = Basis.from_euler(Vector3(0.09 + pitch * 0.55, yaw * 0.48, roll * 0.45)) * rest[5]
+	world[6] = Basis.from_euler(Vector3(0.045 + pitch * 0.12, yaw * 0.13, roll * 0.14)) * rest[6]
+
+
 func _pose(anim: Animation, source: Array, hip: Vector3, unyaw: Basis, feet: Array[PackedVector3Array],
 		t: float, code: String) -> float:
 	var world: Array[Basis] = []
@@ -190,9 +213,8 @@ func _pose(anim: Animation, source: Array, hip: Vector3, unyaw: Basis, feet: Arr
 	var low := INF
 	for i in MIXAMO.size():
 		world.append(unyaw * source[i] * rest[i])
-	# Al nivelar la mirada compensar la inclinación del cuello del rig.
-	world[6] = Basis(Vector3.RIGHT, -0.16) * world[6]
 	if code == "ID":
+		world[6] = Basis(Vector3.RIGHT, -0.16) * world[6]
 		_idle_stance(world)
 	else:
 		# Reducir la inclinación lateral de hombros y cabeza sin quitar el
@@ -202,6 +224,7 @@ func _pose(anim: Animation, source: Array, hip: Vector3, unyaw: Basis, feet: Arr
 		var level := Basis(Vector3.BACK, -roll * 0.62)
 		for j in range(2, 15):
 			world[j] = level * world[j]
+		_steady_gaze(world, hip)
 	for i in MIXAMO.size():
 		var rot := world[i]
 		var parent: int = 2 if i == 4 else PARENTS[i]

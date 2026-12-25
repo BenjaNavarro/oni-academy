@@ -21,6 +21,8 @@ const HOLSTER_TIME := 0.45
 
 ## El arma sale de las manos. Player la retira del inventario y la lanza.
 signal thrown(weapon: StringName, from: Transform3D, power: float)
+## Un disparo propio alcanzó a algo que puede recibir daño.
+signal shot_landed(target: Node3D)
 
 var equipped: StringName = &"unarmed"
 ## Arma que sale cuando termine de guardarse la actual (&"" = ninguna en espera).
@@ -350,8 +352,10 @@ func fire_line(muzzle: Vector3, chest: Vector3, point: Vector3, gun: Dictionary,
 			var stopped: Variant = target.call(&"receive_shot", muzzle.direction_to(point), point, gun.damage, gun.impulse)
 			if stopped != null:
 				point = stopped
+			shot_landed.emit(target)
 		elif target.has_method(&"take_damage"):
 			target.take_damage(0.0, gun.damage)
+			shot_landed.emit(target)
 		if target is RigidBody3D:
 			target.apply_impulse(muzzle.direction_to(point) * gun.impulse, point - target.global_position)
 	var effect := Shot.new()

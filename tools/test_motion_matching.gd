@@ -215,6 +215,14 @@ func _run() -> void:
 	var mm: Motion = p._model_animation.motion
 	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
 	var hip := rig.find_bone("mixamorig_Hips")
+	var head := rig.find_bone("mixamorig_Head")
+	# El eje de la mirada se mide respecto de la malla de referencia.
+	var skin: Skin = rig.get_node("Beta_Surface").skin
+	var bind := Basis.IDENTITY
+	for i in skin.get_bind_count():
+		if skin.get_bind_name(i) == &"mixamorig_Head":
+			bind = skin.get_bind_pose(i).basis
+			break
 	for frame in 18:
 		await physics_frame
 	check(ClassDB.class_exists(&"OniMotionSearch"), "No se cargó la extensión nativa")
@@ -256,6 +264,9 @@ func _run() -> void:
 			var jumps := mm.transitions
 			var matched := 0
 			var peak := 0.0
+			var gaze := 0.0
+			var tilt := 0.0
+			var sway := 0.0
 			var clips := {}
 			for frame in 96:
 				await physics_frame
@@ -271,10 +282,17 @@ func _run() -> void:
 				clips[mm.take] = true
 				var pos: Vector3 = p.to_local(rig.global_transform * rig.get_bone_global_pose(hip).origin)
 				peak = maxf(peak, Vector2(pos.x, pos.z).length())
+				var pose: Transform3D = p.global_transform.affine_inverse() * rig.global_transform * rig.get_bone_global_pose(head)
+				var axes := (pose.basis * bind).orthonormalized()
+				gaze = maxf(gaze, Vector3.FORWARD.angle_to(axes.z))
+				tilt = maxf(tilt, absf(axes.x.y))
+				sway = maxf(sway, absf(pose.origin.x))
 			print("MM ", dir, " sprint=", sprint, " ", clips.keys(), " · alineados ", matched, "/46 · cambios ", mm.transitions - jumps, " · cadera ", peak)
 			check(matched >= 36, "La captura sigue el desplazamiento " + str(dir))
 			check(mm.searches - before <= 28, "La frecuencia de búsqueda está acotada")
 			check(peak < 0.18, "El avance de la captura no arrastra al personaje")
+			check(gaze < deg_to_rad(10.0), "La mirada sigue al frente al moverse en %s (%.1f°)" % [dir, rad_to_deg(gaze)])
+			check(tilt < sin(deg_to_rad(5.0)) and sway < 0.06, "Cabeza estable al moverse en %s (%.1f°, %.1f cm)" % [dir, rad_to_deg(asin(tilt)), sway * 100.0])
 			check(is_equal_approx(p.get_horizontal_speed(), (p.speed_run if sprint else p.speed_base) * p._direction_speed_factor(dir)), "Velocidad física según la dirección")
 	bot.move = Vector2.ZERO
 	bot.held.clear()

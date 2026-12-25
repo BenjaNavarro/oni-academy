@@ -13,28 +13,28 @@ const KEYS := 32
 const CYCLES := 4
 const CYCLE_TIME := 0.44
 ## Parte del ciclo que cada pie pasa en el suelo.
-const DUTY := 0.22
+const DUTY := 0.18
 const MIN_SPEED := 2.3
 ## [fase de la pierna, grados]. Muslo desde la vertical (+ adelante), flexión de
 ## rodilla y pie respecto del suelo (+ punta hacia abajo).
-const THIGH := [[0.0, 30.0], [0.10, 8.0], [0.22, -26.0], [0.30, -27.0], [0.42, -4.0], [0.56, 40.0], [0.70, 66.0], [0.80, 62.0], [0.92, 40.0]]
-const KNEE := [[0.0, 22.0], [0.10, 40.0], [0.22, 20.0], [0.30, 42.0], [0.42, 98.0], [0.52, 122.0], [0.64, 108.0], [0.78, 66.0], [0.92, 22.0]]
+const THIGH := [[0.0, 25.0], [0.10, 8.0], [0.22, -21.0], [0.30, -24.0], [0.42, -4.0], [0.56, 32.0], [0.70, 52.0], [0.80, 49.0], [0.92, 32.0]]
+const KNEE := [[0.0, 23.0], [0.10, 40.0], [0.22, 22.0], [0.30, 41.0], [0.42, 90.0], [0.52, 110.0], [0.64, 98.0], [0.78, 65.0], [0.92, 28.0]]
 const FOOT := [[0.0, 2.0], [0.07, 5.0], [0.14, 24.0], [0.22, 62.0], [0.30, 88.0], [0.42, 108.0], [0.54, 88.0], [0.68, 40.0], [0.82, 2.0], [0.93, -8.0]]
 const TOE := [[0.0, -8.0], [0.07, 0.0], [0.14, 2.0], [0.22, 22.0], [0.30, 76.0], [0.42, 104.0], [0.54, 88.0], [0.68, 36.0], [0.82, -6.0], [0.93, -18.0]]
 ## Hombro desde la vertical y flexión de codo, según la fase de la pierna contraria.
-const ARM := [[0.0, 8.0], [0.12, -24.0], [0.26, -52.0], [0.38, -50.0], [0.52, -20.0], [0.66, 14.0], [0.79, 38.0], [0.90, 32.0]]
+const ARM := [[0.0, 10.0], [0.12, -20.0], [0.26, -43.0], [0.38, -40.0], [0.52, -16.0], [0.66, 10.0], [0.79, 32.0], [0.90, 28.0]]
 const ELBOW := [[0.0, 92.0], [0.12, 80.0], [0.26, 84.0], [0.38, 92.0], [0.52, 92.0], [0.70, 101.0], [0.82, 107.0]]
 ## Inclinación hacia delante de cada segmento: pelvis, columna, cuello y cabeza.
-const PITCH := {0: 12.0, 1: 15.0, 2: 19.0, 3: 22.0, 4: 23.0, 5: 13.0, 6: 4.0}
+const PITCH := {0: 10.0, 1: 12.0, 2: 15.0, 3: 17.0, 4: 18.0, 5: 12.0, 6: 4.0}
 ## Cuánto se amplía el vaivén capturado de cada segmento.
-const SWAY := {0: 1.5, 1: 1.3, 2: 1.2, 3: 1.2, 4: 1.2, 5: 0.6, 6: 0.35}
+const SWAY := {0: 1.1, 1: 1.0, 2: 0.9, 3: 0.9, 4: 0.85, 5: 0.6, 6: 0.35}
 ## Diferencias reales entre zancadas que se conservan.
 const VARIATION := 0.55
-const HIP_LOW := 0.945
-const HIP_HIGH := 1.0
+const HIP_LOW := 0.954
+const HIP_HIGH := 0.986
 ## Metatarso en el contacto y en el despegue, delante y detrás de la pelvis (m).
-const REACH := 0.36
-const PUSH := -0.47
+const REACH := 0.31
+const PUSH := -0.42
 
 var _fingers := {}
 
@@ -294,7 +294,6 @@ func _key(anim: Animation, n: int, total: int, even: Array, rest_pose: Array[Qua
 	# Alturas y apoyos, con los largos del rig.
 	var bob := 0.5 - 0.5 * cos(TAU * 2.0 * (phase - 0.09))
 	var hip := Vector3(0.0, lerpf(HIP_LOW, HIP_HIGH, bob), 0.0)
-	var lean: Vector3 = world[0].y
 	hip.x = 0.012 * sin(TAU * (phase - 0.10 + 0.25))
 	for side in 2:
 		var left := side == 0
@@ -302,14 +301,17 @@ func _key(anim: Animation, n: int, total: int, even: Array, rest_pose: Array[Qua
 		var root := 19 if left else 15
 		var p := fposmod(phase if left else phase + 0.5, 1.0)
 		_pose_leg(world, root, s, p, hip, residual, n % total)
+	for i in world.size():
+		world[i] = world[i] * rest[i]
+	_steady_gaze(world, hip)
 	anim.position_track_insert_key(0, time, to_skeleton * hip * 100.0)
 	var track := 1
 	for i in MIXAMO.size():
 		if MIXAMO[i].is_empty():
 			continue
-		var rot := world[i] * rest[i]
+		var rot := world[i]
 		var parent: int = 2 if i == 4 else PARENTS[i]
-		var local := to_skeleton * rot if i == 0 else (world[parent] * rest[parent]).transposed() * rot
+		var local := to_skeleton * rot if i == 0 else world[parent].transposed() * rot
 		anim.rotation_track_insert_key(track, time, local.orthonormalized().get_rotation_quaternion())
 		track += 1
 
@@ -335,6 +337,13 @@ func _pose_leg(world: Array[Basis], root: int, s: float, p: float, hip: Vector3,
 		var ball := foot * rest[root + 2] * local_offsets[root + 3]
 		var target := Vector3(0.055 * s, 0.022 + 0.9 * maxf(0.0, -t) + 0.5 * maxf(0.0, t - DUTY), lerpf(REACH, PUSH, t / DUTY)) - ball
 		ankle = ankle.lerp(target, plant)
+	# En vuelo la punta debe pasar libre, particularmente al extender la
+	# pierna delantera. Con un solo paso por salto, rozar el suelo aquí
+	# aparentaría un segundo contacto antes del aterrizaje.
+	if p > DUTY:
+		var lift := minf(smoothstep(DUTY, DUTY + 0.06, p), smoothstep(0.0, 0.10, 1.0 - p))
+		var toe_offset := foot * rest[root + 2] * local_offsets[root + 3]
+		ankle.y = maxf(ankle.y, 0.022 + 0.135 * lift - toe_offset.y)
 	var reach := ankle - joint
 	var length := minf(reach.length(), (upper + lower) * 0.994)
 	var dir := reach.normalized()

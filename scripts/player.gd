@@ -436,14 +436,14 @@ var _jump_coyote_left := 0.0
 
 # --- JEDI SPRINT & ANIMACIÓN ---
 @export_group("Jedi Sprint Animation")
-## Desde esta velocidad el sprint deja de ser humano: una sola zancada enorme por salto.
-## Por debajo, cada salto son dos pasos de carrera con los pies en el suelo.
+## Desde esta velocidad el torso se inclina sin cambiar el ritmo de los apoyos.
 @export_range(5.0, 40.0, 0.5, "suffix:m/s") var superhuman_speed: float = 12.5
-## Cadencia de respaldo de la zancada sobrehumana cuando el clip no está sincronizado con un salto real.
-@export_range(0.3, 2.0, 0.05, "suffix:s") var jedi_stride_duration: float = 0.9
+## Inclinación adicional del pecho en el sprint sobrehumano, en grados. La pelvis pone un tercio.
+@export_range(0.0, 45.0, 0.5, "suffix:°") var superhuman_lean: float = 34.0
 @export_group("Animation Transitions")
 @export_range(0.1, 0.5, 0.01, "suffix:s") var locomotion_blend_time: float = 0.24
-@export_range(0.1, 0.5, 0.01, "suffix:s") var jedi_blend_time: float = 0.14
+## Tiempo para inclinarse al acelerar y enderezarse al frenar.
+@export_range(0.1, 0.5, 0.01, "suffix:s") var jedi_blend_time: float = 0.25
 @export_range(4.0, 20.0, 0.5) var stride_response: float = 8.0
 @export_group("")
 var is_jedi_sprinting: bool = false
@@ -1227,6 +1227,7 @@ func _ready():
 	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_foot_ik.motion = _model_animation.motion
+	_foot_ik.sprint = _model_animation.sprint
 	_foot_ik.kicks = _melee_pose.kicks
 	_carry.setup(self, player_camera, $visuals/mixamo_base/Armature/Skeleton3D, pickup_reach, throw_charge_time, pickup_mass_limit)
 	posture.posture_broken.connect(_carry.drop)
@@ -1312,6 +1313,23 @@ func knock_down(hit_velocity: Vector3) -> bool:
 	if is_knocked_down or is_getting_up or vitality.is_dead() or is_ledge_hanging or is_ledge_climbing:
 		return false
 	set_inventory_open(false)
+	_clear_actions()
+	_knockdown_weapon = _weapons.equipped
+	_weapons.select(&"unarmed")
+	is_knocked_down = true
+	_knockdown_time = 0.0
+	_knockdown_still = 0.0
+	_flight.clear()
+	_flying = false
+	collision_shape.set_deferred("disabled", true)
+	_ragdoll.start(velocity + hit_velocity, Vector3.ZERO, "mixamorig_Hips", knockdown_muscles)
+	velocity = Vector3.ZERO
+	knocked_down.emit()
+	return true
+
+
+## Corta la maniobra en curso, los golpes y lo que lleve en las manos.
+func _clear_actions() -> void:
 	_ladder.detach()
 	_climb_requested = false
 	_dive.cancel_tackle()
@@ -1336,18 +1354,42 @@ func knock_down(hit_velocity: Vector3) -> bool:
 	jump_charge = 0.0
 	bhop_chain_count = 0
 	bhop_speed_bonus = 0.0
-	_knockdown_weapon = _weapons.equipped
-	_weapons.select(&"unarmed")
-	is_knocked_down = true
-	_knockdown_time = 0.0
-	_knockdown_still = 0.0
-	_flight.clear()
+
+
+## Vuelve a ponerlo en pie, entero y con los cargadores llenos, en `at` (global) y
+## mirando a `yaw`. Sirve tras un derribo, un desmayo o la muerte.
+func respawn(at: Vector3, yaw: float) -> void:
+	set_inventory_open(false)
+	if not is_knocked_down:
+		_knockdown_weapon = _weapons.equipped
+	_clear_actions()
+	_ragdoll.stop()
+	is_knocked_down = false
+	is_lifted = false
 	_flying = false
-	collision_shape.set_deferred("disabled", true)
-	_ragdoll.start(velocity + hit_velocity, Vector3.ZERO, "mixamorig_Hips", knockdown_muscles)
-	velocity = Vector3.ZERO
-	knocked_down.emit()
-	return true
+	_flight.clear()
+	_get_up_left = 0.0
+	_get_up_clip = ""
+	_get_up_offset = 0.0
+	_reset_air_movement()
+	is_prone = false
+	is_crouching = false
+	wants_uncrouch = false
+	apply_crouch(false)
+	collision_shape.set_deferred("disabled", false)
+	visuals.rotation.y = 0.0
+	global_position = at
+	rotation.y = yaw
+	vitality.revive()
+	posture.restore()
+	stamina = max_stamina
+	for gun in _weapons.GUNS:
+		_weapons.ammo[gun] = _weapons.GUNS[gun].capacity
+	if _weapons.owns(_knockdown_weapon):
+		_weapons.select(_knockdown_weapon)
+	_knockdown_weapon = &"unarmed"
+	set_physics_process(true)
+	set_process_input(movement_input.uses_device_input)
 
 
 ## En el suelo: el personaje (y la cámara) siguen a la cadera; se levanta cuando el
@@ -2482,8 +2524,8 @@ func execute_bunny_hop(timing: String):
 	else:
 		_air.running_step = false
 		if bhop_chain_count >= bhop_min_chain_for_boost:
-			# La zancada de jedi_sprint lleva adelante la pierna contraria al salto anterior.
-			_bhop._jedi_bound_start_phase = 0.5 if _model_animation.next_takeoff() == "right" else 0.0
+			# Conservar el pie adelantado al entrar en la cadena de sprint.
+			_model_animation.next_takeoff()
 		else:
 			# El clip genérico "jump" lleva la pierna izquierda adelante.
 			_model_animation.last_takeoff = "left"
@@ -3166,10 +3208,10 @@ func update_animation_parameters(delta: float):
 	_foot_ik.update_guard_steps(delta, guard_walk, guard_walk and _sprint_requested(), _dash.step_phase, defensive_step_distance)
 	_update_wall_lean()
 	var sprint := _model_animation.sprint
-	_foot_ik.heading = sprint.heading
+	sprint.update_lean(delta, h_speed >= superhuman_speed, deg_to_rad(superhuman_lean), jedi_blend_time)
 	_foot_ik.min_toe = _foot_ik.SPRINT_TOE if sprint.active else 0.0
-	# En el sprint los pies corren sobre el suelo aunque el cuerpo esté en el aire.
-	_foot_ik.update_ground(_feet_can_plant() or sprint.active, sprint.lower)
+	# El suelo es la referencia para la IK. El modelo conserva una parte del arco.
+	_foot_ik.update_ground(_feet_can_plant() or sprint.active, sprint.ground_drop)
 	# Preparando un salto en la orilla, el borde no empuja: el salto sale desde ahí.
 	_edge_slip.update(delta, is_on_floor() and not _beam.active and not is_charging and _foot_ik.probed and not _foot_ik.supported.has(true))
 	# Con una rodilla en el suelo se pivota sin dar los pasos de pie.
@@ -3220,9 +3262,6 @@ func _ground_gap() -> float:
 
 ## Solo elige la pose del bunny hop. La velocidad, el timing y la estamina no la consultan.
 func _sprint_stride_visible(h_speed: float) -> bool:
-	# Al dejar de saltar, también lo sobrehumano frena corriendo.
-	if h_speed >= superhuman_speed and (is_jedi_sprinting or not is_on_floor()):
-		return false
 	var sprint := _model_animation.sprint
 	if is_on_floor():
 		# Entre saltos, y también después del último, mientras dure el impulso.
@@ -3249,7 +3288,7 @@ func _place_model(delta: float) -> void:
 	visuals.position = _ledge.vault_offset + Vector3.DOWN * (sprint.lower / global_basis.y.length())
 	if movement_input.uses_device_input:
 		var drop: float = _ladder.camera_drop() if is_on_ladder else _ledge.camera_drop
-		_camera_controller.follow_vault_height(drop - SPRINT_CAMERA_FOLLOW * sprint.lower / global_basis.y.length())
+		_camera_controller.follow_vault_height(drop - SPRINT_CAMERA_FOLLOW * sprint.ground_drop / global_basis.y.length())
 
 
 func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> void:
@@ -3267,14 +3306,12 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame.hard_landing_duration = hard_landing_duration
 	frame.dash_duration = dash_duration
 	frame.dodge_duration = dodge_duration
-	frame.jedi_stride_duration = jedi_stride_duration
 	frame.locomotion_blend_time = locomotion_blend_time
-	frame.jedi_blend_time = jedi_blend_time
 	frame.stride_response = stride_response
-	frame.is_jedi_sprinting = is_jedi_sprinting
 	frame.sprinting = _sprint_stride_visible(h_speed)
-	frame.superhuman = h_speed >= superhuman_speed
 	frame.sprint_speed = h_speed / global_basis.y.length()
+	if bhop_window_active:
+		frame.sprint_window = maxf(0.0, bhop_window_good - time_since_landed)
 	if frame.sprinting and not is_on_floor():
 		frame.sprint_landing = _time_until_landing(0.5, true)
 	frame.guard_steps = guarding
@@ -3323,12 +3360,8 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	if is_getting_up:
 		frame.get_up_clip = _get_up_clip
 		frame.get_up_progress = _get_up_progress()
-	frame._jedi_bound_started = _bhop._jedi_bound_started
-	frame._jedi_bound_start_phase = _bhop._jedi_bound_start_phase
 	frame._jedi_bound_elapsed = _bhop._jedi_bound_elapsed
 	frame._jedi_bound_air_duration = _bhop._jedi_bound_air_duration
-	frame._jedi_contact_phase = _bhop._jedi_contact_phase
-	frame._jedi_launch_phase = _bhop._jedi_launch_phase
 	frame.grounded = (is_on_floor() or is_stumbling) and not is_on_ladder
 	if motion_matching_enabled and frame.grounded and not (guarding or _defending() or _melee.strike.is_busy()
 			or _push.active or is_stumbling or _melee.stagger_left > 0.0 or _melee.readiness > 0.0 or is_knocked_down or is_getting_up):

@@ -35,15 +35,8 @@ var last_bhop_time: float = 0.0
 var _bhop_landing_queued: bool = false
 var _bhop_queued_timing: String = "good"
 var _jedi_bound_started: bool = false
-var _jedi_bound_start_phase: float = 0.0
 var _jedi_bound_elapsed: float = 0.0
 var _jedi_bound_air_duration: float = 0.35
-## Al tocar el suelo, la zancada sigue al mismo ritmo hasta que el pie de apoyo
-## termina de empujar. Es la parte del ciclo de jedi_sprint con ese pie plantado.
-const STANCE_PHASE := 0.12
-## Fase recorrida en el apoyo actual, y la que ya traía el salto al despegar.
-var _jedi_contact_phase := 0.0
-var _jedi_launch_phase := 0.0
 ## El impulso del despegue entra en este tiempo (s), sin escalón de velocidad.
 const BOOST_TIME := 0.1
 var _boost := Vector3.ZERO
@@ -151,10 +144,7 @@ func launch(jump_timing: String, move: Vector2, sprinting: bool, basis: Basis, g
 	result.flip_takeoff = input_dir if sprint_jump else Vector2.ZERO
 	result.running_step = sprint_jump and forward_amount > settings.bhop_forward_threshold_partial and bhop_chain_count < settings.bhop_min_chain_for_boost
 	_jedi_bound_started = true
-	_jedi_bound_start_phase = 0.0 if bhop_chain_count % 2 == 0 else 0.5
 	_jedi_bound_elapsed = 0.0
-	_jedi_launch_phase = _jedi_contact_phase
-	_jedi_contact_phase = 0.0
 	_jedi_bound_air_duration = maxf(0.15, 2.0 * velocity.y / maxf(-gravity.y, 0.01))
 
 	# --- FEEDBACK: solo si hay bonus real ---
@@ -166,11 +156,7 @@ func launch(jump_timing: String, move: Vector2, sprinting: bool, basis: Basis, g
 	return result
 
 func advance_bound(delta: float, grounded: bool) -> void:
-	if not _jedi_bound_started:
-		_jedi_contact_phase = 0.0
-	elif grounded:
-		_jedi_contact_phase = minf(_jedi_contact_phase + 0.5 * delta / _jedi_bound_air_duration, STANCE_PHASE)
-	else:
+	if _jedi_bound_started and not grounded:
 		_jedi_bound_elapsed += delta
 
 ## Repartir el impulso horizontal del despegue. El salto vertical es inmediato.

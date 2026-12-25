@@ -1,0 +1,134 @@
+extends SceneTree
+## godot --headless --fixed-fps 60 --script tools/test_main_menu.gd
+## Menú principal: abre cada mapa con el ratón o el teclado y vuelve desde la pausa.
+
+const MainMenu = preload("res://scripts/main_menu.gd")
+const Pause = preload("res://scripts/pause_controller.gd")
+
+var failures := 0
+var checks := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	seed(11)
+	# En headless la ventana mide 64 × 64 y los botones quedarían fuera.
+	root.size = Vector2i(1152, 648)
+	# Si un paso falla y el resto no puede seguir, terminar igualmente.
+	create_timer(90.0).timeout.connect(func() -> void:
+		push_error("La prueba no terminó")
+		quit(1))
+	var main: String = ProjectSettings.get_setting("application/run/main_scene")
+	check(main == Pause.MAIN_MENU, "El juego arranca en el menú")
+	for map in MainMenu.MAPS:
+		check(ResourceLoader.exists(map.scene), "Existe el mapa %s" % map.name)
+	change_scene_to_file(main)
+	check(await until(in_menu, 2.0), "Se abre el menú")
+	check(current_scene.map_buttons[0].has_focus(), "El teclado empieza en el primer mapa")
+
+	await click(current_scene.map_buttons[0])
+	check(await arrives(MainMenu.MAPS[0].scene), "Un clic abre el mapa de movimiento")
+	check(current_scene.get_node_or_null("Bots") == null, "Sin bots")
+	await back_to_menu()
+
+	# Flecha abajo y Enter: la arena.
+	tap(KEY_DOWN)
+	await frames(2)
+	check(current_scene.map_buttons[1].has_focus(), "Las flechas cambian de mapa")
+	tap(KEY_ENTER)
+	check(await arrives(MainMenu.MAPS[1].scene), "Enter abre la arena")
+	await bots_move()
+	# Continuar no sale del mapa.
+	var arena := current_scene
+	var pause := await pause_game()
+	await click(pause.resume_button)
+	await frames(3)
+	check(not paused and current_scene == arena, "Continuar reanuda la partida")
+	await back_to_menu()
+
+	# Otra vez la arena: la malla del mapa anterior no debe estorbar.
+	await click(current_scene.map_buttons[1])
+	check(await arrives(MainMenu.MAPS[1].scene), "La arena se puede volver a abrir")
+	await bots_move()
+	current_scene.free()
+	await process_frame
+	print("Menú. Comprobaciones: ", checks, ". Fallos: ", failures)
+	quit(1 if failures else 0)
+
+
+func check(ok: bool, message: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error(message)
+
+
+func frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+## Espera a que se cumpla la condición. Devuelve false si se agota el tiempo (s).
+func until(condition: Callable, seconds: float) -> bool:
+	for i in int(seconds * 60.0):
+		if condition.call():
+			return true
+		await process_frame
+	return condition.call()
+
+
+func in_menu() -> bool:
+	return current_scene is MainMenu and current_scene.is_node_ready()
+
+
+func arrives(scene: String) -> bool:
+	return await until(func() -> bool: return current_scene != null and current_scene.scene_file_path == scene, 3.0)
+
+
+func bots_move() -> void:
+	check(await until(func() -> bool: return current_scene.is_ready, 3.0), "La malla queda lista")
+	for brain in current_scene.brains:
+		var start: Vector3 = brain.body.global_position
+		check(await until(func() -> bool: return brain.body.global_position.distance_to(start) > 1.0, 8.0), "%s se mueve" % brain.label)
+
+
+func pause_game() -> Pause:
+	await frames(5)
+	tap(KEY_ESCAPE)
+	await frames(3)
+	var pause: Pause = current_scene.get_node("PauseController")
+	check(paused and pause.resume_button.is_visible_in_tree(), "Escape abre la pausa")
+	return pause
+
+
+func back_to_menu() -> void:
+	var pause := await pause_game()
+	await click(pause.menu_button)
+	check(await until(in_menu, 3.0), "La pausa vuelve al menú")
+	check(not paused, "Y el juego no se queda en pausa")
+	await frames(3)
+
+
+## Un clic de verdad en el centro del botón: también falla si algo lo tapa.
+func click(button: Button) -> void:
+	# Los contenedores colocan los botones al final del cuadro.
+	await frames(2)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		event.position = button.get_global_rect().get_center()
+		event.global_position = event.position
+		root.push_input(event)
+
+
+func tap(code: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = down
+		root.push_input(event)

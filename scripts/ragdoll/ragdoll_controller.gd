@@ -194,18 +194,25 @@ func stop(blend_time := 0.0) -> void:
 	stopped.emit()
 
 
-## Cada frame los huesos copian la pose de sus cuerpos. Los huesos sin cuerpo (cuello,
-## dedos, punta del pie) siguen a su padre porque conservan su pose local.
+## Cada frame los huesos copian el giro de sus cuerpos, y solo la cadera también la
+## posición. Las articulaciones físicas ceden si algo tira de una pieza (por ejemplo,
+## alguien que camina sobre el caído): copiar ese estirón separaba el modelo en trozos,
+## y no se corregía al levantarse porque las animaciones solo reponen los giros.
+## Los huesos sin cuerpo (cuello, dedos, punta del pie) siguen a su padre.
 func _process(_delta: float) -> void:
 	var skeleton_world := skeleton.global_transform
 	var to_skeleton := skeleton_world.affine_inverse()
 	var rotation_to_skeleton := skeleton_world.basis.orthonormalized().inverse()
 	for entry in _entries:
+		var idx: int = entry["idx"]
 		var world_pose: Transform3D = (entry["body"] as RigidBody3D).global_transform
-		var pose := Transform3D(
-			rotation_to_skeleton * world_pose.basis.orthonormalized(),
-			to_skeleton * world_pose.origin)
-		skeleton.set_bone_global_pose(entry["idx"], pose)
+		var turn := rotation_to_skeleton * world_pose.basis.orthonormalized()
+		if entry["parent"] == null:
+			skeleton.set_bone_global_pose(idx, Transform3D(turn, to_skeleton * world_pose.origin))
+			continue
+		# Van de padre a hijo: el padre ya tiene su pose de este frame.
+		var above := skeleton.get_bone_global_pose(skeleton.get_bone_parent(idx)).basis.orthonormalized()
+		skeleton.set_bone_pose_rotation(idx, (above.inverse() * turn).get_rotation_quaternion())
 
 
 ## Músculos: cada articulación lleva su velocidad angular relativa hacia la que la

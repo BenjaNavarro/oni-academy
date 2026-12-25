@@ -9,6 +9,7 @@ extends SkeletonModifier3D
 ## Distancias en metros para un personaje de escala 1; se multiplican por la escala
 ## del cuerpo.
 
+const SprintCycle = preload("res://scripts/player/animation/sprint_cycle.gd")
 const MotionMatching = preload("res://scripts/player/animation/motion_matching.gd")
 const KickPose = preload("res://scripts/player/animation/kick_pose.gd")
 const StrikeFootwork = preload("res://scripts/player/animation/strike_footwork.gd")
@@ -72,7 +73,7 @@ const SPRINT_TOE := 0.02
 var _base_y := 0.0
 ## Giro de la pelvis hacia el rumbo del sprint; ver sprint_cycle.gd. El torso deshace
 ## la mayor parte para seguir mirando al frente.
-var heading := 0.0
+var sprint: SprintCycle
 const HEADING_TORSO := 0.7
 var motion: MotionMatching
 var _contacts := preload("res://scripts/player/animation/motion_contacts.gd").new()
@@ -151,7 +152,8 @@ func _landing_dip(delta: float) -> float:
 
 func reset_pose() -> void:
 	_land_dip = 0.0
-	heading = 0.0
+	if sprint:
+		sprint.reset_pose()
 	_combat_weight = 0.0
 	_support_shift = 0.0
 	_staff_step = null
@@ -249,8 +251,12 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 	var rig_xf := _rig.global_transform
 	var to_rig := rig_xf.affine_inverse()
-	if absf(heading) > 0.001:
-		_turn_to_heading(rig_xf, to_rig)
+	if sprint:
+		if absf(sprint.heading) > 0.001:
+			_turn_to_heading(rig_xf, to_rig, sprint.heading)
+		if sprint.lean > 0.001:
+			var right := _body.global_basis.x.rotated(_body.global_basis.y.normalized(), sprint.heading * (1.0 - HEADING_TORSO))
+			sprint.apply_lean(_rig, (to_rig.basis * right).normalized())
 	var stride := _staff_step.stride_weight if _staff_step and _enabled and not _beam.active else 0.0
 	# Si el personaje ya camina, el clip de locomoción aporta la zancada.
 	var striking := footwork != null and footwork.weight > 0.0 and _enabled and not _beam.active
@@ -424,7 +430,7 @@ func _process_modification_with_delta(delta: float) -> void:
 			_rig.set_bone_global_pose(toe, toe_pose)
 
 
-func _turn_to_heading(rig_xf: Transform3D, to_rig: Transform3D) -> void:
+func _turn_to_heading(rig_xf: Transform3D, to_rig: Transform3D, heading: float) -> void:
 	var turn := Transform3D(Basis(_body.global_basis.y.normalized(), heading), Vector3.ZERO)
 	var center := Transform3D(Basis.IDENTITY, _body.global_position)
 	var hips := rig_xf * _rig.get_bone_global_pose(_hips)

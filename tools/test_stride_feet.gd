@@ -1,13 +1,16 @@
 extends "res://tools/test_player_actions.gd"
 ## godot --headless --fixed-fps 60 --script tools/test_stride_feet.gd
 ## Al encadenar saltos en carrera o bunny hops, la pierna adelantada en el aire
-## alterna de un salto al siguiente. En el sprint humano cada salto son dos pasos, así
-## que lo que alterna es el pie que toca el suelo. Los saltos de una sola zancada
-## quedan para la velocidad sobrehumana.
+## alterna de un salto al siguiente. En ambos sprints se comprueba también
+## el pie que recibe el peso en cada aterrizaje de la cadena.
 
 
 func _run() -> void:
-	await _steps()
+	await _steps([3], 12.0)
+	# Desde el primer cuadro hasta el final de la ventana de encadenamiento.
+	await _steps([1, 6, 11, 3, 13], 12.0)
+	# Cruzar el umbral sobrehumano durante un salto y seguir alternando.
+	await _steps([3], 13.0)
 	var leads: Array = await _chain(true, false)
 	check(_alternates(leads), "Bunny hop con Shift alterna la pierna: %s" % " ".join(leads))
 	leads = await _chain(false, false)
@@ -28,12 +31,11 @@ func _alternates(leads: Array) -> bool:
 	return true
 
 
-## Contactos del sprint humano: alternos, dos por salto y uno de ellos al aterrizar.
-func _steps() -> void:
-	var world := fixture()
+## Un apoyo alterno por salto. Medir las puntas reales después de resolver la IK.
+func _steps(delays: Array[int], max_speed: float) -> void:
+	var world := fixture(Vector3(0, 0.01, 30))
 	var p = world.get_node("Player")
-	# Por debajo de `superhuman_speed` en toda la cadena.
-	p.bhop_max_speed = 12.0
+	p.bhop_max_speed = max_speed
 	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
 	var toes := [rig.find_bone("mixamorig_LeftToeBase"), rig.find_bone("mixamorig_RightToeBase")]
 	var pose := [Vector3.ZERO, Vector3.ZERO]
@@ -50,14 +52,17 @@ func _steps() -> void:
 	p.execute_bunny_hop("perfect")
 	var steps := []
 	var landings := []
-	var lifted := [true, true]
+	# Al entrar en el sprint aún se está soltando el apoyo del salto inicial.
+	# Contar cada nueva llegada solo después de ver ese pie en vuelo.
+	var lifted := [false, false]
 	var last := [Vector3.ZERO, Vector3.ZERO]
 	var planted := [0, 0]
 	var grounded := 0
 	var slides := 0
 	var stance := 0
 	var lowest := INF
-	for frame in 240:
+	const HOPS := 10
+	for frame in 360:
 		p.stamina = p.max_stamina
 		await physics_frame
 		await process_frame
@@ -65,15 +70,19 @@ func _steps() -> void:
 		grounded = grounded + 1 if p.is_on_floor() else 0
 		if grounded == 1 and sprinting and p.bhop_chain_count >= 2:
 			landings.append(frame)
-		if grounded == 3:
-			p.execute_bunny_hop("perfect")
+		if landings.size() == HOPS and grounded == 5:
+			break
+		if landings.size() < HOPS and grounded == delays[landings.size() % delays.size()]:
+			var timing: String = p.get_bhop_timing()
+			check(timing != "miss", "La pulsación en el cuadro %d entra en la ventana" % grounded)
+			p.execute_bunny_hop(timing)
 		for i in 2:
 			var height: float = pose[i].y
 			if sprinting and p.bhop_chain_count >= 2:
 				if height > 0.12:
 					lifted[i] = true
 					planted[i] = 0
-				elif height < 0.06:
+				elif height < 0.06 and (lifted[i] or planted[i] > 0):
 					planted[i] += 1
 					if lifted[i]:
 						lifted[i] = false
@@ -88,14 +97,11 @@ func _steps() -> void:
 	var feet: Array = steps.map(func(step: Array) -> String: return step[1])
 	check(_alternates(feet), "El sprint alterna los pies: %s" % " ".join(feet))
 	var hops := landings.size()
-	check(hops >= 6 and absi(feet.size() - 2 * hops) <= 2, "Cada salto son dos pasos (%d pasos, %d saltos)" % [feet.size(), hops])
+	check(hops == HOPS and feet.size() == hops, "Un apoyo por salto (%d apoyos, %d saltos)" % [feet.size(), hops])
 	var off := 0
-	for landing: int in landings:
-		var nearest := 99
-		for step: Array in steps:
-			nearest = mini(nearest, absi(step[0] - landing))
-		off = maxi(off, nearest)
-	check(off <= 3, "Un pie llega al suelo con cada aterrizaje (%d cuadros)" % off)
+	for i in mini(hops, steps.size()):
+		off = maxi(off, absi(steps[i][0] - landings[i]))
+	check(off <= 1, "Un pie llega al suelo con cada aterrizaje (%d cuadros)" % off)
 	check(stance > 20 and slides * 10 <= stance, "El pie de apoyo no patina (%d de %d cuadros)" % [slides, stance])
 	check(lowest > -0.01, "Las puntas no atraviesan el suelo (%.3f m)" % lowest)
 	await dispose(world)

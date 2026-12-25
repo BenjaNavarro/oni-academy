@@ -564,6 +564,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
 script = ExtResource("5_throw_hint")
+show_controls = false
 
 [node name="InventoryPanel" type="Control" parent="Instructions"]
 anchor_right = 1.0

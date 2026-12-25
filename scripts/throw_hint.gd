@@ -6,6 +6,9 @@ const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const PushAction = preload("res://scripts/player/push_action.gd")
 const Ladder = preload("res://scripts/obstacles/hand_ladder.gd")
 
+## Muestra la lista de controles (el nodo Controls) con las manos libres.
+@export var show_controls := true
+
 @onready var player = $"../../Player"
 @onready var ladder := get_node_or_null("../../Map/HandLadder") as Ladder
 
@@ -19,7 +22,7 @@ func _process(delta: float) -> void:
 		_last_slot = player._weapons.equipped
 		_hint_left = 4.0
 	# La lista de controles solo con las manos libres y sin el menú de inventario.
-	$"../Controls".visible = _last_slot == &"unarmed" and not player.inventory_open
+	$"../Controls".visible = show_controls and _last_slot == &"unarmed" and not player.inventory_open
 	_hint_left = maxf(0.0, _hint_left - delta)
 	queue_redraw()
 
