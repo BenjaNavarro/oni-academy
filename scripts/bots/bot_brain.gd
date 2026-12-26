@@ -168,9 +168,17 @@ func _physics_process(delta: float) -> void:
 	_shot_left -= delta
 	input.move = Vector2.ZERO
 	_sense_left -= delta
+	var vanished := _target_vanished()
+	if vanished:
+		_sense_left = 0.0
 	if _sense_left <= 0.0:
 		_sense_left += SENSE_STEP
 		_sense()
+	if vanished and _target_vanished():
+		# Se esfumó delante de él y no hay otro a la vista: a buscarlo donde lo vio.
+		_awareness = 0.0
+		_glimpse = null
+		_enter(State.SEARCH)
 	if _advance_dodge(delta):
 		return
 	_advance_strike()
@@ -214,7 +222,10 @@ func _sense() -> void:
 		# Un golpe perdido de un compañero no los enfrenta.
 		if attacker and attacker not in arena.rivals_of(body):
 			attacker = null
-		if state != State.FIGHT:
+		if attacker and attacker.is_hidden_from(body):
+			# Le pegó alguien a quien no ve: mira a su alrededor.
+			investigate(body.global_position)
+		elif state != State.FIGHT:
 			if attacker == null:
 				attacker = arena.nearest_rival(body)
 			if attacker:
@@ -227,13 +238,18 @@ func _sense() -> void:
 	_last_health = health
 
 
+## Su rival se hizo invisible: lo pierde en el acto, no en el próximo vistazo.
+func _target_vanished() -> bool:
+	return state == State.FIGHT and is_instance_valid(target) and target.is_hidden_from(body)
+
+
 func _is_closer(other: CharacterBody3D) -> bool:
 	return not is_instance_valid(target) or body.global_position.distance_squared_to(other.global_position) \
 		< body.global_position.distance_squared_to(target.global_position) * 1.2
 
 
 func _sees(other: CharacterBody3D, distance: float) -> bool:
-	if distance > SIGHT:
+	if distance > SIGHT or other.is_hidden_from(body):
 		return false
 	var toward := other.global_position - body.global_position
 	toward.y = 0.0
@@ -396,7 +412,7 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 		return
 	var down: bool = target.is_knocked_down or target.is_getting_up
 	var ready: bool = _punishing or (not _tired and _pause_left <= 0.0)
-	var my_turn: bool = ready and not down and arena.take_turn(self)
+	var my_turn: bool = ready and not down and body._melee.stagger_left <= 0.0 and arena.take_turn(self)
 	if _charging and my_turn:
 		_set_guard(false)
 		if distance < float(kind.reach) + 0.75:
@@ -512,6 +528,8 @@ func _incoming() -> CharacterBody3D:
 	var nearest: CharacterBody3D
 	var nearest_distance := INF
 	for other: CharacterBody3D in arena.rivals_of(body):
+		if other.is_hidden_from(body):
+			continue
 		var strike: Strike = other._melee.strike
 		if strike.phase != Strike.Phase.WINDUP or _answered.get(other, -1) == strike.sequence:
 			continue
@@ -531,12 +549,14 @@ func _incoming() -> CharacterBody3D:
 
 
 func _reach_of(strike: Strike) -> float:
-	return float(Catalog.STRIKE_REACH[strike.kind]) + float(strike.tech.lunge_speed) * float(strike.tech.lunge_time) * 0.5
+	return float(Catalog.WEAPON_REACH.get(strike.tech.get("weapon", &""), Catalog.STRIKE_REACH[strike.kind])) + float(strike.tech.lunge_speed) * float(strike.tech.lunge_time) * 0.5
 
 
 ## Tiene a alguien encarado y casi al alcance de sus golpes.
 func _in_danger() -> bool:
 	for other: CharacterBody3D in arena.rivals_of(body):
+		if other.is_hidden_from(body):
+			continue
 		var gap := _flat(body.global_position - other.global_position)
 		var reach: float = Catalog.WEAPON_REACH.get(other._weapons.equipped, Catalog.KICK_REACH)
 		if gap.length() < reach + WARY_MARGIN and _flat(-other.global_basis.z).normalized().dot(gap.normalized()) > 0.5:
@@ -577,7 +597,7 @@ func _dodge(direction: Vector2, guarded: bool) -> bool:
 		_guard_left = maxf(_guard_left, 0.5)
 		if not covered:
 			# Cubrirse para dar el paso no regala un desvío: eso lo decide `parry`.
-			body._melee.guard.parry_left = 0.0
+			body._melee.waive_parry()
 	_dodge_move = direction
 	_dodge_left = 0.05
 	input.move = direction
@@ -640,7 +660,7 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		_go_to(_last_seen, distance > 9.0, delta)
 		return
 	input.set_held(&"sprint", false)
-	if distance < 1.5 and _pause_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
+	if distance < 1.5 and _pause_left <= 0.0 and body._melee.stagger_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
 		# Demasiado cerca: una patada para ganar distancia.
 		input.set_held(&"block-aim", false)
 		_begin_strike(&"kick", Vector2.ZERO)

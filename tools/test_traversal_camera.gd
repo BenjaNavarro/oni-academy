@@ -51,8 +51,6 @@ func check_vault(from_hang: bool) -> void:
 
 func jump_to_rail() -> void:
 	fixture(Vector3(0, 0.01, 0.86))
-	# En ejecución acelerada dos pulsaciones separadas pueden caer en la misma ventana de tiempo real.
-	player.double_tap_window = 0.0
 	box(Vector3(0, 0.2, 0), Vector3(8, 0.4, 0.32))
 	await frames(12)
 	key(KEY_SPACE, true)

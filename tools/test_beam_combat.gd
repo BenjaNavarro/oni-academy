@@ -97,10 +97,14 @@ func _guards(across: bool) -> void:
 		check(not player._melee.guard.active, "Soltar baja la guardia")
 
 
-func _double(code: Key) -> void:
-	tap(code)
-	await frames(3)
-	tap(code)
+## Dirección + toque de Espacio.
+func _step(code: Key) -> void:
+	key(code, true)
+	await _watch(2)
+	key(KEY_SPACE, true)
+	await _watch(4)
+	key(KEY_SPACE, false)
+	key(code, false)
 
 
 func _steps(across: bool) -> void:
@@ -110,13 +114,13 @@ func _steps(across: bool) -> void:
 	var along := KEY_D if across else KEY_W
 	var outward := KEY_W if across else KEY_D
 	var from: Vector3 = player.position
-	await _double(along)
+	await _step(along)
 	await _watch(35)
 	check(absf(absf(player.position.z - from.z) - player.defensive_step_distance) < 0.15,
 		"El esquive en guardia recorre la viga (%.2f m)" % absf(player.position.z - from.z))
 	var before: float = player.stamina
 	from = player.position
-	await _double(outward)
+	await _step(outward)
 	await _watch(35)
 	check(player.position.distance_to(from) < 0.05 and player.stamina >= before, "Hacia el vacío no esquiva ni gasta estamina")
 	for keys in [[outward], [KEY_S, KEY_A], [KEY_W, KEY_D]]:
@@ -133,15 +137,8 @@ func _steps(across: bool) -> void:
 		var moved := absf(player.position.z - from.z)
 		if keys.size() == 2:
 			check(absf(moved - player.defensive_step_distance) < 0.2, "La diagonal con Espacio sigue la viga (%.2f m)" % moved)
-		elif across:
-			pass # W + Espacio sigue siendo un salto; se comprueba en test_dodge.
 		else:
-			check(moved < 0.1, "Un lado con Espacio no sale de la viga")
-		if across and keys.size() == 1:
-			await _on_beam(across)
-			_button(MOUSE_BUTTON_RIGHT, false)
-			_button(MOUSE_BUTTON_RIGHT, true)
-			await _watch(25)
+			check(moved < 0.1 and player.is_on_floor(), "Hacia el vacío, ni con W ni de lado sale de la viga")
 	check(player._melee.guard.active, "Conserva la guardia")
 	_stayed("Esquive")
 	_button(MOUSE_BUTTON_RIGHT, false)

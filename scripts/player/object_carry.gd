@@ -48,6 +48,9 @@ const WORLD := 1
 ## Trabado pero aplastado contra el cuerpo, a menos de esto del pecho (m), sigue en la mano.
 const KEEP_CLOSE := 0.7
 
+## Lo que llevaba sale lanzado de las manos.
+signal thrown
+
 var held: RigidBody3D
 var candidate: RigidBody3D
 var use_requested := false
@@ -397,6 +400,7 @@ func _throw(strength: float, spend: Callable) -> void:
 	var ball := held.is_in_group(BALL)
 	var speed := lerpf(8.0, 18.0, power) if ball else lerpf(6.0, 13.5, power)
 	speed *= (1.0 + 0.30 * strength) / sqrt(1.0 + 0.20 * maxf(held.mass - 0.6, 0.0))
+	thrown.emit()
 	var item := held
 	var aim := _aim()
 	_pose.follow_through(aim)

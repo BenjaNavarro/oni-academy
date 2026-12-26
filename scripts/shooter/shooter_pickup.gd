@@ -1,17 +1,21 @@
 extends Node3D
-## Objeto del suelo de la arena de armas: se recoge al pasar por encima, si sirve de
+## Objeto del suelo de las arenas: se recoge al pasar por encima, si sirve de
 ## algo, y vuelve a aparecer. El origen está a ras de suelo.
 
 const Catalog = preload("res://scripts/shooter/shooter_catalog.gd")
 const ItemModels = preload("res://scripts/inventory/item_models.gd")
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const WeaponModel = preload("res://scripts/player/weapons/weapon_model.gd")
+const Melee = preload("res://scripts/player/melee/melee_catalog.gd")
+const OffHand = preload("res://scripts/player/off_hand.gd")
 const GROUP := &"shooter_pickups"
 ## Distancia horizontal y vertical (m) a la que se recoge.
 const REACH := 0.9
 const REACH_HEIGHT := 1.2
+## Lo que vale para un bot un arma cuerpo a cuerpo que no mejora la que tiene.
+const SPARE_WORTH := 0.5
 
-@export_enum("shotgun", "smg", "rifle", "launcher", "rail", "vest", "plate", "barrier", "vial", "medkit", "ammo", "grenades", "shield") var item := "shotgun"
+@export_enum("knife", "baton", "staff", "hammer", "katana", "shotgun", "smg", "rifle", "launcher", "rail", "vest", "plate", "barrier", "vial", "medkit", "ammo", "grenades", "shield") var item := "shotgun"
 
 ## Segundos para volver; 0 = está en el suelo.
 var wait := 0.0
@@ -66,6 +70,17 @@ func worth(body: CharacterBody3D) -> float:
 					return value
 		Catalog.Kind.GRENADE:
 			return value * (1.0 - float(body.inventory.count(&"grenade")) / data.limit)
+		Catalog.Kind.MELEE:
+			if body.inventory.has(id):
+				return 0.0
+			if id in OffHand.BLADES and not body.inventory.has(&"shield") and Melee.is_weapon(body._main_hand()) \
+					and body._off_hand.partner_of(body._main_hand(), body.inventory) == &"" and not Melee.is_long(body._main_hand()):
+				# Le falta una segunda arma.
+				return value * 0.7
+			for other in Catalog.ITEMS:
+				if Catalog.ITEMS[other].kind == Catalog.Kind.MELEE and body.inventory.has(other) and Catalog.ITEMS[other].value > value:
+					return SPARE_WORTH
+			return value
 		Catalog.Kind.SHIELD:
 			return 0.0 if body.inventory.has(&"shield") else value
 	return 0.0
@@ -86,6 +101,15 @@ func give(body: CharacterBody3D) -> bool:
 				# El arma nueva sustituye sola a la pistola.
 				body._make_room_for(id)
 				weapons.select(id, true)
+		Catalog.Kind.MELEE:
+			# A puño limpio sale sola a la mano, salvo en mitad de un golpe.
+			if body.inventory.add(id) > 0 and not body._melee.is_busy:
+				if body._main_hand() == &"unarmed":
+					body._make_room_for(id)
+					weapons.select(id, true)
+				else:
+					# Si es corta, acompaña en la otra mano a la que ya llevaba.
+					body._pair_weapons(body._main_hand())
 		Catalog.Kind.GRENADE:
 			body.inventory.add(&"grenade", mini(data.amount, data.limit - body.inventory.count(&"grenade")))
 		Catalog.Kind.SHIELD:
@@ -136,11 +160,12 @@ func _physics_process(delta: float) -> void:
 func _build() -> void:
 	var color: Color = data.color
 	match data.kind:
-		Catalog.Kind.WEAPON:
+		Catalog.Kind.WEAPON, Catalog.Kind.MELEE:
 			var model := WeaponModel.new()
 			model.build(StringName(item))
 			model.scale = Vector3.ONE * 1.4
-			model.position.z = 0.3
+			# Gira sobre su centro.
+			model.position.z = 0.3 if data.kind == Catalog.Kind.WEAPON else -ItemModels.bounds(model).get_center().z * 1.4
 			_visual.add_child(model)
 		Catalog.Kind.ARMOR:
 			var tall := 0.5 if item == "plate" else 0.42

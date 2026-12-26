@@ -119,7 +119,7 @@ func _process(_delta):
 		var can_chain: bool = player_ref.dash_timer <= player_ref.dodge_buffer
 		timing_bar.value = 100.0 * (1.0 - player_ref.dash_timer / player_ref.dodge_duration)
 		timing_bar.modulate = Color(0, 0.83, 0.67) if can_chain else Color(0.3, 0.67, 0.97)
-		timing_label.text = "DOBLE A, D O S" if can_chain else "ESQUIVA"
+		timing_label.text = "ESPACIO + A, D O S" if can_chain else "ESQUIVA"
 		if player_ref.stamina < player_ref.action_cost(player_ref.next_dodge_cost(), &"dodge"):
 			timing_label.text = "ESTAMINA INSUFICIENTE"
 			timing_bar.modulate = Color(1, 0.4, 0.3)
@@ -193,7 +193,7 @@ func _process(_delta):
 	var real_speed = player_ref.get_horizontal_speed()
 	if is_jedi:
 		real_speed_label.modulate = Color(0.2, 0.85, 1.0)
-	elif real_speed > player_ref.speed_run:
+	elif real_speed > player_ref.sprint_speed():
 		real_speed_label.modulate = Color(1, 0.3, 0.3)  # Rojo = más rápido que sprint
 	elif real_speed > player_ref.speed_base:
 		real_speed_label.modulate = Color(1, 0.8, 0)    # Amarillo = entre caminar y sprint

@@ -73,6 +73,8 @@ func open(count: int, roster: Array[Catalog.Kind] = [], free_for_all := false) -
 	arena = Arena.instantiate()
 	arena.bot_count = count
 	arena.free_for_all = free_for_all
+	# Las armas del suelo tienen su prueba: test_melee_arena.gd.
+	arena.floor_weapons = false
 	arena.armed = not roster.is_empty()
 	if arena.armed:
 		arena.roster = roster
@@ -92,7 +94,7 @@ func hide_player() -> void:
 
 ## La escena tal cual, sin tocar ningún valor: es lo que se juega.
 func _startup() -> void:
-	check(arena.free_for_all and not arena.armed, "De serie: todos contra todos y sin armas")
+	check(arena.free_for_all and not arena.armed and arena.scavenging, "De serie: todos contra todos y con las armas en el suelo")
 	check(await until(func() -> bool: return arena.is_ready, 4.0), "Al abrir el mapa, la malla queda lista")
 	var start := {}
 	for brain: Brain in arena.brains:

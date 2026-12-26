@@ -22,7 +22,7 @@ static var _materials := {}
 
 static func build(id: StringName) -> Node3D:
 	match id:
-		&"pistol", &"rifle", &"baton", &"staff", &"shotgun", &"smg", &"launcher", &"rail":
+		&"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail":
 			var model := WeaponModel.new()
 			model.build(id)
 			return model

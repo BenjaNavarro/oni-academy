@@ -4,8 +4,6 @@ extends RefCounted
 
 var _jump_elapsed := -1.0
 var _jump_move := Vector2.ZERO
-var _first: StringName = &""
-var _remaining := 0.0
 var _queued: StringName = &""
 ## Soltar la guardia durante la recuperación no alarga un paso ya pedido.
 var queued_step := false
@@ -16,24 +14,10 @@ var queued_move := Vector2.ZERO
 func tick(delta: float) -> void:
 	if _jump_elapsed >= 0.0:
 		_jump_elapsed += delta
-	_remaining = maxf(0.0, _remaining - delta)
 
 
-func register_tap(action: StringName, window: float, can_queue: bool, defensive := false) -> void:
-	if action != _first or _remaining <= 0.0:
-		_first = action
-		_remaining = window
-		return
-	# El segundo toque consume el par, incluso si llegó demasiado pronto.
-	forget_tap()
-	if can_queue:
-		_queued = action
-		queued_step = defensive
-		queued_move = Vector2.ZERO
-
-
-## Un toque de salto con dirección usa la misma cola que el doble toque. Solo hacia
-## delante es un salto, salvo que `forward` lo pida como esquiva (Shift + W).
+## Un toque de salto con dirección encola una esquiva. Solo hacia
+## delante es un salto, salvo que `forward` lo pida como esquiva (Shift + W, o W en guardia).
 ## `forward_diagonal` a falso también reserva el salto para W+A y W+D.
 ## Recordamos la dirección inicial si se suelta justo antes de Espacio.
 func begin_jump(move: Vector2) -> void:
@@ -65,7 +49,6 @@ func finish_jump(move: Vector2, tap_limit: float, can_queue: bool, defensive := 
 	else:
 		return false
 	queued_step = defensive
-	forget_tap()
 	return true
 
 
@@ -73,14 +56,8 @@ func _is_diagonal(move: Vector2) -> bool:
 	return minf(absf(move.x), absf(move.y)) >= 0.3
 
 
-func forget_tap() -> void:
-	_first = &""
-	_remaining = 0.0
-
-
 func cancel() -> void:
 	_jump_elapsed = -1.0
-	forget_tap()
 	clear_queue()
 
 

@@ -11,6 +11,11 @@ var historical_peak := 0.0
 
 func _init(def: Resource, initial_level := 0.0) -> void:
 	definition = def
+	start_at(initial_level)
+
+
+## Fija el nivel como si el personaje partiera de él: olvida lo entrenado antes.
+func start_at(initial_level: float) -> void:
 	base_value = maxf(initial_level, 0.0)
 	level = base_value
 	historical_peak = base_value

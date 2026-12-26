@@ -31,6 +31,19 @@ const POSTURE_RECOVERY_BONUS := 0.5
 const CARRY_CAPACITY_BONUS := 0.6
 ## Acrobacias reduce el daño y la pérdida de postura por caídas.
 const FALL_DAMAGE_REDUCTION := 0.5
+## Fuerza aumenta el daño y el empuje de los golpes: +40 % en el nivel 50.
+const MELEE_POWER_BONUS := 0.72
+## Fuerza compensa la carga del arma (su peso y su balance). Cuanto más pesada, más se
+## nota: en el nivel 50 el mazo tarda casi un tercio menos; la daga, apenas un 5 %.
+const WEAPON_LOAD_RELIEF := 1.5
+## Resistencia abarata todas las acciones: −30 % en el nivel 50.
+const STAMINA_COST_REDUCTION := 0.54
+## Atleticismo aumenta la velocidad máxima del sprint: +20 % en el nivel 50.
+const SPRINT_SPEED_BONUS := 0.3
+## Agilidad arranca y gira antes (+50 % en el nivel 50) y acorta la espera tras una
+## esquiva (−50 %).
+const TRACTION_BONUS := 1.0
+const DODGE_RECOVERY_REDUCTION := 1.0
 
 ## [id, nombre, rama, K]
 const _ATTRIBUTES := [

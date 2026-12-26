@@ -60,6 +60,28 @@ const _BASE := {
 	},
 }
 
+## Armas cuerpo a cuerpo. Cada una golpea con los gestos de su tipo (BATON: una mano;
+## STAFF: dos) y reemplaza los valores que se indican. Los tiempos salen de su peso y
+## su balance (ver item_catalog.gd).
+const WEAPONS := {
+	&"baton": {"kind": Kind.BATON},
+	&"staff": {"kind": Kind.STAFF},
+	# Rápida y barata, pero hay que pegarse al rival.
+	&"knife": {"kind": Kind.BATON, "stamina": 4.5, "trauma": 10.0, "posture": 11.0, "topple": 3.0,
+		"knockback": 0.9, "hitstun": 0.2, "reach": 0.44},
+	# La que más hiere de una mano; rompe poco la guardia.
+	&"katana": {"kind": Kind.BATON, "stamina": 9.0, "trauma": 17.0, "posture": 20.0, "topple": 5.0,
+		"knockback": 1.6, "hitstun": 0.26, "reach": 0.98},
+	# Lento y agotador: rompe guardias y tira al suelo.
+	&"hammer": {"kind": Kind.STAFF, "stamina": 18.0, "trauma": 27.0, "posture": 52.0, "topple": 32.0,
+		"knockback": 5.5, "hitstun": 0.45, "reach": 1.15, "radius": 0.18},
+}
+
+## Con las dos manos en la empuñadura pega más y aguanta mejor. Multiplica los valores.
+const BOTH_HANDS := {"trauma": 1.2, "posture": 1.45, "topple": 1.5, "knockback": 1.4, "stamina": 1.15}
+## Golpe con el arma de la mano secundaria.
+const OFF_HAND := {"trauma": 0.8, "posture": 0.8, "stamina": 0.85}
+
 ## Ajustes por dirección: "mul" multiplica el valor base; el resto lo reemplaza.
 const _PUNCH_CUTS := {
 	Cut.STRAIGHT: {},
@@ -131,21 +153,35 @@ static func directed_cut(kind: int, move: Vector2, running: bool, lead: int, cro
 
 
 ## Alejar el centro de masa cuesta más al arrancar y frenar que durante el
-## barrido. La fuerza compensa esa carga. Los tiempos base están en segundos.
-static func _set_rod_timing(result: Dictionary, kind: int, strength: float) -> void:
-	var item: Dictionary = Items.ITEMS[&"baton" if kind == Kind.BATON else &"staff"]
-	var load_factor := float(item.weight) * (0.20 + float(item.balance)) / (1.0 + 0.75 * strength)
+## barrido. La fuerza (`relief`) compensa esa carga. Los tiempos base están en segundos.
+static func _set_rod_timing(result: Dictionary, weapon: StringName, relief: float) -> void:
+	var item: Dictionary = Items.ITEMS[weapon]
+	var load_factor := float(item.weight) * (0.20 + float(item.balance)) / relief
 	result["windup"] = 0.12 + 0.096 * load_factor
 	result["active"] = 0.174 + 0.053 * load_factor
 	result["recover"] = 0.196 + 0.142 * load_factor
 
 
-static func technique(kind: int, cut: int, crouched := false, aerial := false, stats: CharacterStats = null) -> Dictionary:
+static func is_weapon(id: StringName) -> bool:
+	return WEAPONS.has(id)
+
+
+## Se maneja con las dos manos, como la vara larga.
+static func is_long(id: StringName) -> bool:
+	return WEAPONS.has(id) and WEAPONS[id].kind == Kind.STAFF
+
+
+## `weapon` solo cuenta en los golpes con arma; sin ella, son los de la vara de ese tipo.
+static func technique(kind: int, cut: int, crouched := false, aerial := false, stats: CharacterStats = null, weapon: StringName = &"") -> Dictionary:
 	var result: Dictionary = _BASE[kind].duplicate()
 	result["trample"] = 0.0
 	var rod := kind in [Kind.BATON, Kind.STAFF]
 	if rod:
-		_set_rod_timing(result, kind, stats.efficiency(&"fuerza") if stats else 0.0)
+		if not WEAPONS.has(weapon) or WEAPONS[weapon].kind != kind:
+			weapon = &"baton" if kind == Kind.BATON else &"staff"
+		result.merge(WEAPONS[weapon], true)
+		result["weapon"] = weapon
+		_set_rod_timing(result, weapon, stats.weapon_load_relief() if stats else 1.0)
 	var cuts: Dictionary = {}
 	if kind == Kind.PUNCH:
 		cuts = _PUNCH_CUTS
@@ -184,6 +220,9 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 		var speed := stats.melee_speed_multiplier()
 		for phase in ["windup", "active", "recover"]:
 			result[phase] /= speed
+		var power := stats.melee_power_multiplier()
+		result["trauma"] *= power
+		result["knockback"] *= power
 	return result
 
 
@@ -245,4 +284,7 @@ static func limb_path(tech: Dictionary, side: int, progress: float) -> Vector3:
 			height + vertical * (progress - 0.58) * 0.52, peak * cos(angle))
 		return start.lerp(swing, smoothstep(0.0, 0.34, progress))
 	var end := Vector3(side * 0.06, height, peak)
-	return start.lerp(end, 1.0 - pow(1.0 - progress, 2.6))
+	# El puño sigue avanzando casi hasta el final: si llega antes, el brazo se queda
+	# quieto y extendido, y el golpe parece lento.
+	var settle := 1.4 if tech.kind == Kind.PUNCH and tech.get("fluid", true) else 2.6
+	return start.lerp(end, 1.0 - pow(1.0 - progress, settle))

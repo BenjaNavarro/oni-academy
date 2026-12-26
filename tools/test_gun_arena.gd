@@ -287,27 +287,65 @@ func shot(direction: Vector3, point: Vector3) -> Variant:
 	return null if stopped != null else health - player.vitality.available()
 
 
-## El mapa de movimiento trae las armas de la arena en el suelo.
+## El mapa de movimiento trae las armas de las dos arenas en el suelo.
 func _free_mode() -> void:
 	arena.free()
 	var map: Node3D = load("res://scenes/movement_test.tscn").instantiate()
 	root.add_child(map)
 	var walker: CharacterBody3D = map.get_node("Player")
-	await frames(20)
+	await frames(120)
 	var found := {}
 	for item in get_nodes_in_group(&"inventory_items"):
-		found[item.item_id] = true
-		if item.item_id in [&"smg", &"shotgun", &"launcher", &"rail", &"grenade"]:
+		# Quieto y a ras del piso: dentro de la valla, la física lo hunde.
+		if absf(item.global_position.y) < 0.4 and item.linear_velocity.length() < 0.1:
+			found[item.item_id] = true
+		if item.item_id in [&"smg", &"shotgun", &"launcher", &"rail", &"grenade", &"knife", &"katana", &"hammer"]:
 			walker.pick_up(item)
-	for id in [&"smg", &"shotgun", &"launcher", &"rail", &"grenade"]:
+	for id in [&"smg", &"shotgun", &"launcher", &"rail", &"grenade", &"knife", &"katana", &"hammer",
+			&"pistol", &"rifle", &"baton", &"staff", &"shield", &"backpack"]:
 		check(found.has(id), "Está en el suelo: %s" % id)
 	for id in [&"smg", &"shotgun", &"launcher", &"rail"]:
 		walker.equip(id)
 		await frames(20)
 		check(walker._weapons.equipped == id and walker._weapons.ammo[id] > 0, "Se equipa cargada: %s" % id)
+	await _shared_keys(walker)
 	map.free()
 	arena = Node.new()
 	root.add_child(arena)
+
+
+## Las armas de las dos arenas comparten las teclas 5, 6 y 7: con ambas, se alternan.
+func _shared_keys(walker: CharacterBody3D) -> void:
+	for row in [[KEY_5, &"knife", &"shotgun"], [KEY_6, &"katana", &"smg"], [KEY_7, &"hammer", &"launcher"]]:
+		walker.equip(&"unarmed")
+		await frames(5)
+		for id in [row[1], row[2], row[1]]:
+			_tap(walker, row[0])
+			await frames(90)
+			check(walker._weapons.equipped == id, "La tecla alterna y saca: %s" % id)
+	# Cambiar de idea a medio guardar.
+	walker.equip(&"katana")
+	await frames(5)
+	_tap(walker, KEY_6)
+	await frames(3)
+	_tap(walker, KEY_6)
+	await frames(90)
+	check(walker._weapons.equipped == &"katana", "Repetir la tecla a medio cambio vuelve a la primera")
+	# Con una sola de las dos, siempre sale esa.
+	walker.inventory.remove(&"smg", 1)
+	walker.equip(&"unarmed")
+	for i in 2:
+		_tap(walker, KEY_6)
+		await frames(90)
+		check(walker._weapons.equipped == &"katana", "Sin subfusil, la tecla saca la katana")
+
+
+func _tap(walker: CharacterBody3D, code: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.physical_keycode = code
+		event.pressed = down
+		walker.movement_input._input(event)
 
 
 func _match() -> void:

@@ -160,7 +160,8 @@ func _links() -> void:
 	player.stamina = player.max_stamina
 	player._melee.press(&"attack", Vector2.ZERO, false)
 	await frames(3)
-	player._melee.release(&"attack")
+	player._melee.press(&"block-aim", Vector2.ZERO, false)
+	player._melee.release(&"block-aim")
 	await frames(4)
 	check(player._melee.strike.feint and pose.weight > 0.0, "El amague insinúa el paso")
 	player._melee.press(&"attack", Vector2.RIGHT, false)

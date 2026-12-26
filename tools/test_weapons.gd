@@ -8,6 +8,8 @@ func _run() -> void:
 	await _range()
 	await _guns()
 	await _cover()
+	for slot in [KEY_3, KEY_4]:
+		await _guard_cut(slot)
 	await _rods()
 	for slot in [KEY_3, KEY_4]:
 		await _rod_thrust(slot)
@@ -20,6 +22,7 @@ func _run() -> void:
 	await _defensive_inputs()
 	await _held_diagonals()
 	await _rebound()
+	await _guard_bounce()
 	await _solid_objects()
 	await _grips()
 	await _maneuvers()
@@ -127,7 +130,9 @@ func _rods() -> void:
 		await frames(10)
 		var initial: float = player.stamina
 		_click()
-		check(player._melee.strike.is_busy() and player._melee.strike.feint, "El toque con vara inicia un amague")
+		check(player._melee.strike.is_busy() and not player._melee.strike.feint, "El toque con vara es un golpe")
+		_guard_tap()
+		check(player._melee.strike.feint, "La guardia al preparar la vara amaga")
 		tap(KEY_1)
 		check(player._weapons.equipped in [&"baton", &"staff"], "No cambia de arma durante un golpe")
 		mouse(true)
@@ -159,6 +164,44 @@ func _rods() -> void:
 	check(other.vitality.trauma > 0.0, "La vara larga inflige trauma al otro personaje")
 
 
+## Cubrirse al recuperarse lleva el arma a la guardia sin saltos, y la estela sigue a la punta.
+func _guard_cut(slot: Key) -> void:
+	fixture()
+	await frames(10)
+	tap(slot)
+	await frames(12)
+	var strike: Strike = player._melee.strike
+	var rig: Skeleton3D = player._foot_ik.get_parent()
+	var model = player._weapons.pose.model
+	var trail := preload("res://scripts/player/animation/strike_trail.gd").new()
+	trail.setup(player, rig, player._melee, player._weapons.pose.rod_grip)
+	var data := {"tip": Vector3.INF, "jump": 0.0, "gap": 0.0, "cut": false}
+	rig.skeleton_updated.connect(func():
+		var tip: Vector3 = model.transform * (Vector3.FORWARD * float(strike.tech.get("reach", 1.0)))
+		if data.tip != Vector3.INF and (data.cut or strike.phase == Strike.Phase.RECOVER):
+			data.jump = maxf(data.jump, tip.distance_to(data.tip))
+		data.tip = tip
+		if strike.phase == Strike.Phase.ACTIVE:
+			data.gap = maxf(data.gap, player.to_local(trail._edge(strike, true, strike.active_sweep())[1]).distance_to(tip))
+	)
+	_click()
+	while strike.phase != Strike.Phase.RECOVER:
+		await physics_frame
+	_button(MOUSE_BUTTON_RIGHT, true)
+	for i in 24:
+		await physics_frame
+		data.cut = data.cut or not strike.is_busy()
+	check(player._melee.guard.active and data.cut, "La vara %d se cubre al recuperarse" % slot)
+	check(data.jump < 0.45, "El arma %d va a la guardia sin saltar (%.2f m por paso)" % [slot, data.jump])
+	check(data.gap < 0.05, "La estela sale de la punta del arma %d (%.3f m)" % [slot, data.gap])
+	_button(MOUSE_BUTTON_RIGHT, false)
+
+
+func _guard_tap() -> void:
+	_button(MOUSE_BUTTON_RIGHT, true)
+	_button(MOUSE_BUTTON_RIGHT, false)
+
+
 ## Pulsar al arrancar y retomar antes de alcanzar la velocidad de carrera.
 ## Medir el brazo después del IK para detectar una estocada que salga del pecho.
 func _rod_thrust(slot: Key) -> void:
@@ -181,7 +224,8 @@ func _rod_thrust(slot: Key) -> void:
 	key(KEY_SHIFT, true)
 	key(KEY_W, true)
 	_click()
-	check(strike.feint and strike.cut == Catalog.Cut.THRUST, "Shift + W + toque amaga la estocada desde el primer paso")
+	_guard_tap()
+	check(strike.feint and strike.cut == Catalog.Cut.THRUST, "Shift + W + clic y guardia amaga la estocada desde el primer paso")
 	var sequence := strike.sequence
 	var drawn := -INF
 	var advanced := INF
@@ -213,6 +257,7 @@ func _rod_thrust(slot: Key) -> void:
 	key(KEY_SHIFT, true)
 	key(KEY_W, true)
 	_click()
+	_guard_tap()
 	key(KEY_W, false)
 	await frames(30)
 	check(hits.is_empty() and target.vitality.trauma == 0.0 and absf(player.position.z) < 0.01,
@@ -398,7 +443,14 @@ func _lateral_gait() -> void:
 			_button(MOUSE_BUTTON_RIGHT, false)
 
 
-## El doble toque conserva la protección real o la mira durante todo el paso.
+## Dirección + toque de Espacio.
+func _step(code: Key) -> void:
+	key(code, true)
+	tap(KEY_SPACE)
+	key(code, false)
+
+
+## La esquiva conserva la protección real o la mira durante todo el paso.
 func _defensive_step(slot: Key) -> void:
 	fixture()
 	await frames(10)
@@ -411,7 +463,7 @@ func _defensive_step(slot: Key) -> void:
 	var zoom: float = player.camera_arm.spring_length
 	var ticks := Engine.physics_ticks_per_second
 	var duration := ceili(player.defensive_step_duration * ticks)
-	# Doble toque en línea recta. Dos teclas y un toque de Espacio en diagonal.
+	# Una o dos teclas y un toque de Espacio.
 	var moves := {[KEY_A]: Vector3.LEFT, [KEY_D]: Vector3.RIGHT, [KEY_W]: Vector3.FORWARD, [KEY_S]: Vector3.BACK,
 		[KEY_S, KEY_A]: Vector3(-1, 0, 1), [KEY_S, KEY_D]: Vector3(1, 0, 1),
 		[KEY_W, KEY_A]: Vector3(-1, 0, -1), [KEY_W, KEY_D]: Vector3(1, 0, -1)}
@@ -419,15 +471,11 @@ func _defensive_step(slot: Key) -> void:
 		var code := "+".join(keys.map(OS.get_keycode_string))
 		var start: Vector3 = player.position
 		var initial: float = player.stamina
-		if keys.size() == 1:
-			tap(keys[0])
-			tap(keys[0])
-		else:
-			for part in keys:
-				key(part, true)
-			tap(KEY_SPACE)
-			for part in keys:
-				key(part, false)
+		for part in keys:
+			key(part, true)
+		tap(KEY_SPACE)
+		for part in keys:
+			key(part, false)
 		var defended := true
 		var grounded := true
 		var lift := 0.0
@@ -453,8 +501,7 @@ func _defensive_step(slot: Key) -> void:
 		check(not player.is_dashing and player.get_horizontal_speed() < 0.01, "Sin impulso residual %d / %s" % [slot, code])
 	_button(MOUSE_BUTTON_RIGHT, false)
 	await frames(12)
-	tap(KEY_D)
-	tap(KEY_D)
+	_step(KEY_D)
 	await physics_frame
 	check(player.active_model_animation == "runtime/dodge_right" and player.velocity.y > 0.0,
 		"Al soltar el botón derecho vuelve la esquiva normal %d" % slot)
@@ -482,8 +529,7 @@ func _defensive_inputs() -> void:
 		"Soltar el bloqueo durante el paso no lo convierte en una esquiva larga")
 	tap(KEY_2)
 	_button(MOUSE_BUTTON_RIGHT, true)
-	tap(KEY_S)
-	tap(KEY_S)
+	_step(KEY_S)
 	await frames(12)
 	check(player._dash.stepping and player._weapons.pose.aim == 1.0, "Apuntar y esquivar en el mismo cuadro")
 	await frames(10)
@@ -491,8 +537,7 @@ func _defensive_inputs() -> void:
 	player.start_dash()
 	await frames(7)
 	check(player._dash.stepping and player._weapons.pose.aim == 1.0, "El dash directo también respeta la mira")
-	tap(KEY_D)
-	tap(KEY_D)
+	_step(KEY_D)
 	_button(MOUSE_BUTTON_RIGHT, false)
 	await frames(32)
 	var expected: Vector3 = start + (Vector3.FORWARD + Vector3.RIGHT) * player.defensive_step_distance
@@ -501,8 +546,7 @@ func _defensive_inputs() -> void:
 	_button(MOUSE_BUTTON_RIGHT, true)
 	await frames(12)
 	player.stamina = 0.0
-	tap(KEY_W)
-	tap(KEY_W)
+	_step(KEY_W)
 	await physics_frame
 	check(not player.is_dashing and player._weapons.pose.aim == 1.0, "Sin estamina mantiene la mira en el sitio")
 	_button(MOUSE_BUTTON_RIGHT, false)
@@ -602,6 +646,119 @@ func _rebound() -> void:
 	player._weapons.press(&"attack", true, Vector2.DOWN)
 	await frames(27)
 	check(player._melee.strike.phase == Strike.Phase.ACTIVE, "El ascendente puede salir del suelo")
+
+
+## Una guardia rechaza el arma como una pared, sin cambiar los tiempos del golpe.
+func _guard_bounce() -> void:
+	for id in [&"baton", &"katana", &"staff", &"hammer"]:
+		for parry in [false, true]:
+			for move in [Vector2.LEFT, Vector2.RIGHT]:
+				await _bounce_case(id, parry, move)
+
+	# Quien se cubre protege a quien tiene detrás.
+	fixture()
+	var other := _dummy(Vector3(0, 0, -1.15))
+	var behind := _dummy(Vector3(-0.75, 0, -0.95))
+	await _arm(&"staff", other)
+	player._weapons.press(&"attack", true, Vector2.LEFT)
+	await frames(50)
+	check(player._melee.strike.sequence == 1 and behind.vitality.trauma == 0.0 and other.vitality.trauma > 0.0,
+		"El arma bloqueada no sigue hasta el siguiente (%.1f)" % behind.vitality.trauma)
+
+	# La estocada se detiene en la guardia.
+	fixture()
+	other = _dummy(Vector3(0, 0, -1.6))
+	await _arm(&"katana", other)
+	player._weapons.press(&"attack", true, Vector2.UP, true)
+	var bounced := false
+	for i in 60:
+		await physics_frame
+		if player._melee.bounce.is_busy():
+			bounced = true
+			break
+	check(bounced and not player._melee.is_lunging, "La estocada bloqueada pierde el impulso")
+
+	# Enlazar otro golpe toma el arma donde quedó.
+	fixture()
+	other = _dummy(Vector3(0, 0, -1.15))
+	await _arm(&"katana", other)
+	player._weapons.press(&"attack", true, Vector2.LEFT)
+	await frames(6)
+	player._weapons.press(&"attack", true, Vector2.RIGHT)
+	var model = player._weapons.pose.model
+	var last: Vector3 = model.to_global(Vector3.FORWARD * model.rod_length)
+	var jump := 0.0
+	for i in 130:
+		await physics_frame
+		var tip: Vector3 = model.to_global(Vector3.FORWARD * model.rod_length)
+		jump = maxf(jump, tip.distance_to(last))
+		last = tip
+	check(player._melee.strike.sequence == 2, "Tras el rebote sale el golpe guardado")
+	check(jump < 0.6, "Y el arma no salta entre los dos (%.2f m)" % jump)
+	check(not player._melee.bounce.is_busy(), "El rebote termina")
+
+
+func _arm(id: StringName, other: Node) -> void:
+	await frames(8)
+	player.inventory.add(id)
+	player.equip(id)
+	other.movement_input.emit_action(&"block-aim", true)
+	await frames(36)
+
+
+func _bounce_case(id: StringName, parry: bool, move: Vector2) -> void:
+	fixture()
+	var long := id in [&"staff", &"hammer"]
+	var other := _dummy(Vector3(0, 0, -1.4 if long else -1.15))
+	await _arm(id, other)
+	var melee = player._melee
+	var model = player._weapons.pose.model
+	var results := _record_hits(player)
+	player._weapons.press(&"attack", true, move)
+	var tech: Dictionary = melee.strike.tech
+	var full := float(tech.windup) + float(tech.active) + float(tech.recover)
+	var label := "%s %s %s" % [id, "desviada" if parry else "bloqueada", move]
+	var near := INF
+	var jump := 0.0
+	var before := Vector3.ZERO
+	var paused := 0.0
+	var stun := 0.0
+	var busy := 0
+	var loose := false
+	for i in 110:
+		if parry and results.is_empty():
+			other._melee.guard.lockout_left = 0.0
+			other._melee.guard.press(true)
+		await physics_frame
+		await process_frame
+		if melee.is_busy:
+			busy = i + 1
+		if results.is_empty():
+			continue
+		var tip: Vector3 = model.to_global(Vector3.FORWARD * model.rod_length)
+		if before == Vector3.ZERO:
+			check(melee.bounce.rebound_from >= 0.0 and melee.bounce.phase == Strike.Phase.RECOVER, "Rebota: " + label)
+			paused = melee.impact_left
+			stun = melee.stagger_left
+		else:
+			jump = maxf(jump, tip.distance_to(before))
+		before = tip
+		if melee.stagger_left > 0.0:
+			loose = loose or player._weapons.pose.loose_target
+		# Después ya vuelve al reposo, que con la vara larga llega hasta el rival.
+		if melee.bounce.progress() > 0.5 or not melee.bounce.is_busy():
+			continue
+		var axis: Vector3 = other.global_position
+		var pair := Geometry3D.get_closest_points_between_segments(model.global_position, tip, axis + Vector3.UP * 0.5, axis + Vector3.UP * 1.6)
+		near = minf(near, pair[0].distance_to(pair[1]))
+	check(results == [Guard.Result.PARRIED if parry else Guard.Result.BLOCKED], "Un solo contacto: " + label)
+	check(near > 0.15, "No atraviesa al defensor: %s (%.2f m)" % [label, near])
+	check(jump < 0.45, "El arma vuelve sin saltos: %s (%.2f m)" % [label, jump])
+	if parry:
+		check(stun > 0.3 and not loose, "Aturdido, el arma sigue en las manos: " + label)
+	else:
+		var expected: float = (full + melee.BLOCK_RECOIL + paused) * 60.0
+		check(absf(busy - expected) <= 4.0, "Rebotar no cambia la recuperación: %s (%d de %.0f cuadros)" % [label, busy, expected])
 
 
 func _solid_objects() -> void:

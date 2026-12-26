@@ -24,8 +24,14 @@ static func contact(body: Node3D, kind: int, result: int, heavy: bool) -> void:
 	_play(body, sound, 0.85 if heavy else 1.0, body.global_position + Vector3.UP)
 
 
-static func swing(body: Node3D, kind: int) -> void:
-	_play(body, Sound.SWING, 1.2 if kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON] else 0.86, body.global_position + Vector3.UP)
+static func swing(body: Node3D, kind: int, strong := true) -> AudioStreamPlayer3D:
+	return _play(body, Sound.SWING, 1.2 if kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON] else 0.86,
+		body.global_position + Vector3.UP, -14.0 if strong else -19.0)
+
+
+## Desvío con el clic: un tañido agudo sobre el del desvío normal, para distinguirlos.
+static func clash(body: Node3D) -> void:
+	_play(body, Sound.PARRY, 1.45, body.global_position + Vector3.UP * 1.2, -7.0)
 
 
 ## Golpe o bala contra un escudo.
@@ -37,21 +43,22 @@ static func rebound(body: Node3D, point: Vector3, kind: int) -> void:
 	_play(body, Sound.REBOUND, 0.83 if kind == Catalog.Kind.STAFF else 1.08, point)
 
 
-static func _play(body: Node3D, sound: Sound, pitch: float, point: Vector3) -> void:
+static func _play(body: Node3D, sound: Sound, pitch: float, point: Vector3, volume := -10.0) -> AudioStreamPlayer3D:
 	# Las simulaciones sin salida de audio no necesitan voces 3D.
 	if DisplayServer.get_name() == "headless":
-		return
+		return null
 	if not _clips.has(sound):
 		_clips[sound] = _synthesize(sound)
 	var voice := AudioStreamPlayer3D.new()
 	voice.stream = _clips[sound]
 	voice.pitch_scale = pitch
-	voice.volume_db = -19.0 if sound == Sound.SWING else -10.0
+	voice.volume_db = volume
 	voice.top_level = true
 	body.add_child(voice)
 	voice.global_position = point
 	voice.finished.connect(voice.queue_free)
 	voice.play()
+	return voice
 
 
 static func _synthesize(sound: Sound) -> AudioStreamWAV:

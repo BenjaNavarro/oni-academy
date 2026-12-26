@@ -3,23 +3,17 @@ extends "res://scripts/bots/bot_hud.gd"
 ## munición, lo último que recogiste y el final de la partida.
 
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Hint = preload("res://scripts/throw_hint.gd")
 const ARMOR := Color("9fc0ff")
 const KEYS := {&"pistol": "1", &"rifle": "2", &"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8"}
 const NAMES := {&"pistol": "Pistola", &"rifle": "Rifle", &"shotgun": "Escopeta", &"smg": "Subfusil",
 	&"launcher": "Lanzacohetes", &"rail": "Riel"}
-const MESSAGE_TIME := 2.0
 
-var _message := ""
-var _message_color := Color.WHITE
-var _message_left := 0.0
 var _hit_left := 0.0
 
 
 func _ready() -> void:
-	arena.picked_up.connect(func(text: String, color: Color) -> void:
-		_message = text
-		_message_color = color
-		_message_left = MESSAGE_TIME)
+	super()
 	arena.ready.connect(func() -> void:
 		player._weapons.shot_landed.connect(func(target: Node3D) -> void:
 			if target == player:
@@ -32,7 +26,6 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_message_left -= delta
 	_hit_left -= delta
 	super(delta)
 
@@ -46,14 +39,22 @@ func _draw() -> void:
 	if player.vitality.is_conscious():
 		_draw_crosshair(middle)
 		_draw_vitals(font)
-		_draw_weapons(font)
-	if _message_left > 0.0:
-		_draw_message(_message, size.y * 0.64, 22, _message_color, font)
+		if player._off_hand.item == Hint.OffHand.TELEKINESIS and player._tk.held == null:
+			Hint.draw_lift_mark(self, player, INK, ACCENT)
 	if arena.winner:
 		var brain = arena.brain_of(arena.winner)
 		var text: String = "¡Ganaste!" if brain == null else "Ganó %s" % brain.label
 		_draw_centered(text, size.y * 0.3, 44, font)
 		_draw_centered("Nueva partida en %d" % ceili(arena.restart_left), size.y * 0.3 + 34.0, 20, font)
+
+
+func _has_sight() -> bool:
+	return true
+
+
+## Con la partida decidida, los puntos se borran antes de poder gastarlos.
+func points_ahead() -> int:
+	return 0 if arena.winner else super()
 
 
 func _draw_crosshair(at: Vector2) -> void:
@@ -82,6 +83,16 @@ func _draw_weapons(font: Font) -> void:
 	var owned: Array = KEYS.keys().filter(func(id: StringName) -> bool: return player.inventory.has(id))
 	var y := size.y - 16.0 - owned.size() * 26.0
 	var grenades: int = player.inventory.count(&"grenade")
+	var lifting: bool = player._off_hand.item == Hint.OffHand.TELEKINESIS
+	if lifting or player.abilities.selected != &"":
+		var above := 1 + int(grenades > 0) + int(player.inventory.has(&"shield"))
+		var power := Rect2(size.x - 236, y - above * 28, 220, 24)
+		draw_rect(power, Color(INK, 0.9))
+		draw_rect(Rect2(power.position, Vector2(3, power.size.y)), ACCENT)
+		draw_string(font, power.position + Vector2(10, 17), "F", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT)
+		draw_string(font, power.position + Vector2(28, 17), Hint.OffHand.display_name(player._off_hand.item), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
+		draw_string(font, power.position + Vector2(120, 17), "clic lanza" if player._tk.held else ("levanta" if lifting else "lanza"),
+			HORIZONTAL_ALIGNMENT_RIGHT, 90, 13, Color(1, 1, 1, 0.65))
 	if player.inventory.has(&"shield"):
 		var line := Rect2(size.x - 236, y - (56 if grenades > 0 else 28), 220, 24)
 		var raised: bool = player.has_shield()
@@ -115,10 +126,3 @@ func _draw_weapons(font: Font) -> void:
 			ammo = "recargando" if held and weapons.reload_left > 0.0 else "%d / ∞" % weapons.ammo[id]
 		draw_string(font, row.position + Vector2(120, 17), ammo, HORIZONTAL_ALIGNMENT_RIGHT, 90, 14, ink)
 		y += 26.0
-
-
-func _draw_message(text: String, y: float, font_size: int, color: Color, font: Font) -> void:
-	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var origin := Vector2((size.x - width) * 0.5, y)
-	draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 8, Color(INK, 0.9))
-	draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)

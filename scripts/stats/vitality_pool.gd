@@ -15,6 +15,8 @@ var bleed_rate := 0.0
 ## Se recupera la conciencia cuando el trauma baja de esta fracción de la
 ## vitalidad no herida (la histéresis evita parpadear entre estados).
 var wake_ratio := 0.6
+## Fuera de combate: ya no despierta solo, hace falta revive(). Lo usan las arenas.
+var is_out := false
 var state: int = State.CONSCIOUS
 
 
@@ -78,6 +80,7 @@ func revive() -> void:
 	trauma = 0.0
 	wounds = 0.0
 	bleed_rate = 0.0
+	is_out = false
 	if state != State.CONSCIOUS:
 		state = State.CONSCIOUS
 		state_changed.emit(state)
@@ -91,7 +94,7 @@ func _clamp_and_evaluate() -> void:
 		next = State.DEAD
 	elif state == State.CONSCIOUS and available() <= 0.0:
 		next = State.UNCONSCIOUS
-	elif state == State.UNCONSCIOUS and trauma <= wake_ratio * (max_vitality - wounds):
+	elif state == State.UNCONSCIOUS and not is_out and trauma <= wake_ratio * (max_vitality - wounds):
 		next = State.CONSCIOUS
 	if next != state:
 		state = next

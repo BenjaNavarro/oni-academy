@@ -9,7 +9,7 @@ const Shot = preload("res://scripts/player/weapons/shot_effect.gd")
 const Rocket = preload("res://scripts/player/weapons/rocket.gd")
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
-const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff", &"shotgun", &"smg", &"launcher", &"rail"]
+const SLOTS := [&"unarmed", &"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail"]
 const GUNS := Guns.GUNS
 const RANGE := 100.0
 ## Segundos para cargar el lanzamiento al máximo.
@@ -24,6 +24,8 @@ const HOLSTER_TIME := 0.45
 signal thrown(weapon: StringName, from: Transform3D, power: float)
 ## Un disparo propio alcanzó a algo que puede recibir daño.
 signal shot_landed(target: Node3D)
+## Disparó, acierte o no.
+signal fired
 
 var equipped: StringName = &"unarmed"
 ## Arma que sale cuando termine de guardarse la actual (&"" = ninguna en espera).
@@ -72,7 +74,9 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, camera: Camera3D, arm: Spring
 	_melee = melee
 	pose = Pose.new()
 	pose.setup(body, rig, melee.strike)
+	pose.bounce = melee.bounce
 	melee.strike_started.connect(pose.begin_swing)
+	melee.recovery_cut.connect(pose.cut_recovery)
 	for gun in GUNS:
 		ammo[gun] = magazine(gun)
 
@@ -109,7 +113,13 @@ func select(slot: StringName, animate := false) -> void:
 		pose.draw = 0.0
 		return
 	cancel()
+	_melee.forget_queued()
 	_pending = slot
+
+
+## El arma elegida: la que está por salir, o la que lleva en la mano.
+func selected() -> StringName:
+	return _pending if _pending != &"" else equipped
 
 
 func _equip(slot: StringName) -> void:
@@ -120,6 +130,7 @@ func _equip(slot: StringName) -> void:
 	_melee.cancel_strike()
 	_melee.guard.break_guard()
 	equipped = slot
+	_melee.weapon = slot
 	pose.weapon = slot
 	pose.model.build(slot)
 
@@ -174,9 +185,8 @@ func press(action: StringName, allowed: bool, move: Vector2, running := false) -
 	if equipped not in GUNS:
 		if action != &"attack":
 			return false
-		if allowed:
-			var kind := Catalog.Kind.BATON if equipped == &"baton" else Catalog.Kind.STAFF
-			_melee.press(action, move, running, kind)
+		if allowed or _melee.must_wait():
+			_melee.press(action, move, running, Catalog.WEAPONS[equipped].kind)
 		return true
 	var ready := allowed and not _melee.is_busy and reload_left <= 0.0
 	match action:
@@ -229,9 +239,10 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 		return
 	pose.side = _melee.lead_side
 	# Durante una maniobra el arma sigue en la mano, pero no se usa.
-	pose.loose_target = not allowed or _melee.stagger_left > 0.0
+	var blocked := not allowed or _melee.stagger_left > 0.0
+	# Desviada, el arma rebota en las manos en vez de seguir al brazo aturdido.
+	pose.loose_target = blocked and not (allowed and _melee.bounce.is_busy())
 	pose.set_drawn(true)
-	var blocked := pose.loose_target
 	if pose.lying != &"":
 		_crawl_hold = maxf(0.0, _crawl_hold - delta)
 		if _aim_held or _fire_requested or cooldown > 0.0 or reload_left > 0.0 or throw_charge >= 0.0 or switching:
@@ -240,12 +251,14 @@ func tick(delta: float, allowed: bool, orbit: bool, stowed := false) -> void:
 		pose.loose_target = blocked or equipped not in GUNS or (crawling and _crawl_hold <= 0.0)
 	if blocked or switching:
 		cancel()
+		if _melee.bounce.is_busy():
+			_update_rod_clearance()
 		return
-	var block_rate := 1.0 / Pose.STAFF_GUARD_TIME if equipped == &"staff" else 9.0
+	var block_rate := 1.0 / Pose.STAFF_GUARD_TIME if Catalog.is_long(equipped) else 9.0
 	# Con escudo bloquea el otro brazo: el arma se queda en su sitio.
 	var blocking := _melee.guard.active and not _melee.shield
 	pose.block = move_toward(pose.block, 1.0 if blocking else 0.0, block_rate * delta)
-	if equipped == &"staff":
+	if Catalog.is_long(equipped):
 		pose.staff_side = _melee.lead_blend
 		var low := 1.0 if _melee.guard.low else 0.0
 		pose.staff_low = low if is_zero_approx(pose.block) else move_toward(pose.staff_low, low, block_rate * delta)
@@ -333,10 +346,10 @@ func _advance_switch(delta: float, allowed: bool) -> void:
 ## Al volver del rebote, la guardia también tiene que caber frente a la pared.
 ## Se consulta la pose libre para no alternar entre tocar y soltar la superficie.
 func _update_rod_clearance() -> void:
-	var grip := pose.rod_grip(_melee.strike)
+	var grip := pose.rod_grip(_melee.shown)
 	# Este sondeo precede a la flexión de piernas y al giro de hombros del rig.
 	# Anticipar el plano del suelo sin ampliar la consulta de daño.
-	var margin := 0.30 if _melee.strike.is_busy() and grip.basis.z.y > 0.0 else 0.08
+	var margin := 0.30 if _melee.shown.is_busy() and grip.basis.z.y > 0.0 else 0.08
 	var hit := _ray(grip.origin, grip.origin - grip.basis.z * (pose.model.rod_length + margin))
 	pose.rod_plane = Plane()
 	if not hit.is_empty() and hit.normal != Vector3.ZERO and Melee.is_hard_surface(hit.collider):
@@ -359,6 +372,7 @@ func _ray(from: Vector3, to: Vector3) -> Dictionary:
 
 
 func _fire(gun: Dictionary) -> void:
+	fired.emit()
 	ammo[equipped] -= 1
 	cooldown = gun.interval
 	_last_gun = equipped

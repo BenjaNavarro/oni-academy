@@ -3,12 +3,13 @@ extends RefCounted
 ## y lo mantiene flotando delante del personaje, donde mira la cámara; F lo suelta y
 ## G o el clic izquierdo lo lanzan hacia la mira. Mantenerlo y lanzarlo cuesta concentración.
 ## El objeto sigue siendo un cuerpo físico: choca con el escenario mientras flota.
+## Cualquiera la tiene; en las arenas se puede mejorar.
 
 const ArenaBall = preload("res://scripts/arena_ball.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const RagdollController = preload("res://scripts/ragdoll/ragdoll_controller.gd")
 
-## Alcance desde el personaje (m).
+## Alcance desde el personaje (m), sin mejoras.
 const RANGE := 14.0
 ## Masa máxima que se puede levantar (kg); la Fuerza no influye.
 const MAX_MASS := 120.0
@@ -35,6 +36,8 @@ const LOSE_TIME := 0.6
 ## Grupo y metadato que marcan el objeto sostenido.
 const GROUP := &"telekinesis_held"
 
+## Lo que cambia su nivel (una fila de ability_catalog.gd). Vacío, los valores de arriba.
+var upgrade := {}
 var held: RigidBody3D
 ## Personaje al que pertenece `held` (su cadera), o null si es un objeto.
 var character: CharacterBody3D
@@ -46,15 +49,15 @@ var _stuck := 0.0
 var _halo: Node3D
 
 
-## Objeto o personaje que se puede levantar bajo la mira: rayo desde la cámara hasta RANGE m
-## del personaje. Devuelve null si no hay ninguno.
+## Objeto o personaje que se puede levantar bajo la mira: rayo desde la cámara hasta donde
+## alcanza el personaje. Devuelve null si no hay ninguno.
 static func find(player: CharacterBody3D, camera: Camera3D) -> PhysicsBody3D:
 	if camera == null:
 		return null
 	var from := camera.global_position
 	var dir := -camera.global_basis.z
-	var reach := RANGE + from.distance_to(player.global_position)
-	var query := PhysicsRayQueryParameters3D.create(from, from + dir * reach)
+	var reach: float = player._tk.reach()
+	var query := PhysicsRayQueryParameters3D.create(from, from + dir * (reach + from.distance_to(player.global_position)))
 	query.collision_mask = player.collision_mask | ArenaBall.LAYER | ItemPickup.LAYER | RagdollController.RAGDOLL_LAYER
 	query.exclude = [player.get_rid()]
 	var hit := player.get_world_3d().direct_space_state.intersect_ray(query)
@@ -67,7 +70,7 @@ static func find(player: CharacterBody3D, camera: Camera3D) -> PhysicsBody3D:
 			return null
 	elif body == player or not body.can_be_lifted():
 		return null
-	if body.global_position.distance_to(player.global_position) > RANGE:
+	if body.global_position.distance_to(player.global_position) > reach:
 		return null
 	return body
 
@@ -92,6 +95,11 @@ static func mark_point(target: PhysicsBody3D) -> Vector3:
 static func can_lift(body: RigidBody3D) -> bool:
 	return body != null and not body.freeze and body.mass <= MAX_MASS \
 		and not body.has_meta(&"_carried_by") and not body.is_in_group(GROUP)
+
+
+## Hasta dónde alcanza (m).
+func reach() -> float:
+	return float(upgrade.get("range", RANGE))
 
 
 ## Punto donde flota: delante del pecho, en la dirección de la mira.
@@ -167,7 +175,12 @@ func hold_cost() -> float:
 	if not is_instance_valid(held):
 		return 0.0
 	var mass: float = character._ragdoll.total_mass() if is_instance_valid(character) else held.mass
-	return HOLD_COST * (1.0 + mass / 25.0)
+	return HOLD_COST * (1.0 + mass / 25.0) * float(upgrade.get("cost", 1.0))
+
+
+## Concentración que cuesta lanzarlo.
+func throw_cost() -> float:
+	return THROW_COST * float(upgrade.get("cost", 1.0))
 
 
 ## Lanza el objeto hacia `target` (global).
@@ -178,11 +191,12 @@ func throw(target: Vector3) -> void:
 	var thrown := character
 	release()
 	var dir := body.global_position.direction_to(target)
+	var power := float(upgrade.get("throw", 1.0))
 	if is_instance_valid(thrown):
 		for piece in thrown._ragdoll.bodies():
-			piece.linear_velocity = dir * CHARACTER_THROW_SPEED
+			piece.linear_velocity = dir * CHARACTER_THROW_SPEED * power
 		return
-	var speed := THROW_SPEED / maxf(1.0, sqrt(body.mass / 10.0))
+	var speed := THROW_SPEED * power / maxf(1.0, sqrt(body.mass / 10.0))
 	body.linear_velocity = dir * speed
 
 

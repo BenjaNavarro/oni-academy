@@ -36,6 +36,7 @@ var _extra_twist := 0.0
 var _lean := 0.0
 var _roll := 0.0
 var _hit := Vector3.ZERO
+var _head_snap := Vector2.ZERO
 var _low_guard := 0.0
 ## Bloquea con escudo: la mano principal no sube al rostro.
 var _shield := false
@@ -105,6 +106,7 @@ func reset_pose() -> void:
 	_low_guard = 0.0
 	_shield = false
 	_hit = Vector3.ZERO
+	_head_snap = Vector2.ZERO
 	for i in 2:
 		_arm_weight[i] = 0.0
 		kicks[i].reset()
@@ -115,11 +117,12 @@ func reset_pose() -> void:
 
 ## Se llama una vez por paso con el estado del controlador de melee.
 func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
-	var strike: Strike = melee.strike
+	var strike: Strike = melee.shown
 	_stance = melee.readiness
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
 	_hit = melee.reaction
+	_head_snap = melee.head_snap
 	_shield = melee.shield
 	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 or melee.exposed else 0.0, delta * 12.0)
 	if _stance > 0.001:
@@ -152,7 +155,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	var carry := 0.0
 	var p := strike.progress()
 	if preparing:
-		var armed := smoothstep(0.0, 1.0, strike.windup_progress())
+		var armed := strike.arming() if punching else smoothstep(0.0, 1.0, strike.windup_progress())
 		var remaining := 1.0 - strike.feint_return()
 		carry = (1.0 - armed) * remaining
 		extension = armed * remaining * smoothstep(0.0, 0.58, strike.preparation_sweep())
@@ -162,7 +165,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		extension = smoothstep(0.0, 0.58, sweep)
 		wind = 1.0 - extension
 	elif strike.phase == Strike.Phase.RECOVER:
-		extension = 1.0 - smoothstep(0.0, 0.82, p)
+		extension = 1.0 - smoothstep(0.0, 0.62 if punching and strike.tech.get("fluid", false) else 0.82, p)
 		if strike.rebound_from >= 0.0:
 			var turn := smoothstep(0.0, 0.58, strike.rebound_sweep())
 			wind = (1.0 - turn) * extension
@@ -195,7 +198,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 			var pole_start := default_pole if _wind_elbow.is_zero_approx() else _wind_elbow
 			var relaxed := strike.feint_return()
 			if not strike.feint and strike.phase == Strike.Phase.RECOVER:
-				relaxed = smoothstep(0.15, 0.95, p)
+				relaxed = smoothstep(0.0, 0.62, p) if strike.tech.get("fluid", false) else smoothstep(0.15, 0.95, p)
 			var posed := 1.0 - carry - relaxed
 			_arm_pole[i] = pole_start * carry + _strike_arm_pole(strike, side) * posed + default_pole * relaxed
 			_wrist_roll[i] = _wind_wrist * carry + _strike_wrist_roll(strike, side) * posed
@@ -289,7 +292,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_extra_twist = move_toward(_extra_twist, twist_target, delta * 22.0)
 	_lean = move_toward(_lean, lean, delta * 9.0)
 	_roll = move_toward(_roll, roll, delta * 9.0)
-	active = _hit.length_squared() > 0.0001 or _stance > 0.001 or _block > 0.001 or _stagger > 0.001 \
+	active = _hit.length_squared() > 0.0001 or _head_snap.length_squared() > 0.0001 or _stance > 0.001 or _block > 0.001 or _stagger > 0.001 \
 		or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 or kicks[0].weight > 0.0 or kicks[1].weight > 0.0
 
 
@@ -325,9 +328,8 @@ func _arm_strike_goal(strike: Strike, side: int) -> Vector3:
 	var rest := _guard_goal(side)
 	var p: float = strike.progress()
 	if strike.phase == Strike.Phase.WINDUP or strike.feint:
-		var t := strike.windup_progress()
 		var wind := _punch_wrist(strike, side, strike.preparation_sweep())
-		var prepared := _wind_from.lerp(wind, smoothstep(0.0, 1.0, t))
+		var prepared := _wind_from.lerp(wind, strike.arming())
 		prepared += Vector3(float(side) * 0.05, -0.04, -0.08) * strike.preparation_pull()
 		return prepared.lerp(rest, strike.feint_return())
 	match strike.phase:
@@ -335,7 +337,8 @@ func _arm_strike_goal(strike: Strike, side: int) -> Vector3:
 			return _punch_wrist(strike, side, strike.active_sweep())
 		Strike.Phase.RECOVER:
 			var end := _punch_wrist(strike, side, 1.0)
-			var r := smoothstep(0.0, 0.80, p)
+			# El puño rebota del contacto y vuelve enseguida: rápido al salir, suave al llegar.
+			var r := 1.0 - pow(1.0 - minf(p / 0.55, 1.0), 2.0) if strike.tech.get("fluid", false) else smoothstep(0.0, 0.80, p)
 			var hook := Catalog.travel_sign(strike.cut) != 0
 			var arc := Vector3(float(side) * 0.045, -0.035, 0.085 if hook else -0.11) * sin(r * PI)
 			return end.lerp(rest, r) + arc
@@ -426,6 +429,11 @@ func _process_modification_with_delta(_delta: float) -> void:
 			_rotate_bone(_spine[i], axis, twist * SPINE_SHARE[i])
 		for bone in _head:
 			_rotate_bone(bone, axis, -twist * HEAD_COUNTER)
+
+	if _head_snap.length_squared() > 0.0001:
+		for bone in _head:
+			_rotate_bone(bone, to_rig * right, _head_snap.x * 0.24)
+			_rotate_bone(bone, to_rig * Vector3.UP, _head_snap.y * 0.30)
 
 	# Mantener la mirada al frente al inclinar el torso.
 	var focus := maxf(footwork.weight if footwork else 0.0, maxf(kicks[0].weight, kicks[1].weight))

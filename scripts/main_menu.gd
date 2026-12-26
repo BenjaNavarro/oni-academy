@@ -14,7 +14,7 @@ const MAPS := [
 	},
 	{
 		"name": "Arena con bots",
-		"detail": "Todos contra todos, a puños y patadas.",
+		"detail": "Empiezas a puños. Varas, daga, katana y mazo en el suelo.",
 		"scene": "res://scenes/bot_arena.tscn",
 	},
 	{

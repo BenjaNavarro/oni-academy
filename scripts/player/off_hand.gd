@@ -1,16 +1,29 @@
 extends RefCounted
 ## Mano secundaria: lo que lleva la mano contraria al arma. La rueda la cambia y F la usa.
-## Con la mano libre (o con una habilidad, que no ocupa la mano) F recoge e interactúa.
+## Las habilidades se eligen aquí pero no ocupan la mano: con ellas, como con la mano libre,
+## F recoge o agarra lo que haya al alcance y, si no hay nada, las lanza.
 
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
+const Melee = preload("res://scripts/player/melee/melee_catalog.gd")
+const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 
 const FREE := &"free"
 const TELEKINESIS := &"telekinesis"
+## Las dos manos en el arma principal. No lleva nada, así que F sigue recogiendo.
+const GRIP := &"grip"
+## Armas que se pueden tomar con una mano o con las dos.
+const GRIPPABLE: Array[StringName] = [&"katana"]
+## Armas cortas que pueden ir en la secundaria, de la preferida a la última.
+const BLADES: Array[StringName] = [&"knife", &"baton"]
 ## Orden de la rueda hacia arriba.
-const CHOICES: Array[StringName] = [FREE, &"pistol", &"grenade", &"shield", &"medkit", &"bandage", TELEKINESIS]
+const CHOICES: Array[StringName] = [FREE, GRIP, &"knife", &"baton", &"pistol", &"grenade", &"shield", &"medkit", &"bandage", TELEKINESIS,
+	Abilities.LIGHTNING, Abilities.MIND_TRICK, Abilities.INVISIBILITY]
 const NAMES := {
 	FREE: "Mano libre",
+	GRIP: "Agarre a dos manos",
+	&"knife": "Daga",
+	&"baton": "Vara corta",
 	&"pistol": "Pistola",
 	&"grenade": "Granada",
 	&"shield": "Escudo",
@@ -20,7 +33,7 @@ const NAMES := {
 }
 ## Armas de la mano principal según cuántas manos piden. Las versátiles van con las dos
 ## si la secundaria está libre, y con una si lleva algo.
-const TWO_HANDED: Array[StringName] = [&"rifle", &"staff", &"shotgun", &"smg", &"launcher", &"rail"]
+const TWO_HANDED: Array[StringName] = [&"rifle", &"staff", &"hammer", &"shotgun", &"smg", &"launcher", &"rail"]
 const VERSATILE: Array[StringName] = [&"pistol"]
 
 ## Uso de consumibles: duración del gesto (s) y efecto.
@@ -37,6 +50,8 @@ const GUN := {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, 
 const AIM_HOLD := 0.9
 
 var item: StringName = FREE
+## Habilidades compradas que se pueden elegir. La telequinesis la tiene cualquiera.
+var learned: Array[StringName] = []
 ## Gesto de usar un consumible en curso (s restantes); 0 = ninguno.
 var use_left := 0.0
 ## Gesto de lanzar con telequinesis en curso (s restantes).
@@ -47,9 +62,13 @@ var reload_left := 0.0
 var aim_left := 0.0
 
 
-## La habilidad no ocupa la mano: cuenta como mano libre.
+## Las habilidades y el agarre a dos manos no ocupan la mano: cuentan como mano libre.
 static func occupies(id: StringName) -> bool:
-	return id != FREE and id != TELEKINESIS
+	return id != FREE and id != TELEKINESIS and id != GRIP and id not in Abilities.ACTIVE
+
+
+static func display_name(id: StringName) -> String:
+	return NAMES.get(id, Abilities.NAMES.get(id, String(id)))
 
 
 static func two_handed(weapon: StringName) -> bool:
@@ -70,11 +89,27 @@ var busy: bool:
 func available(id: StringName, main: StringName, inventory: Inventory) -> bool:
 	if id == FREE or id == TELEKINESIS:
 		return true
+	if id in Abilities.ACTIVE:
+		return id in learned
+	if id == GRIP:
+		return main in GRIPPABLE
+	if id in BLADES and (not Melee.is_weapon(main) or two_handed(main)):
+		# La segunda arma acompaña a otra de una mano.
+		return false
 	if inventory == null:
 		return true
 	# Una pistola en cada mano necesita dos pistolas.
 	var needed := 2 if id == main else 1
 	return inventory.count(id) >= needed
+
+
+## Arma corta del inventario que puede acompañar a `main`, o &"" si no hay.
+func partner_of(main: StringName, inventory: Inventory) -> StringName:
+	if inventory:
+		for id in BLADES:
+			if available(id, main, inventory):
+				return id
+	return &""
 
 
 ## Siguiente opción disponible en la rueda (dir = +1 o -1).
@@ -93,7 +128,9 @@ func choose(id: StringName) -> void:
 		return
 	item = id
 	use_left = 0.0
-	cast_left = 0.0
+	# De una habilidad a otra, el gesto se termina: es lo que las separa.
+	if id not in Abilities.ACTIVE:
+		cast_left = 0.0
 	aim_left = 0.0
 	reload_left = 0.0
 
@@ -166,7 +203,7 @@ func reload() -> void:
 		reload_left = GUN.reload
 
 
-## Gesto de lanzar una granada.
+## Gesto de lanzar una granada o una habilidad.
 func start_throw() -> void:
 	cast_left = CAST_TIME
 

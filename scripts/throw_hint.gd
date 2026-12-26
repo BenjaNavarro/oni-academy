@@ -51,7 +51,7 @@ func _draw() -> void:
 	if player._tk.held:
 		_draw_label("F   Soltar      ·      G o clic izquierdo   Lanzar hacia la mira", font, ink, accent)
 		return
-	if player._off_hand.item == OffHand.TELEKINESIS and not is_instance_valid(carry.held) and _draw_telekinesis_target(ink, accent):
+	if player._off_hand.item == OffHand.TELEKINESIS and not is_instance_valid(carry.held) and draw_lift_mark(self, player, ink, accent):
 		_draw_label("F   Telequinesis", font, ink, accent)
 		return
 	if player._push.grabbing:
@@ -137,21 +137,21 @@ func _draw_sight(ink: Color) -> void:
 	draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
 
 
-## Marca el objeto que levantaría la telequinesis. Devuelve false si no hay ninguno.
-func _draw_telekinesis_target(ink: Color, accent: Color) -> bool:
-	if not player._off_hand_usable() or player._off_hand.cooldown > 0.0:
+## Marca en `on` lo que levantaría la telequinesis de `who`. Devuelve false si no hay nada.
+static func draw_lift_mark(on: Control, who: CharacterBody3D, ink: Color, accent: Color) -> bool:
+	if not who._off_hand_usable() or who._off_hand.cooldown > 0.0:
 		return false
-	var target: PhysicsBody3D = player.Telekinesis.find(player, player.player_camera)
+	var camera: Camera3D = who.player_camera
+	var target: PhysicsBody3D = who.Telekinesis.find(who, camera)
 	if target == null:
 		return false
-	var camera: Camera3D = player.player_camera
-	var point: Vector3 = player.Telekinesis.mark_point(target)
+	var point: Vector3 = who.Telekinesis.mark_point(target)
 	if camera.is_position_behind(point):
 		return false
 	var pos := camera.unproject_position(point)
-	draw_circle(pos, 11, ink, false, 3.0, true)
-	draw_circle(pos, 9, accent, false, 2.0, true)
-	draw_circle(size * 0.5, 2.5, accent, true, -1.0, true)
+	on.draw_circle(pos, 11, ink, false, 3.0, true)
+	on.draw_circle(pos, 9, accent, false, 2.0, true)
+	on.draw_circle(on.size * 0.5, 2.5, accent, true, -1.0, true)
 	return true
 
 
@@ -168,6 +168,7 @@ func _draw_label(label: String, font: Font, ink: Color, accent: Color) -> void:
 
 const OffHand = preload("res://scripts/player/off_hand.gd")
 const WEAPON_NAMES := {&"unarmed": "Mano libre", &"pistol": "Pistola", &"rifle": "Rifle", &"baton": "Vara corta", &"staff": "Vara larga",
+	&"knife": "Daga", &"katana": "Katana", &"hammer": "Mazo",
 	&"shotgun": "Escopeta", &"smg": "Subfusil", &"launcher": "Lanzacohetes", &"rail": "Riel"}
 
 
@@ -185,8 +186,8 @@ func _draw_hands() -> void:
 		main_text += "  %d/%d" % [weapons.ammo[main], weapons.magazine(main)]
 	if OffHand.two_handed(main):
 		main_text += " (dos manos)"
-	var off_text: String = OffHand.NAMES.get(hand.item, str(hand.item))
-	if OffHand.two_handed(main):
+	var off_text := OffHand.display_name(hand.item)
+	if OffHand.two_handed(main) and hand.item == OffHand.FREE:
 		off_text = "—"
 	elif hand.item == &"pistol":
 		off_text += "  %d/%d" % [hand.ammo, OffHand.GUN.capacity]
@@ -197,7 +198,9 @@ func _draw_hands() -> void:
 	elif hand.item == OffHand.TELEKINESIS and player._tk.held:
 		off_text += "  · sosteniendo"
 	var keys := "Rueda ↑ secundaria  ·  ↓ principal  ·  F usar"
-	if hand.item == &"shield":
+	if hand.item in OffHand.BLADES:
+		keys = "Clic alterna las dos  ·  F golpe secundario  ·  Rueda ↑↓"
+	elif hand.item == &"shield":
 		keys = "Clic derecho bloquear  ·  F golpear  ·  Rueda ↑↓"
 	var lines := ["Mano secundaria  ·  %s" % off_text, "Mano principal  ·  %s" % main_text, keys]
 	var width := 0.0

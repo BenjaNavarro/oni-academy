@@ -1,6 +1,7 @@
 extends Control
 ## Marcador del mapa con bots: la clasificación y una barra sobre cada bot que tienes
-## a la vista. Tu estado lo dibuja status_panel.gd.
+## a la vista, lo último que recogiste, las armas que llevas y, si mejoras, tus puntos y la
+## habilidad que lleves en la mano secundaria. Tu estado lo dibuja status_panel.gd.
 
 const Brain = preload("res://scripts/bots/bot_brain.gd")
 const StatusPanel = preload("res://scripts/status_panel.gd")
@@ -10,16 +11,58 @@ const HEALTH := StatusPanel.HEALTH
 const POSTURE := StatusPanel.POSTURE
 const BALANCE := StatusPanel.BALANCE
 const EXPOSED := StatusPanel.EXPOSED
+const Items = preload("res://scripts/inventory/item_catalog.gd")
+const Controller = preload("res://scripts/player/abilities/ability_controller.gd")
+const Abilities = Controller.Catalog
+const DAZED := Color("d9b8ff")
+const REFUSALS := {
+	Controller.Refusal.BUSY: "Ahora no puedes",
+	Controller.Refusal.CONCENTRATION: "Falta concentración",
+	Controller.Refusal.NO_TARGET: "Sin objetivo",
+	Controller.Refusal.TOO_FAR: "Demasiado lejos",
+}
+## Lo que dura el aviso de que una habilidad no salió (s).
+const REFUSAL_TIME := 0.9
+## Hueco (px) que ocupa abajo el estado del personaje.
+const STATUS_BOTTOM := 232.0
+## Hueco (px) que ocupa abajo el panel de las manos.
+const WEAPONS_BOTTOM := 104.0
 const TAG_RANGE := 26.0
+const MESSAGE_TIME := 2.0
+const WEAPON_KEYS := {&"baton": "3", &"staff": "4", &"knife": "5", &"katana": "6", &"hammer": "7", &"shield": "↑"}
 
 @onready var arena = $"../.."
 @onready var player = $"../../Player"
 
 ## Cuerpo -> opacidad de su etiqueta; aparece y se apaga suavemente.
 var _tags := {}
+var _message := ""
+var _message_color := Color.WHITE
+var _message_left := 0.0
+var _refusal := ""
+var _refusal_left := 0.0
+## Cuál no salió.
+var _refused: StringName = &""
+## A quién iría la habilidad elegida.
+var _aimed: CharacterBody3D
+
+
+func _ready() -> void:
+	player.abilities.refused.connect(func(why: int) -> void:
+		_refusal = REFUSALS[why]
+		_refused = player.abilities.selected
+		_refusal_left = REFUSAL_TIME)
+	player.abilities.cast.connect(func(_id: StringName) -> void: _refusal_left = 0.0)
+	arena.picked_up.connect(func(text: String, color: Color) -> void:
+		_message = text
+		_message_color = color
+		_message_left = MESSAGE_TIME)
 
 
 func _physics_process(delta: float) -> void:
+	_message_left -= delta
+	_refusal_left -= delta
+	_aimed = player.abilities.aimed_target() if player.vitality.is_conscious() else null
 	var camera: Camera3D = player.player_camera
 	var eyes := camera.global_position
 	for brain: Brain in arena.brains:
@@ -38,6 +81,12 @@ func _draw() -> void:
 	for brain: Brain in arena.brains:
 		_draw_tag(brain, font)
 	_draw_score(font)
+	_draw_points(font)
+	if player.vitality.is_conscious():
+		_draw_weapons(font)
+		_draw_ability(font)
+	if _message_left > 0.0:
+		_draw_message(_message, size.y * 0.64, 22, _message_color, font)
 	if arena.player_wait > 0.0:
 		_draw_centered("FUERA DE COMBATE", size.y * 0.42, 34, font)
 		_draw_centered("Vuelves en %d" % ceili(arena.player_wait), size.y * 0.42 + 34.0, 20, font)
@@ -62,9 +111,87 @@ func _draw_score(font: Font) -> void:
 		if brain:
 			draw_rect(Rect2(panel.position.x + 15, y - 11, 12, 12), Color(1, 1, 1, 0.35 * alpha))
 			draw_rect(Rect2(panel.position.x + 16, y - 10, 10, 10), Color(brain.color, alpha))
-		draw_string(font, Vector2(panel.position.x + 36, y), brain.label if brain else "Tú", HORIZONTAL_ALIGNMENT_LEFT, 92, 14, ink)
+		var label: String = brain.label if brain else "Tú"
+		draw_string(font, Vector2(panel.position.x + 36, y), label, HORIZONTAL_ALIGNMENT_LEFT, 92, 14, ink)
+		var upgraded: int = arena.progress.total(body)
+		if upgraded > 0:
+			var after := minf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x, 78.0)
+			draw_string(font, Vector2(panel.position.x + 41 + after, y), "+%d" % upgraded, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(ACCENT, alpha))
 		draw_string(font, Vector2(knockouts_at, y), str(arena.knockouts[body]), HORIZONTAL_ALIGNMENT_CENTER, 62, 14, ink)
 		draw_string(font, Vector2(falls_at, y), str(arena.falls[body]), HORIZONTAL_ALIGNMENT_CENTER, 58, 14, ink)
+
+
+## Con cuántos puntos te quedarías si cayeras ahora.
+func points_ahead() -> int:
+	if not arena.progression:
+		return 0
+	return arena.progress.expected(player, arena.score_of(player) - (0 if arena.player_wait > 0.0 else 1))
+
+
+## Bajo la clasificación, si hay alguno.
+func _draw_points(font: Font) -> void:
+	var points := points_ahead()
+	if points <= 0:
+		return
+	var panel := Rect2(16, 14 + 34 + arena.fighters.size() * 20 + 6, 262, 24)
+	draw_rect(panel, Color(INK, 0.82))
+	draw_rect(Rect2(panel.position, Vector2(3, panel.size.y)), ACCENT)
+	draw_string(font, panel.position + Vector2(15, 17), "%s para mejoras: %d" % ["Puntos" if arena.player_wait > 0.0 else "Al caer, puntos", points],
+		HORIZONTAL_ALIGNMENT_LEFT, 240, 13, ACCENT)
+
+
+## Encima de tu estado: la habilidad que lanza F, lo que cuesta y por qué no salió.
+func _draw_ability(font: Font) -> void:
+	var abilities: Controller = player.abilities
+	var id := abilities.selected
+	if id == &"" or not player.movement_input.uses_device_input:
+		return
+	var color: Color = Abilities.COLORS[id]
+	var refused := _refusal_left > 0.0 and _refused == id
+	var hidden := abilities.invisible and id == Abilities.INVISIBILITY
+	var ready: bool = hidden or player.concentration >= abilities.needed(id)
+	var row := Rect2(16, size.y - STATUS_BOTTOM - 34, 330, 34)
+	draw_rect(row, Color(INK, 0.82))
+	draw_rect(Rect2(row.position, Vector2(3, row.size.y)), HEALTH if refused else color)
+	draw_string(font, row.position + Vector2(15, 22), "F", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
+	draw_string(font, row.position + Vector2(36, 22), _refusal if refused else ("Volver a ser visible" if hidden else Abilities.NAMES[id]),
+		HORIZONTAL_ALIGNMENT_LEFT, 150, 15, HEALTH if refused else Color(1, 1, 1, 1.0 if ready else 0.5))
+	if not refused and not hidden:
+		draw_string(font, row.position + Vector2(186, 22), "%d" % ceili(abilities.needed(id)), HORIZONTAL_ALIGNMENT_RIGHT, 34, 14,
+			StatusPanel.CONCENTRATION if ready else HEALTH)
+	draw_string(font, row.position + Vector2(222, 22), "rueda ↑", HORIZONTAL_ALIGNMENT_RIGHT, 96, 13, Color(1, 1, 1, 0.65))
+	if abilities.is_aimed() and not player.orbit_camera_active:
+		if not _has_sight():
+			draw_circle(size * 0.5, 3.5, INK, true, -1.0, true)
+			draw_circle(size * 0.5, 2.0, Color.WHITE, true, -1.0, true)
+		if is_instance_valid(_aimed):
+			_draw_aimed(Color(color, 1.0 if ready else 0.4))
+
+
+## Ya hay una mira en el centro: la de un arma de fuego o la de la telequinesis.
+func _has_sight() -> bool:
+	var hint := get_node_or_null(^"../ThrowHint")
+	return player._weapons.equipped in player._weapons.GUNS or (hint != null and hint.telekinesis_sight())
+
+
+## Cuatro esquinas alrededor de a quién alcanzaría.
+func _draw_aimed(color: Color) -> void:
+	var camera: Camera3D = player.player_camera
+	var chest := Controller.chest_of(_aimed)
+	if camera.is_position_behind(chest):
+		return
+	var at := camera.unproject_position(chest)
+	var reach := clampf(300.0 / maxf(camera.global_position.distance_to(chest), 1.0), 14.0, 60.0)
+	for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var tip: Vector2 = at + corner * reach
+		for way in [Vector2(-corner.x, 0), Vector2(0, -corner.y)]:
+			draw_line(tip, tip + way * reach * 0.4, Color(INK, color.a * 0.8), 4.5)
+			draw_line(tip, tip + way * reach * 0.4, color, 2.0)
+
+
+## Va a por ti. En el suelo o en blanco no reacciona, pero si desapareces ya te perdió.
+func is_after_player(brain: Brain) -> bool:
+	return brain.state == Brain.State.FIGHT and brain.target == player and not player.is_hidden_from(brain.body)
 
 
 func _draw_tag(brain: Brain, font: Font) -> void:
@@ -83,9 +210,9 @@ func _draw_tag(brain: Brain, font: Font) -> void:
 	var text := brain.label
 	var color := Color.WHITE
 	if exposed:
-		text = "ABIERTO"
-		color = Color("ffe066")
-	elif brain.state == Brain.State.FIGHT and brain.target == player:
+		text = "ATURDIDO" if brain.body.is_dazed else "ABIERTO"
+		color = DAZED if brain.body.is_dazed else Color("ffe066")
+	elif is_after_player(brain):
 		text = "!  " + text
 		color = Color("ffb1a6")
 	elif brain.state == Brain.State.SEARCH:
@@ -107,3 +234,28 @@ func _draw_centered(text: String, y: float, font_size: int, font: Font) -> void:
 	var origin := Vector2((size.x - width) * 0.5, y)
 	draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 10, Color(INK, 0.9))
 	draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
+
+
+## Abajo a la derecha, sobre lo que lleva cada mano: las armas recogidas y su tecla.
+func _draw_weapons(font: Font) -> void:
+	if not arena.scavenging:
+		return
+	var owned: Array = WEAPON_KEYS.keys().filter(func(id: StringName) -> bool: return player.inventory.has(id))
+	var y := size.y - WEAPONS_BOTTOM - owned.size() * 26.0
+	for id: StringName in owned:
+		var held: bool = player.chosen_weapon() == id or player._off_hand.item == id
+		var row := Rect2(size.x - 176, y, 160, 24)
+		draw_rect(row, Color(INK, 0.9 if held else 0.65))
+		if held:
+			draw_rect(Rect2(row.position, Vector2(3, row.size.y)), ACCENT)
+		draw_string(font, row.position + Vector2(10, 17), WEAPON_KEYS[id], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ACCENT)
+		draw_string(font, row.position + Vector2(28, 17), Items.display_name(id), HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
+			Color.WHITE if held else Color(1, 1, 1, 0.65))
+		y += 26.0
+
+
+func _draw_message(text: String, y: float, font_size: int, color: Color, font: Font) -> void:
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var origin := Vector2((size.x - width) * 0.5, y)
+	draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, 8, Color(INK, 0.9))
+	draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)

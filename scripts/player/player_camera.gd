@@ -82,6 +82,16 @@ func toggle_orbit() -> void:
 		_return_tween = _host.create_tween().set_trans(Tween.TRANS_SINE)
 		_return_tween.tween_property(_mount, "rotation:y", 0.0, 0.2)
 
+## Cierra un poco el campo de visión al conectar. No mueve la mira.
+func pulse(degrees: float, time := 0.12) -> void:
+	if _camera == null or (_fov_tween and _fov_tween.is_running() and _camera.fov > _base_fov):
+		return
+	if _fov_tween and _fov_tween.is_valid():
+		_fov_tween.kill()
+	_camera.fov = _base_fov - degrees
+	_fov_tween = _host.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_fov_tween.tween_property(_camera, "fov", _base_fov, time)
+
 func play_bhop_feedback(timing: String, chain_count: int, crouching: bool) -> void:
 	if timing == "perfect" and _camera != null:
 		if _fov_tween and _fov_tween.is_valid():

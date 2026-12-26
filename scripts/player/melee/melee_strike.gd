@@ -26,6 +26,8 @@ var side := 1
 var tech := {}
 var riposte := false
 var blocked := false
+## Ya devolvió estamina por acertar.
+var refunded := false
 var feint := false
 ## Avance de la preparación al soltar el ataque.
 var feint_from := 0.0
@@ -35,6 +37,8 @@ var entry_sweep := 0.0
 ## Un valor negativo indica que el golpe sigue su recorrido normal.
 var rebound_from := -1.0
 var rebound_normal := Vector3.ZERO
+## Fuerza del retroceso al rebotar: 1 en una pared o un bloqueo.
+var rebound_force := 1.0
 ## Objetivos ya alcanzados en este golpe, para no golpearlos dos veces.
 var hit_targets: Array = []
 var elapsed := 0.0
@@ -70,6 +74,7 @@ func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary,
 	tech = technique.duplicate()
 	riposte = bool(tech.get("riposte", false))
 	blocked = false
+	refunded = false
 	var windup := float(tech["windup"]) * windup_scale
 	var resume_time := minf(windup, float(tech.active) * RESUME_ACTIVE_FRACTION)
 	tech["windup"] = lerpf(windup, resume_time, retained)
@@ -103,6 +108,13 @@ func windup_progress() -> float:
 	return minf(progress() / FEINT_ARM, 1.0)
 
 
+## Avance del gesto al armar el golpe. La mano llega con velocidad y sale disparada,
+## en vez de pararse justo antes.
+func arming() -> float:
+	var t := windup_progress()
+	return t * t if tech.get("fluid", false) else smoothstep(0.0, 1.0, t)
+
+
 func preparation_sweep() -> float:
 	if not feint:
 		return entry_sweep
@@ -111,7 +123,7 @@ func preparation_sweep() -> float:
 
 ## La mano ya está armada al retomar el mismo golpe.
 func preparation_pull() -> float:
-	var armed := smoothstep(0.0, 1.0, windup_progress())
+	var armed := arming() if kind == Catalog.Kind.PUNCH else smoothstep(0.0, 1.0, windup_progress())
 	return sin(PI * armed) * (1.0 - entry_sweep / FEINT_SWEEP)
 
 
@@ -129,6 +141,11 @@ func active_sweep() -> float:
 	return lerpf(entry_sweep, 1.0, t)
 
 
+## Segundos que faltan para llegar a esa fracción de la fase actual.
+func time_until(fraction: float) -> float:
+	return maxf(0.0, fraction * _duration - elapsed)
+
+
 ## Alarga la recuperación (rebote al ser bloqueado).
 func add_recovery(seconds: float) -> void:
 	if phase == Phase.RECOVER:
@@ -141,9 +158,30 @@ func add_recovery(seconds: float) -> void:
 func rebound(at: float, normal: Vector3) -> void:
 	rebound_from = at
 	rebound_normal = normal
+	rebound_force = 1.0
 	phase = Phase.RECOVER
 	elapsed = 0.0
 	_duration = float(tech.recover) + _recover_bonus
+
+
+## Lo que le queda a este golpe, contando la recuperación.
+func remaining() -> float:
+	var left := maxf(0.0, _duration - elapsed)
+	return left + float(tech.recover) + _recover_bonus if phase == Phase.ACTIVE else left
+
+
+## Convierte este golpe en la imagen de otro que rebota en un defensor durante `seconds`.
+func echo(source: RefCounted, at: float, normal: Vector3, seconds: float, force: float) -> void:
+	sequence = source.sequence
+	kind = source.kind
+	cut = source.cut
+	side = source.side
+	tech = source.tech
+	entry_sweep = source.entry_sweep
+	feint = false
+	rebound(at, normal)
+	rebound_force = force
+	_duration = seconds
 
 
 ## La vara sale rápido del contacto y se frena antes de volver a la guardia.
@@ -153,7 +191,7 @@ func recoil_weight() -> float:
 
 func rebound_sweep() -> float:
 	# Dejar unos grados de retroceso incluso si la vara ya tocaba al salir.
-	return maxf(-0.10, rebound_from - 0.19 * recoil_weight())
+	return maxf(-0.10, rebound_from - 0.19 * rebound_force * recoil_weight())
 
 
 func interrupt() -> void:

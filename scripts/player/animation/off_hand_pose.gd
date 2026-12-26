@@ -36,6 +36,8 @@ var reaching := false
 var reach_point := Vector3.ZERO
 ## Combate del personaje (melee_controller.gd): guardia y golpes con el escudo.
 var melee: RefCounted
+## Pose de la mano principal: calcula también el gesto de la segunda arma.
+var weapon_pose: WeaponPose
 ## La mano principal lleva un arma de fuego: el escudo le deja sitio para asomar.
 var gun_beside := false
 ## Cuánto está levantado el escudo (0..1).
@@ -85,8 +87,16 @@ func _shoulder() -> Vector3:
 	return _body.to_local(_rig.to_global(_rig.get_bone_global_pose(_shoulders[_index()]).origin))
 
 
+func _holds_blade() -> bool:
+	return hand.item in OffHand.BLADES
+
+
 ## Posición del objeto en la mano: la pistola reproduce el agarre de la principal.
 func _grip_in_hand() -> Transform3D:
+	if _holds_blade():
+		var palm := Vector3(-side, 0, 0)
+		var axes := Basis(Vector3.DOWN.cross(palm), Vector3.DOWN, palm)
+		return Transform3D(axes, weapon_pose.off_wrist()).affine_inverse()
 	if hand.item == &"pistol":
 		# Dedos (+Y) a lo largo del cañón (-Z del modelo); palma (+Z) hacia -side en X.
 		var z := -Vector3.UP
@@ -107,6 +117,10 @@ func _rebuild() -> void:
 	muzzle = Vector3.ZERO
 	if hand.item == &"shield":
 		model.add_child(ItemModels.shield())
+	elif _holds_blade():
+		var blade := WeaponModel.new()
+		blade.build(hand.item)
+		model.add_child(blade)
 	elif hand.item == &"pistol":
 		var gun := WeaponModel.new()
 		gun.build(&"pistol")
@@ -130,6 +144,9 @@ func _target(delta: float) -> Dictionary:
 	var forward := Vector3.FORWARD
 	if hand.item == &"shield":
 		return _shield_target(shoulder, delta)
+	if _holds_blade():
+		var grip := weapon_pose.off_grip()
+		return {"wrist": grip * weapon_pose.off_wrist(), "frame": grip.basis, "fingers": Vector3.DOWN, "palm": Vector3(-s, 0, 0)}
 	if hand.item == &"pistol":
 		_aim = move_toward(_aim, 1.0 if hand.aim_left > 0.0 else 0.0, delta * 6.0)
 		var aim_dir := shoulder.direction_to(aim_point)
@@ -286,7 +303,7 @@ func _curl(i: int) -> void:
 			var bone := _rig.find_bone(prefix + "Hand" + finger + str(joint))
 			if bone < 0:
 				continue
-			var curl: float = [0.18, 1.0, 0.8][joint - 1] * (0.6 if hand.item != &"pistol" else 1.0)
+			var curl: float = [0.18, 1.0, 0.8][joint - 1] * (1.0 if hand.item == &"pistol" or _holds_blade() else 0.6)
 			if hand.item == &"shield":
 				curl = [1.0, 1.35, 0.9][joint - 1]
 			var rest := _rig.get_bone_rest(bone).basis.get_rotation_quaternion()

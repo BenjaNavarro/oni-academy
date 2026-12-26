@@ -6,6 +6,7 @@ extends SkeletonModifier3D
 const Model = preload("res://scripts/player/weapons/weapon_model.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 
+const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Items = preload("res://scripts/inventory/item_models.gd")
 
 ## Tiempo que tarda la mochila en pasar de la espalda al suelo, o de vuelta.
@@ -29,6 +30,9 @@ const MOUNTS := {
 	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, 1.0, 0.0), Vector3.BACK],
 	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
 	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
+	&"knife": [&"mixamorig_Hips", Vector3(0.2, -0.08, 0.05), Vector3(0.0, -1.0, 0.12), Vector3.FORWARD],
+	&"katana": [&"mixamorig_Hips", Vector3(-0.25, -0.06, 0.12), Vector3(0.0, -0.62, 1.0), Vector3.UP],
+	&"hammer": [&"mixamorig_Spine2", Vector3(0.0, 0.02, 0.33), Vector3(0.45, 1.0, 0.0), Vector3.BACK],
 	# Por fuera de la mochila y las armas largas.
 	&"shield": [&"mixamorig_Spine2", Vector3(0.0, -0.08, 0.37), Vector3.BACK, Vector3.UP],
 }
@@ -47,9 +51,9 @@ var off_held := func() -> StringName: return &""
 var pack_out_target := false
 ## 0 = a la espalda, 1 = en el suelo y abierta.
 var pack_out := 0.0
-## 1 = la vara larga va vertical, para apoyar un costado en la pared.
+## 1 = el arma larga va vertical, para apoyar un costado en la pared.
 var staff_upright := 0.0
-var _staff_vertical := Transform3D.IDENTITY
+var _long_vertical := {}  # id -> Transform3D de las varas largas en vertical
 var _bounds := {}  # id -> AABB de lo que va a la espalda
 
 
@@ -84,9 +88,9 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 		_bones[id] = bone
 		_rest[id] = rest
 		_placements[id] = Transform3D(facing, origin)
-		if id == &"staff":
+		if Catalog.is_long(id):
 			var upright := Basis.looking_at(Vector3.UP, mount[3])
-			_staff_vertical = Transform3D(upright, rest.origin + mount[1] - upright * center)
+			_long_vertical[id] = Transform3D(upright, rest.origin + mount[1] - upright * center)
 	rig.add_child(self)
 
 
@@ -96,12 +100,16 @@ func _process_modification_with_delta(delta: float) -> void:
 	var held: StringName = _equipped.call()
 	for id in pieces:
 		var piece: Node3D = pieces[id]
-		piece.visible = _inventory.has(id) and id != held and not (id == &"shield" and off_held.call() == id)
+		piece.visible = _inventory.has(id) and id != held and not _in_off_hand(id)
 		if not piece.visible:
 			continue
 		piece.transform = _mounted(id, to_body)
 		if id == &"backpack" and pack_out > 0.0:
 			piece.transform = _pack_transform(piece.transform)
+
+
+func _in_off_hand(id: StringName) -> bool:
+	return id != &"pistol" and off_held.call() == id
 
 
 ## Dónde va la pieza `id` sobre el cuerpo en este momento, en ejes del personaje.
@@ -121,8 +129,8 @@ func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
 	# Sin mochila ni armas largas debajo, el escudo apoya en la espalda.
 	if id == &"shield" and not _covers_back():
 		placement.origin.z -= SHIELD_PULL_IN
-	if id == &"staff" and staff_upright > 0.0:
-		placement = placement.interpolate_with(_staff_vertical, staff_upright)
+	if _long_vertical.has(id) and staff_upright > 0.0:
+		placement = placement.interpolate_with(_long_vertical[id], staff_upright)
 	return moved * placement
 
 
@@ -131,7 +139,7 @@ func _covers_back() -> bool:
 	var held: StringName = _equipped.call()
 	if _inventory.has(&"backpack") and pack_out <= 0.0:
 		return true
-	return [&"rifle", &"staff", &"shotgun", &"launcher", &"rail"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
+	return [&"rifle", &"staff", &"hammer", &"shotgun", &"launcher", &"rail"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
 
 
 ## Esquinas de lo que lleva a la espalda, en ejes del personaje.
@@ -140,7 +148,7 @@ func contact_points() -> Array[Vector3]:
 	var held: StringName = _equipped.call()
 	for id in _bounds:
 		if not _inventory.has(id) or id == held or (id == &"backpack" and pack_out > 0.0) \
-				or (id == &"shield" and off_held.call() == id):
+				or _in_off_hand(id):
 			continue
 		var placed: Transform3D = mount_transform(id)
 		for i in 8:

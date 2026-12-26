@@ -2,9 +2,12 @@ extends RefCounted
 ## Combate cuerpo a cuerpo de un personaje, con manos, pies y varas.
 ##
 ## - bow: cambia el hombro adelantado y el lado de la cámara.
-## - attack: puñetazo o vara direccional. Soltar durante la preparación amaga.
+## - attack: puñetazo o vara direccional. Una pulsación es un golpe, aunque se suelte.
 ## - kick: patada direccional, con las mismas direcciones que el puñetazo.
-## - block-aim: guardia. Al pulsarla desvía (parry); mantenida, bloquea.
+## - block-aim: guardia. Un toque desvía (parry); mantenida, bloquea. Durante la
+##   preparación de un golpe de mano, amaga. Con `click_deflect`, atacar con la guardia
+##   puesta justo antes del impacto también desvía, y ese golpe sigue como réplica.
+## - offhand_strike: golpe con el arma de la mano secundaria.
 ## - shield_bash: con escudo, golpe con él; en carrera, carga.
 ##
 ## Con escudo (`shield`) el bloqueo cuesta menos, no deja pasar daño, detiene las
@@ -28,6 +31,10 @@ signal feinted
 ## `result` es un Guard.Result del defensor.
 signal hit_landed(target: Node3D, result: int)
 signal parried
+## Este personaje desvió un golpe, con el clic de ataque o con la guardia.
+signal deflected(clicked: bool)
+## La guardia va a cortar la recuperación del golpe propio.
+signal recovery_cut
 signal staggered
 ## El escudo detuvo un golpe o una bala.
 signal shield_blocked
@@ -36,6 +43,20 @@ signal shield_blocked
 const COMBAT_LINGER := 2.0
 ## Una única entrada anticipada. No cuesta estamina hasta iniciar el golpe.
 const BUFFER_TIME := 0.38
+## La guardia pulsada antes de tiempo sale en cuanto puede. Aturdido se guarda menos:
+## hay que leer el siguiente golpe, no dejar el botón puesto.
+const GUARD_BUFFER := 0.20
+const GUARD_BUFFER_STUN := 0.10
+## Fracción de la recuperación propia desde la que se puede cubrir.
+const GUARD_FROM_CONTACT := 0.15
+const GUARD_FROM_WHIFF := 0.35
+const GUARD_FROM_FEINT := Strike.FEINT_PEAK
+## Fracción de la recuperación desde la que sale el siguiente golpe.
+const LINK_CONTACT := 0.19
+const LINK_WHIFF := 0.56
+## El puño sale más rápido y recupera más; con esto, enlazar cuesta lo mismo que antes.
+const PUNCH_SNAP := 0.76
+const LINK_PUNCH := 0.285
 const FEINT_REFUND := 0.7
 ## Tras un desvío el siguiente golpe prepara más rápido y pega más fuerte.
 const RIPOSTE_TIME := 0.7
@@ -49,10 +70,29 @@ const PARRY_TRAMPLE := 0.5
 const RECOIL_BRAKE := 13.0
 const PARRY_STAGGER := 0.55
 const PARRY_POSTURE_LOSS := 22.0
+## La postura que quita un desvío tarda más en volver: desviar varias veces la rompe.
+const PARRY_POSTURE_DELAY := 1.5
+## Con el desvío con clic, el toque de guardia solo salva: aturde poco y no abre réplica.
+const TAP_STAGGER := 0.32
+const TAP_POSTURE_LOSS := 14.0
+const CLICK_STAGGER := 0.70
+const CLICK_POSTURE_LOSS := 30.0
 const BLOCK_TRAUMA := 0.2
 const BLOCK_POSTURE := 0.6
 const BLOCK_STAMINA := 0.25
-const BLOCK_RECOIL := 0.12
+const BLOCK_RECOIL := 0.08
+## Parte de la estamina que devuelve un golpe que entra limpio.
+const HIT_REFUND := 0.5
+## Pausa del golpe al conectar: más peso, más pausa.
+const PAUSE_LIGHT := 0.033
+const PAUSE_MEDIUM := 0.050
+const PAUSE_HEAVY := 0.070
+## El silbido se adelanta al golpe para que su punto fuerte coincida con el contacto.
+const SWING_LEAD := 0.06
+## Lo que cuesta bloquear con el arma tomada con las dos manos.
+const BOTH_HANDS_BLOCK := 0.7
+## Con dos armas, la otra mano entra antes: fracción de la recuperación que espera.
+const DUAL_LINK := 0.34
 ## Bloqueo con escudo: fracción de la postura del golpe que cuesta en estamina y postura.
 const SHIELD_BLOCK_STAMINA := 0.16
 const SHIELD_BLOCK_POSTURE := 0.3
@@ -65,9 +105,9 @@ const SHIELD_SHOT_STAMINA := 2.2
 const SHIELD_SHOT_POSTURE := 1.5
 ## Fracción de la velocidad permitida mientras se combate.
 const SPEED_GUARD := 0.55
-const SPEED_WINDUP := 0.78
-const SPEED_ACTIVE := 0.62
-const SPEED_RECOVER := 0.80
+const SPEED_WINDUP := 0.95
+const SPEED_ACTIVE := 0.85
+const SPEED_RECOVER := 0.95
 const SPEED_STAGGER := 0.3
 ## Un golpe solo alcanza lo que está delante (coseno del ángulo máximo).
 const FRONT_COS := 0.15
@@ -75,6 +115,8 @@ const FRONT_COS := 0.15
 ## entre muestras, incluso con la vara larga en diagonal.
 const ROD_CONTACT_RADIUS := 0.05
 const ROD_SAMPLES := 52
+## Un desvío lanza el arma hacia atrás con más fuerza que un bloqueo.
+const PARRY_BOUNCE := 1.7
 
 
 ## Lo que el controlador necesita del personaje que lo usa.
@@ -95,6 +137,8 @@ class Context extends RefCounted:
 	var posture_delay := 1.0
 	## (cantidad: float) -> void. El personaje decide si se cae.
 	var lose_balance: Callable
+	## () -> bool. En una esquiva o un paso: el golpe que se pida sale al terminar.
+	var is_evading: Callable
 
 
 ## Un golpe en vuelo hacia un defensor.
@@ -117,6 +161,12 @@ class Hit extends RefCounted:
 	var side := 1
 
 
+## Arma en la mano principal. Decide los valores de los golpes con arma.
+var weapon: StringName = &"unarmed"
+## Arma corta en la mano secundaria (&"" si no hay): los golpes alternan de mano.
+var off_weapon: StringName = &""
+## El arma principal va tomada con las dos manos.
+var both_hands := false
 ## Hombro adelantado: +1 derecho, -1 izquierdo.
 var lead_side := 1
 ## Valor suavizado de lead_side (-1..1) para la pose.
@@ -124,6 +174,21 @@ var lead_blend := 1.0
 ## 0 relajado, 1 en postura de combate.
 var readiness := 0.0
 var strike := Strike.new()
+## El arma rebotando en la guardia de otro. Es solo la imagen: los tiempos del golpe
+## bloqueado y del aturdimiento no cambian.
+var bounce := Strike.new()
+## El golpe que se ve.
+var shown: Strike:
+	get:
+		return bounce if bounce.is_busy() else strike
+## Combate enlazado: el clic siempre golpea, las entradas esperan su turno, la guardia
+## sale de la recuperación y atacar no frena ni agota. Falso, las reglas anteriores.
+var fluid := true:
+	set(value):
+		fluid = value
+		guard.fluid = value
+## Atacar desde la guardia en el instante del impacto desvía. Solo en el combate enlazado.
+var click_deflect := false
 var staff_step := StaffFootwork.new()
 var guard := Guard.new()
 ## Lleva un escudo en la mano secundaria.
@@ -140,6 +205,8 @@ var lunge_velocity := Vector3.ZERO
 ## Arrastre de un golpe que arrolla la guardia. Se retrocede sin bajarla.
 var shove := Vector3.ZERO
 var reaction := Vector3.ZERO
+## Latigazo de la cabeza al recibir (x: hacia atrás +, y: giro hacia la izquierda +).
+var head_snap := Vector2.ZERO
 var impact_left := 0.0
 var _air_allowed := false
 var _air_used := false
@@ -169,7 +236,16 @@ var _buffer_left := 0.0
 var _buffered_cut := 0
 var _buffered_move := Vector2.ZERO
 var _buffered_low := false
+var _buffered_off := false
+var _swung := -1
+var _whoosh: AudioStreamPlayer3D
 var _lunge_total := 0.0
+## Velocidad hacia delante al empezar la estocada: el impulso nunca baja de ella.
+var _lunge_entry := 0.0
+## Guardia pulsada que espera poder salir.
+var _guard_wait := 0.0
+## Cubrirse al recuperarse no adelanta el siguiente golpe: lo que faltaba para enlazarlo.
+var _link_wait := 0.0
 var _sweep_shape := SphereShape3D.new()
 var _rod_shape := CapsuleShape3D.new()
 var _solid_rod := CapsuleShape3D.new()
@@ -195,10 +271,23 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 			var allowed := _free and not is_busy
 			guard.press(allowed)
 			guard.tick(0.0, allowed)
+			if fluid and not allowed and (is_busy or _ctx.is_evading.call()):
+				_guard_wait = GUARD_BUFFER_STUN if stagger_left > 0.0 else GUARD_BUFFER
+				if strike.feint:
+					# El amague termina de insinuarse antes de cubrirse.
+					_guard_wait = maxf(_guard_wait, strike.time_until(GUARD_FROM_FEINT) + 0.03)
 		&"attack":
+			# El golpe sale igual, sin esperar a saber si desvía.
+			var guarded := _deflects_by_click() and guard.active and guard.held
+			var before := strike.sequence
 			_request(kind, move, running)
+			if guarded and (strike.sequence != before or _buffered_kind >= 0):
+				guard.open_click()
 		&"kick":
 			_request(Catalog.Kind.KICK, move, running)
+		&"offhand_strike":
+			if off_weapon != &"":
+				_request(Catalog.Kind.BATON, move, running, true)
 		&"shield_bash":
 			if shield:
 				_request(Catalog.Kind.BASH, move, running)
@@ -210,6 +299,8 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 func release(action: StringName) -> void:
 	match action:
 		&"attack":
+			if fluid:
+				return
 			if _buffered_kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON, Catalog.Kind.STAFF]:
 				# El siguiente ataque aún no empezó. Retirarlo no cuesta estamina.
 				_buffered_kind = -1
@@ -221,6 +312,8 @@ func release(action: StringName) -> void:
 
 func _feint_attack() -> void:
 	if strike.try_feint():
+		guard.click_left = 0.0
+		_hush()
 		_ctx.refund_stamina.call(float(strike.tech.stamina) * FEINT_REFUND, strike.tech.action_id)
 		feinted.emit()
 
@@ -235,37 +328,78 @@ func _swap_shoulder() -> void:
 	shoulder_changed.emit(lead_side)
 
 
-func _request(kind: int, move: Vector2, running: bool) -> void:
+func _request(kind: int, move: Vector2, running: bool, off := false) -> void:
 	var airborne := not _free and _air_allowed and kind == Catalog.Kind.KICK and not _air_used
-	if (not _free and not airborne) or stagger_left > 0.0:
+	var waiting := must_wait()
+	if waiting:
+		airborne = false
+	elif (not _free and not airborne) or stagger_left > 0.0:
 		return
+	# Manda lo último que se pidió.
+	_guard_wait = 0.0
 	var low := _crouched and not airborne
 	var cut := Catalog.directed_cut(kind, move, running and not airborne, lead_side, low)
-	if strike.is_busy():
-		if airborne or bool(strike.tech.aerial):
+	if strike.is_busy() or waiting:
+		if strike.is_busy() and (airborne or bool(strike.tech.aerial)):
 			return
 		_buffered_kind = kind
 		_buffered_cut = cut
 		_buffered_move = move
 		_buffered_low = low
+		_buffered_off = off
 		_buffer_left = BUFFER_TIME
 		return
-	_start(kind, cut, low, move, airborne)
+	_start(kind, cut, low, move, airborne, off)
 
 
-func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false) -> void:
+## Aturdido, esquivando o recién cubierto, el golpe pedido se guarda en vez de perderse.
+func must_wait() -> bool:
+	return fluid and (stagger_left > 0.0 or _link_wait > 0.0 or _ctx.is_evading.call())
+
+
+## Olvida lo que estaba por salir (al cambiar de arma).
+func forget_queued() -> void:
 	_buffered_kind = -1
-	var tech := Catalog.technique(kind, cut, low, aerial, _ctx.stats)
+	_guard_wait = 0.0
+
+
+func _deflects_by_click() -> bool:
+	return fluid and click_deflect
+
+
+## Cubrirse sin intentar el desvío.
+func waive_parry() -> void:
+	guard.parry_left = 0.0
+	_guard_wait = 0.0
+
+
+func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off := false) -> void:
+	_buffered_kind = -1
 	var rod := kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	if _combat_time <= 0.0:
+		_alternate = 0
+	off = rod and off_weapon != &"" and (off or _alternate % 2 == 1)
+	if off and cut in [Catalog.Cut.LEFT, Catalog.Cut.RIGHT] and Catalog.classify(move, false) == Catalog.Cut.STRAIGHT:
+		# Sin dirección, cada mano golpea hacia dentro.
+		cut = Catalog.Cut.RIGHT if lead_side > 0 else Catalog.Cut.LEFT
+	var tech := Catalog.technique(kind, cut, low, aerial, _ctx.stats, off_weapon if off else weapon)
+	tech["off_hand"] = off
+	tech["fluid"] = fluid
+	if fluid and kind == Catalog.Kind.PUNCH:
+		var saved := float(tech.active) * (1.0 - PUNCH_SNAP)
+		tech["active"] -= saved
+		tech["recover"] += saved
+	if rod and (off or both_hands):
+		var changes: Dictionary = Catalog.OFF_HAND if off else Catalog.BOTH_HANDS
+		for field in changes:
+			tech[field] *= changes[field]
 	var action_id: StringName = &"melee_punch" if kind == Catalog.Kind.PUNCH else &"melee_kick"
 	if rod:
 		action_id = &"melee_weapon"
 	if not _ctx.spend_stamina.call(float(tech.stamina), action_id):
 		return
 	tech["action_id"] = action_id
-	if _combat_time <= 0.0:
-		_alternate = 0
-	var side := lead_side if rod else Catalog.limb_side(kind, cut, lead_side, _alternate)
+	var side := (-lead_side if off else lead_side) if rod else Catalog.limb_side(kind, cut, lead_side, _alternate)
 	# El brazo del escudo es el contrario: solo él golpea con el escudo y no da puñetazos.
 	if kind == Catalog.Kind.BASH:
 		side = -lead_side
@@ -274,6 +408,7 @@ func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false) -> v
 	tech["riposte"] = riposte_left > 0.0
 	riposte_left = 0.0
 	_air_used = aerial
+	bounce.interrupt()
 	guard.active = false
 	guard.parry_left = 0.0
 	strike.begin(kind, cut, side, tech, RIPOSTE_WINDUP if tech.riposte else 1.0)
@@ -299,6 +434,8 @@ func tick(delta: float) -> void:
 		_air_used = false
 	if not _free and strike.is_busy() and not (_air_allowed and strike.tech.aerial):
 		cancel_strike()
+	if not _free:
+		guard.click_left = 0.0
 	stagger_left = maxf(0.0, stagger_left - delta)
 	riposte_left = maxf(0.0, riposte_left - delta)
 	shield_impact = maxf(0.0, shield_impact - delta * 5.0)
@@ -306,31 +443,88 @@ func tick(delta: float) -> void:
 	if not shield and strike.is_busy() and strike.kind == Catalog.Kind.BASH:
 		cancel_strike()
 	_combat_time = maxf(0.0, _combat_time - delta)
-	_buffer_left = maxf(0.0, _buffer_left - delta)
+	# Durante el golpe propio la entrada espera lo que haga falta: un arma lenta tarda más
+	# en enlazar, y ningún clic se pierde.
+	if not (fluid and strike.is_busy()):
+		_buffer_left = maxf(0.0, _buffer_left - delta)
+	_link_wait = maxf(0.0, _link_wait - delta)
+	_tick_guard_wait(delta)
 	guard.tick(delta, _free and not is_busy)
 	_tick_stance(delta)
 	# Pausa local en el contacto. La cámara, la gravedad y el resto del mundo siguen.
 	var advance := maxf(0.0, delta - impact_left)
 	impact_left = maxf(0.0, impact_left - delta)
 	reaction *= exp(-11.0 * advance)
+	head_snap *= exp(-13.0 * advance)
 	if advance > 0.0:
+		bounce.tick(advance)
 		_tick_strike(advance)
 	_tick_lunge(delta)
 	shove = shove.move_toward(Vector3.ZERO, RECOIL_BRAKE * delta)
 	if _buffer_left <= 0.0:
 		_buffered_kind = -1
-	if _buffered_kind < 0 or not _free or stagger_left > 0.0:
+	if _buffered_kind < 0 or not _free or stagger_left > 0.0 or _link_wait > 0.0:
+		return
+	if fluid and _ctx.is_evading.call():
 		return
 	if strike.is_busy():
-		if strike.phase != Strike.Phase.RECOVER or strike.blocked or strike.rebound_from >= 0.0:
+		if strike.phase != Strike.Phase.RECOVER or strike.rebound_from >= 0.0:
 			return
-		# El contacto adelanta la siguiente oportunidad, sin contar golpes.
-		var threshold := 0.56 if strike.hit_targets.is_empty() else 0.19
-		if strike.feint:
-			threshold = Strike.FEINT_LINK
-		if strike.progress() < threshold:
+		if strike.progress() < _link_from():
 			return
-	_start(_buffered_kind, _buffered_cut, _buffered_low, _buffered_move)
+	_start(_buffered_kind, _buffered_cut, _buffered_low, _buffered_move, false, _buffered_off)
+
+
+## Fracción de la recuperación desde la que sale el siguiente golpe.
+func _link_from() -> float:
+	if strike.feint:
+		return Strike.FEINT_LINK
+	if strike.blocked:
+		# Un bloqueo quita la iniciativa, no corta el intercambio.
+		return LINK_WHIFF if fluid else INF
+	# El contacto adelanta la siguiente oportunidad, sin contar golpes.
+	var from := LINK_WHIFF
+	if not strike.hit_targets.is_empty():
+		from = LINK_PUNCH if fluid and strike.kind == Catalog.Kind.PUNCH else LINK_CONTACT
+	if off_weapon != &"" and strike.kind == Catalog.Kind.BATON:
+		from = minf(from, DUAL_LINK)
+	return from
+
+
+## La guardia pedida a destiempo sale al acabar la esquiva o el aturdimiento, o corta la
+## recuperación del golpe propio. La fase activa no se cancela. Pulsada poco antes, desvía;
+## si solo se mantenía, bloquea.
+func _tick_guard_wait(delta: float) -> void:
+	if not fluid:
+		return
+	# Antes de descontar: pulsada en el último paso posible, todavía cuenta.
+	var fresh := _guard_wait > 0.0
+	_guard_wait = maxf(0.0, _guard_wait - delta)
+	if not _free or stagger_left > 0.0 or _ctx.is_evading.call():
+		return
+	var parries := fresh and guard.lockout_left <= 0.0
+	if strike.is_busy():
+		# Con otro golpe en cola se sigue atacando, salvo que se acabe de pedir la guardia.
+		if not (parries or guard.held) or (_buffered_kind >= 0 and not fresh):
+			return
+		if strike.phase != Strike.Phase.RECOVER or strike.rebound_from >= 0.0 or strike.progress() < _guard_from():
+			return
+		_link_wait = strike.time_until(minf(_link_from(), 1.0))
+		var queued := _buffered_kind
+		recovery_cut.emit()
+		cancel_strike()
+		_buffered_kind = queued
+	if fresh:
+		var held := guard.held
+		guard.press(true)
+		guard.held = held
+		_guard_wait = 0.0
+
+
+func _guard_from() -> float:
+	if strike.feint:
+		return GUARD_FROM_FEINT
+	return GUARD_FROM_WHIFF if strike.hit_targets.is_empty() else GUARD_FROM_CONTACT
 
 
 func _tick_stance(delta: float) -> void:
@@ -342,6 +536,8 @@ func _tick_stance(delta: float) -> void:
 func _tick_strike(delta: float) -> void:
 	var was_active := strike.phase == Strike.Phase.ACTIVE
 	var event := strike.tick(delta)
+	if fluid and strike.phase == Strike.Phase.WINDUP and strike.time_until(1.0) <= SWING_LEAD:
+		_swing_sound()
 	if event == Strike.Event.STARTED_ACTIVE:
 		_begin_active()
 	if strike.phase == Strike.Phase.ACTIVE:
@@ -350,18 +546,36 @@ func _tick_strike(delta: float) -> void:
 		_sweep(1.0)
 
 
+## Una vez por golpe.
+func _swing_sound() -> void:
+	if _swung == strike.sequence:
+		return
+	_swung = strike.sequence
+	_whoosh = Audio.swing(_ctx.body, strike.kind, fluid)
+
+
+## El golpe no llegó a salir: callar su silbido.
+func _hush() -> void:
+	if is_instance_valid(_whoosh):
+		_whoosh.queue_free()
+	_whoosh = null
+
+
 func _begin_active() -> void:
 	# Un amague conserva la mano para poder completar el mismo directo.
 	if strike.kind == Catalog.Kind.PUNCH and Catalog.travel_sign(strike.cut) == 0:
 		_alternate = 1 - _alternate
+	elif strike.kind == Catalog.Kind.BATON and off_weapon != &"":
+		_alternate = 0 if strike.tech.off_hand else 1
 	_swept_to = strike.entry_sweep
-	Audio.swing(_ctx.body, strike.kind)
+	_swing_sound()
 	var lunge_time := float(strike.tech["lunge_time"])
 	if lunge_time <= 0.0:
 		return
 	_lunge_total = lunge_time
 	lunge_left = lunge_time
-	lunge_velocity = _forward() * float(strike.tech["lunge_speed"])
+	_lunge_entry = maxf(0.0, _ctx.body.velocity.dot(_forward())) if fluid else 0.0
+	lunge_velocity = _forward() * maxf(float(strike.tech["lunge_speed"]), _lunge_entry)
 
 
 func _tick_lunge(delta: float) -> void:
@@ -370,7 +584,7 @@ func _tick_lunge(delta: float) -> void:
 		return
 	lunge_left = maxf(0.0, lunge_left - delta)
 	var fade := lunge_left / maxf(_lunge_total, 0.001)
-	lunge_velocity = _forward() * float(strike.tech["lunge_speed"]) * fade
+	lunge_velocity = _forward() * maxf(float(strike.tech["lunge_speed"]) * fade, _lunge_entry)
 
 
 ## Factor de velocidad según lo que esté haciendo el personaje.
@@ -378,16 +592,19 @@ func speed_factor() -> float:
 	if stagger_left > 0.0 or exposed:
 		return SPEED_STAGGER
 	match strike.phase:
-		Strike.Phase.WINDUP: return SPEED_WINDUP
-		Strike.Phase.ACTIVE: return SPEED_ACTIVE
-		Strike.Phase.RECOVER: return SPEED_RECOVER
+		Strike.Phase.WINDUP: return SPEED_WINDUP if fluid else 0.78
+		Strike.Phase.ACTIVE: return SPEED_ACTIVE if fluid else 0.62
+		Strike.Phase.RECOVER: return SPEED_RECOVER if fluid else 0.80
 	return SPEED_GUARD if guard.active else 1.0
 
 
 func cancel_strike() -> void:
+	if strike.phase == Strike.Phase.WINDUP:
+		_hush()
 	impact_left = 0.0
 	staff_step.stop()
 	strike.interrupt()
+	bounce.interrupt()
 	lunge_left = 0.0
 	lunge_velocity = Vector3.ZERO
 	_buffered_kind = -1
@@ -402,8 +619,11 @@ func cancel() -> void:
 	shield_impact = 0.0
 	shove = Vector3.ZERO
 	reaction = Vector3.ZERO
+	head_snap = Vector2.ZERO
 	readiness = 0.0
 	_combat_time = 0.0
+	_guard_wait = 0.0
+	_link_wait = 0.0
 	_free = false
 	_air_allowed = false
 
@@ -421,6 +641,9 @@ func _forward() -> Vector3:
 ## Subdividir la trayectoria evita que la punta de la vara salte al otro
 ## lado de un objetivo pequeño entre dos pasos. Un impacto por blanco.
 func _sweep(progress: float) -> void:
+	# El arma ya rebotó en una guardia: no sigue hacia quien esté detrás.
+	if bounce.is_busy():
+		return
 	var start := _swept_to
 	_swept_to = progress
 	var rod := strike.kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
@@ -429,7 +652,7 @@ func _sweep(progress: float) -> void:
 		var p := lerpf(start, progress, float(i) / samples)
 		if rod or p >= 0.2:
 			_contact(p)
-		if not strike.is_busy() or strike.rebound_from >= 0.0:
+		if not strike.is_busy() or strike.rebound_from >= 0.0 or bounce.is_busy():
 			return
 
 
@@ -492,17 +715,48 @@ func _contact(progress: float) -> void:
 		if target.has_method(&"receive_melee_hit"):
 			strike.hit_targets.append(target)
 			var result: int = target.receive_melee_hit(_make_hit(direction))
+			if fluid and result == Guard.Result.HIT and not strike.refunded and target is CharacterBody3D:
+				strike.refunded = true
+				_ctx.refund_stamina.call(float(strike.tech.stamina) * HIT_REFUND, strike.tech.action_id)
 			if strike.is_busy():
-				impact_left = 0.055 if heavy else 0.033
+				if fluid:
+					var light: bool = strike.kind == Catalog.Kind.PUNCH and not heavy
+					impact_left = PAUSE_HEAVY if heavy else (PAUSE_LIGHT if light else PAUSE_MEDIUM)
+				else:
+					impact_left = 0.055 if heavy else 0.033
+			if rod and result != Guard.Result.HIT:
+				_bounce_off(progress, target, result)
 			Audio.contact(target, strike.kind, result, heavy)
 			hit_landed.emit(target, result)
-			if not strike.is_busy():
+			if not strike.is_busy() or bounce.is_busy():
 				return
 		elif target is RigidBody3D:
 			strike.hit_targets.append(target)
 			_push_body(target as RigidBody3D, direction)
 			Audio.contact(target, strike.kind, Guard.Result.HIT, heavy)
 			hit_landed.emit(target, Guard.Result.HIT)
+
+
+## La guardia rechaza el arma en el punto del arco donde tocó, como una pared.
+func _bounce_off(progress: float, target: Node3D, result: int) -> void:
+	var parry := result == Guard.Result.PARRIED
+	# Desviado, el golpe ya se cortó: el arma vuelve mientras dura el aturdimiento.
+	var seconds := stagger_left if parry else strike.remaining()
+	if seconds <= 0.0:
+		return
+	var away := _ctx.body.global_position - target.global_position
+	away.y = 0.0
+	away = -_forward() if away.is_zero_approx() else away.normalized()
+	bounce.echo(strike, progress, _ctx.body.global_basis.orthonormalized().inverse() * away,
+		seconds, PARRY_BOUNCE if parry else 1.0)
+	if parry:
+		# La misma pausa que al dar en una pared. El rebote acaba justo después del
+		# aturdimiento, y el arma no llega a soltarse.
+		impact_left = maxf(impact_left, PAUSE_MEDIUM)
+	if is_lunging:
+		_ctx.body.velocity = _ctx.body.velocity.slide(_forward())
+		lunge_left = 0.0
+		lunge_velocity = Vector3.ZERO
 
 
 static func is_hard_surface(target: Node3D) -> bool:
@@ -607,14 +861,22 @@ func receive(hit: Hit) -> int:
 	var result := guard.resolve(facing, toward_dir, hit.low, hit.overhead)
 	match result:
 		Guard.Result.PARRIED:
-			riposte_left = RIPOSTE_TIME
-			(hit.source as RefCounted).call(&"on_parried")
+			_link_wait = 0.0
+			if guard.clicked:
+				_counter()
+				(hit.source as RefCounted).call(&"on_parried", CLICK_STAGGER, CLICK_POSTURE_LOSS)
+			elif _deflects_by_click():
+				(hit.source as RefCounted).call(&"on_parried", TAP_STAGGER, TAP_POSTURE_LOSS)
+			else:
+				riposte_left = RIPOSTE_TIME
+				(hit.source as RefCounted).call(&"on_parried")
+			deflected.emit(guard.clicked)
 		Guard.Result.BLOCKED:
 			if shield:
 				result = _block_with_shield(hit)
-			elif _ctx.spend_stamina.call(hit.posture * BLOCK_STAMINA, &"melee_block"):
+			elif _ctx.spend_stamina.call(hit.posture * BLOCK_STAMINA * _block_cost(), &"melee_block"):
 				_ctx.take_damage.call(hit.trauma * BLOCK_TRAUMA)
-				_lose_posture(hit.posture * BLOCK_POSTURE)
+				_lose_posture(hit.posture * BLOCK_POSTURE * _block_cost())
 				react(hit.direction, 0.28, hit.side)
 				(hit.source as RefCounted).call(&"on_blocked")
 			else:
@@ -630,6 +892,21 @@ func receive(hit: Hit) -> int:
 	elif result == Guard.Result.PARRIED:
 		trample(hit.direction, hit.knockback, hit.topple, hit.trample * PARRY_TRAMPLE)
 	return result
+
+
+## Desviado con el clic, el golpe que ya salió es la réplica. Si aún esperaba su turno,
+## sale ahora.
+func _counter() -> void:
+	if strike.phase in [Strike.Phase.WINDUP, Strike.Phase.ACTIVE]:
+		strike.riposte = true
+		impact_left = maxf(impact_left, PAUSE_LIGHT)
+	else:
+		riposte_left = RIPOSTE_TIME
+	Audio.clash(_ctx.body)
+
+
+func _block_cost() -> float:
+	return BOTH_HANDS_BLOCK if both_hands else 1.0
 
 
 ## Arrastra a quien aguantó la embestida y le quita equilibrio. `through` es la parte que
@@ -682,6 +959,7 @@ func _shield_jolt(direction: Vector3, force: float, side: int) -> void:
 
 
 func _take_hit(hit: Hit) -> void:
+	guard.click_left = 0.0
 	_ctx.take_damage.call(hit.trauma * (EXPOSED_DAMAGE if exposed else 1.0))
 	# Antes que la postura: el golpe que la rompe todavía no cuenta como remate.
 	_ctx.lose_balance.call(hit.topple)
@@ -691,7 +969,10 @@ func _take_hit(hit: Hit) -> void:
 	if hit.hitstun > stagger_left:
 		stagger_left = hit.hitstun
 		staggered.emit()
-	react(hit.direction, clampf(hit.posture / 24.0, 0.65, 1.4), hit.side)
+	var force := clampf(hit.posture / 24.0, 0.65, 1.4)
+	react(hit.direction, force, hit.side)
+	if fluid:
+		_flinch(hit, force)
 	shove = Vector3.ZERO
 	_ctx.body.velocity += hit.direction * hit.knockback
 
@@ -703,16 +984,35 @@ func react(direction: Vector3, force: float, side: int) -> void:
 	impact_left = 0.035
 
 
-func _lose_posture(amount: float) -> void:
-	if _ctx.posture.lose(amount, _ctx.posture_delay):
+## El cuerpo cede según el golpe: el ascendente lo abre hacia atrás, el descendente lo
+## dobla y los laterales le giran la cabeza hacia donde viajan.
+func _flinch(hit: Hit, force: float) -> void:
+	var vertical := float(Catalog.vertical_sign(hit.cut))
+	if vertical > 0.0:
+		reaction.z += force * 0.55
+	elif vertical < 0.0:
+		# Por la espalda el golpe ya lo dobla: no sumar las dos cosas.
+		reaction.z = minf(reaction.z, -force * 0.5)
+	head_snap = Vector2(0.45 + vertical * 0.55, 0.0) * force
+	var travel := float(Catalog.travel_sign(hit.cut))
+	if travel != 0.0:
+		var forward := -hit.attacker.global_basis.z.normalized()
+		var sweep := forward.cross(Vector3.UP) * travel
+		# Hacia su derecha (+x local) la cara gira a la derecha: sentido negativo en Y.
+		head_snap.y = -signf(_ctx.body.global_basis.x.dot(sweep)) * force
+
+
+func _lose_posture(amount: float, delay := 0.0) -> void:
+	if _ctx.posture.lose(amount, maxf(delay, _ctx.posture_delay)):
 		guard.break_guard()
 
 
 ## El atacante fue desviado: pierde postura y queda aturdido.
-func on_parried() -> void:
+func on_parried(stagger := PARRY_STAGGER, posture_loss := PARRY_POSTURE_LOSS) -> void:
 	cancel_strike()
-	stagger_left = PARRY_STAGGER
-	_lose_posture(PARRY_POSTURE_LOSS)
+	guard.click_left = 0.0
+	stagger_left = stagger
+	_lose_posture(posture_loss, PARRY_POSTURE_DELAY if fluid else 0.0)
 	parried.emit()
 	staggered.emit()
 
@@ -720,4 +1020,4 @@ func on_parried() -> void:
 ## El atacante fue bloqueado: rebota y tarda más en recuperarse.
 func on_blocked(recoil := BLOCK_RECOIL) -> void:
 	strike.blocked = true
-	strike.add_recovery(recoil)
+	strike.add_recovery(recoil if fluid else maxf(recoil, 0.12))

@@ -1,14 +1,19 @@
 extends RefCounted
-## Lo que hay en el suelo de la arena de armas. Solo datos, para balancear en un sitio.
+## Lo que hay en el suelo de la arena de armas y de la arena con bots. Solo datos, para balancear en un sitio.
 
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 
-enum Kind { WEAPON, ARMOR, HEALTH, AMMO, GRENADE, SHIELD }
+enum Kind { WEAPON, ARMOR, HEALTH, AMMO, GRENADE, SHIELD, MELEE }
 
 ## `respawn`: segundos que tarda en volver. `armor`: puntos. `absorb`: parte del daño
 ## de balas y explosiones que detiene mientras quedan puntos. `heal`: vitalidad.
 ## `value`: cuánto le interesa a un bot.
 const ITEMS := {
+	&"knife": {"name": "Daga", "kind": Kind.MELEE, "respawn": 8.0, "color": Color("b9c4d0"), "value": 4.0},
+	&"baton": {"name": "Vara corta", "kind": Kind.MELEE, "respawn": 8.0, "color": Color("3f8fd1"), "value": 5.0},
+	&"staff": {"name": "Vara larga", "kind": Kind.MELEE, "respawn": 12.0, "color": Color("8a5cc9"), "value": 7.0},
+	&"hammer": {"name": "Mazo", "kind": Kind.MELEE, "respawn": 18.0, "color": Color("e0524a"), "value": 8.0},
+	&"katana": {"name": "Katana", "kind": Kind.MELEE, "respawn": 18.0, "color": Color("69f4d9"), "value": 9.0},
 	&"shotgun": {"name": "Escopeta", "kind": Kind.WEAPON, "respawn": 8.0, "color": Color("e3863a"), "value": 6.0},
 	&"smg": {"name": "Subfusil", "kind": Kind.WEAPON, "respawn": 8.0, "color": Color("e3d23a"), "value": 5.0},
 	&"rifle": {"name": "Rifle", "kind": Kind.WEAPON, "respawn": 8.0, "color": Color("6fbf5a"), "value": 6.0},

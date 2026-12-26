@@ -134,7 +134,8 @@ func _feint_link() -> void:
 	var start: Vector3 = player.global_position
 	player._weapons.press(&"attack", true, Vector2.LEFT)
 	await frames(5)
-	player._melee.release(&"attack")
+	player._melee.press(&"block-aim", Vector2.ZERO, false)
+	player._melee.release(&"block-aim")
 	await frames(5)
 	check(player._melee.strike.feint and pose.weight > 0.0, "El amague carga la cadera")
 	check(player.global_position.distance_to(start) < 0.01, "El amague no desplaza el cuerpo")

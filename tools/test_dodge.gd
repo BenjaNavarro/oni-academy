@@ -21,6 +21,12 @@ func _tap(code: Key) -> void:
 	_key(code, true)
 	_key(code, false)
 
+## Dirección + toque de Espacio.
+func _dodge(code: Key) -> void:
+	_key(code, true)
+	_tap(KEY_SPACE)
+	_key(code, false)
+
 func _check(ok: bool, message: String) -> void:
 	checks += 1
 	if not ok:
@@ -34,25 +40,20 @@ func _run() -> void:
 	for frame in 6:
 		await physics_frame
 	_check(player.is_on_floor(), "Se necesita suelo al iniciar la prueba")
-	# Los cambios de dirección normales y la repetición del teclado no son pares.
-	_tap(KEY_A)
-	_tap(KEY_D)
-	_key(KEY_A, true)
-	_key(KEY_A, true, true)
-	await physics_frame
-	_check(not player.is_dashing, "Esquiva involuntaria")
-	_key(KEY_A, false)
-	for frame in ceili(player.double_tap_window * Engine.physics_ticks_per_second) + 1:
-		await physics_frame
-	_tap(KEY_A)
-	await physics_frame
-	_check(not player.is_dashing, "Se aceptó un doble toque fuera de plazo")
-	_check(player.stamina == player.max_stamina, "Se cobró una esquiva fallida")
+	# Tocar dos veces una dirección no esquiva ni gasta estamina.
+	for code in [KEY_A, KEY_D, KEY_S, KEY_W]:
+		_tap(code)
+		_tap(code)
+		for frame in 3:
+			await physics_frame
+		_check(not player.is_dashing and not player.has_queued_dodge(), "El doble toque de %s esquivó" % OS.get_keycode_string(code))
+	_check(player.stamina == player.max_stamina, "El doble toque gastó estamina")
 
-	# Completar cada nuevo par durante la esquiva anterior, sin mantener la tecla.
-	var keys := [KEY_A, KEY_D, KEY_S, KEY_W, KEY_D]
-	var directions := [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.FORWARD, Vector3.RIGHT]
-	var clips := ["dodge_left", "dodge_right", "dodge_back", "dodge_forward", "dodge_right"]
+	# Pedir cada nueva esquiva durante la anterior, sin mantener la dirección.
+	# La frontal exige Shift + W y se prueba en test_sprint_dodge.
+	var keys := [KEY_A, KEY_D, KEY_S, KEY_A, KEY_D]
+	var directions := [Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT]
+	var clips := ["dodge_left", "dodge_right", "dodge_back", "dodge_left", "dodge_right"]
 	var duration := roundi(player.dodge_duration * Engine.physics_ticks_per_second)
 	var recovery := ceili(player.dodge_recovery * Engine.physics_ticks_per_second)
 	var cost: float = player.dodge_stamina_cost
@@ -60,7 +61,7 @@ func _run() -> void:
 	player.stamina = cost * keys.size()
 	player.bhop_chain_count = 3
 	player.bhop_speed_bonus = 4.5
-	_tap(keys[0])
+	_dodge(keys[0])
 	var mean: float = player.dodge_distance / player.dodge_duration
 	for i in keys.size():
 		var start: Vector3 = player.position
@@ -69,7 +70,7 @@ func _run() -> void:
 		for frame in duration:
 			if frame in [roundi(duration * 0.45), roundi(duration * 0.8)]:
 				# Tras la última esquiva, intentar encadenar otra sin estamina.
-				_tap(keys[i + 1] if i + 1 < keys.size() else KEY_A)
+				_dodge(keys[i + 1] if i + 1 < keys.size() else KEY_A)
 			await physics_frame
 			_check(is_equal_approx(player.stamina, cost * (keys.size() - i - 1)), "Cobro incorrecto en la esquiva %d" % i)
 			var horizontal := Vector3(player.velocity.x, 0, player.velocity.z)
@@ -95,24 +96,10 @@ func _run() -> void:
 	_check(not player.is_dashing and player.stamina == 0.0, "Se encadenó una esquiva sin estamina")
 	_check(not player.has_queued_dodge(), "La esquiva rechazada quedó en cola")
 	var remaining_delay: float = player.stamina_recover_timer
-	_tap(KEY_S)
-	_tap(KEY_S)
+	_dodge(KEY_S)
 	await physics_frame
 	_check(not player.is_dashing and player.stamina == 0.0, "Se inició una esquiva sin estamina")
 	_check(player.stamina_recover_timer < remaining_delay, "El intento fallido retrasó la recarga")
-	# Doble W esquiva hacia delante como las demás direcciones. Sin estamina, se rechaza.
-	_tap(KEY_W)
-	_tap(KEY_W)
-	await physics_frame
-	_check(not player.is_dashing and player.stamina == 0.0, "Esquiva frontal sin estamina")
-	player.stamina = player.action_cost(player.dodge_stamina_cost, &"dodge")
-	_tap(KEY_W)
-	_key(KEY_W, true)
-	await physics_frame
-	_check(is_zero_approx(player.stamina), "La esquiva frontal cuesta lo mismo que las demás")
-	_check(player.is_dodging and player.active_model_animation == "runtime/dodge_forward", "Doble W hace la esquiva frontal")
-	_check(player.get_horizontal_speed() > mean * 0.7 and player.get_horizontal_speed() < mean and player.velocity.y > 0.0, "Mismo impulso y arco que las demás esquivas")
-	_key(KEY_W, false)
 	for frame in ceili(player.stamina_recover_delay * Engine.physics_ticks_per_second):
 		await physics_frame
 	_check(player.stamina > 0.0, "La estamina no se recuperó")
@@ -223,7 +210,7 @@ func _test_jump_taps() -> void:
 		var travel: Vector3 = player.position - start
 		_check(travel.distance_to(pair[2].normalized() * player.dodge_distance) < 0.01, "Distancia de la diagonal " + kind)
 		_check(player.is_on_floor(), "La diagonal aterriza a tiempo")
-		await _frames(ceili(player.double_tap_window * fps) + 2)
+		await _frames(recovery + 2)
 
 	# Mantener Espacio conserva el salto cargado, también en diagonal. W y reposo siguen saltando.
 	for move in [[KEY_S], [KEY_A], [KEY_W], [KEY_W, KEY_D], []]:
@@ -239,7 +226,7 @@ func _test_jump_taps() -> void:
 		_key(KEY_SPACE, false)
 		await process_frame
 		_check(not player.is_dashing and player.velocity.y > player.jump_base_force, "Salto conservado %s" % [move])
-		# Mantener W para pasar a W + D sin generar un doble toque de W.
+		# W se mantiene para pasar a W + D.
 		if move != [KEY_W]:
 			for code in move:
 				_key(code, false)

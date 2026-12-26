@@ -34,7 +34,11 @@ const ITEMS := {
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
 	&"baton": {"name": "Vara corta", "weight": 0.6, "balance": 0.32, "kind": Kind.WEAPON, "stack": 1},
 	&"staff": {"name": "Vara larga", "weight": 1.8, "balance": 0.60, "kind": Kind.WEAPON, "stack": 1},
-	# Solo en la arena de armas.
+	# En la arena con bots y en el mapa de movimiento. El peso y el balance también marcan el ritmo del golpe.
+	&"knife": {"name": "Daga", "weight": 0.3, "balance": 0.10, "kind": Kind.WEAPON, "stack": 1},
+	&"katana": {"name": "Katana", "weight": 1.2, "balance": 0.36, "kind": Kind.WEAPON, "stack": 1},
+	&"hammer": {"name": "Mazo", "weight": 3.2, "balance": 0.75, "kind": Kind.WEAPON, "stack": 1},
+	# En la arena de armas y en el mapa de movimiento.
 	&"shotgun": {"name": "Escopeta", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
 	&"smg": {"name": "Subfusil", "weight": 2.5, "kind": Kind.WEAPON, "stack": 1},
 	&"launcher": {"name": "Lanzacohetes", "weight": 7.0, "kind": Kind.WEAPON, "stack": 1},

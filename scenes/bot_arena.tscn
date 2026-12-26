@@ -1,6 +1,7 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/bots/bot_arena.gd" id="1_arena"]
+[ext_resource type="Script" path="res://scripts/shooter/shooter_pickup.gd" id="13_pickup"]
 [ext_resource type="PackedScene" path="res://scenes/player.tscn" id="2_player"]
 [ext_resource type="PackedScene" path="res://scenes/stairs.tscn" id="3_stairs"]
 [ext_resource type="Script" path="res://scripts/inventory/item_spawner.gd" id="4_items"]
@@ -775,6 +776,63 @@ script = ExtResource("4_items")
 items = {
 &"medkit": 1
 }
+
+[node name="Pickups" type="Node3D" parent="."]
+
+[node name="Katana" type="Node3D" parent="Pickups"]
+position = Vector3(0, 0, 0)
+script = ExtResource("13_pickup")
+item = "katana"
+
+[node name="Hammer" type="Node3D" parent="Pickups"]
+position = Vector3(18.2, 1.8, -9)
+script = ExtResource("13_pickup")
+item = "hammer"
+
+[node name="StaffNorth" type="Node3D" parent="Pickups"]
+position = Vector3(0, 0, -13)
+script = ExtResource("13_pickup")
+item = "staff"
+
+[node name="StaffWest" type="Node3D" parent="Pickups"]
+position = Vector3(-17.7, 0, 9)
+script = ExtResource("13_pickup")
+item = "staff"
+
+[node name="BatonSouth" type="Node3D" parent="Pickups"]
+position = Vector3(0, 0, 12.5)
+script = ExtResource("13_pickup")
+item = "baton"
+
+[node name="BatonTerrace" type="Node3D" parent="Pickups"]
+position = Vector3(18.2, 1.8, 3.5)
+script = ExtResource("13_pickup")
+item = "baton"
+
+[node name="BatonNorthWest" type="Node3D" parent="Pickups"]
+position = Vector3(-13, 0, -19.5)
+script = ExtResource("13_pickup")
+item = "baton"
+
+[node name="KnifeEast" type="Node3D" parent="Pickups"]
+position = Vector3(10.5, 0, 16)
+script = ExtResource("13_pickup")
+item = "knife"
+
+[node name="KnifeWest" type="Node3D" parent="Pickups"]
+position = Vector3(-9, 0, -7)
+script = ExtResource("13_pickup")
+item = "knife"
+
+[node name="Shield" type="Node3D" parent="Pickups"]
+position = Vector3(-17.7, 0, -4.5)
+script = ExtResource("13_pickup")
+item = "shield"
+
+[node name="ShieldNorthEast" type="Node3D" parent="Pickups"]
+position = Vector3(17.5, 0, -20)
+script = ExtResource("13_pickup")
+item = "shield"
 
 [node name="Ball" parent="." instance=ExtResource("5_ball")]
 position = Vector3(2.4, 0.17, 18.2)

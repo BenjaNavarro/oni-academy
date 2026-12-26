@@ -7,6 +7,7 @@ const AttrState = preload("res://scripts/stats/attribute_state.gd")
 const Vitality = preload("res://scripts/stats/vitality_pool.gd")
 const Posture = preload("res://scripts/stats/posture_pool.gd")
 const FallImpact = preload("res://scripts/stats/fall_impact.gd")
+const Melee = preload("res://scripts/player/melee/melee_catalog.gd")
 
 var failures := 0
 var checks := 0
@@ -39,6 +40,7 @@ func _run() -> void:
 	_test_curves()
 	_test_memory()
 	_test_stats()
+	_test_attribute_effects()
 	_test_vitality()
 	_test_posture()
 	await _test_player()
@@ -130,6 +132,64 @@ func _test_stats() -> void:
 	b.detrain(&"fuerza", 10.0)
 	check(Catalog.describe_level(0.0) == "Deficiente" and Catalog.describe_level(45.0) == "Decente" and Catalog.describe_level(999.0) == "Prodigiosa" and Catalog.describe_level(1200.0) == "Legendaria", "Descripciones cualitativas")
 
+## Lo que aporta cada atributo a golpear, correr, girar y gastar. En el nivel 0 no cambia
+## nada; en el 50, lo que prometen las arenas (ver progression_catalog.gd).
+func _test_attribute_effects() -> void:
+	var none := Stats.new()
+	check(none.melee_power_multiplier() == 1.0 and none.weapon_load_relief() == 1.0 and none.stamina_cost_factor() == 1.0
+		and none.sprint_speed_multiplier() == 1.0 and none.traction_multiplier() == 1.0 and none.dodge_recovery_factor() == 1.0,
+		"Nivel 0: ningún efecto")
+	var top := Stats.new({&"fuerza": 50.0, &"resistencia": 50.0, &"atleticismo": 50.0, &"agilidad": 50.0})
+	check(near(top.melee_power_multiplier(), 1.4), "Fuerza 50: +40 % de daño y empuje")
+	check(near(top.stamina_cost_factor(), 0.7), "Resistencia 50: −30 % de estamina")
+	check(near(top.sprint_speed_multiplier(), 1.2), "Atleticismo 50: +20 % de sprint")
+	check(near(top.traction_multiplier(), 1.5) and near(top.dodge_recovery_factor(), 0.5), "Agilidad 50: tracción y recuperación")
+	var limit := Stats.new({&"fuerza": 1.0e9, &"resistencia": 1.0e9, &"atleticismo": 1.0e9, &"agilidad": 1.0e9})
+	check(limit.stamina_cost_factor() > 0.4 and limit.dodge_recovery_factor() >= 0.0, "Ni en el límite sale gratis")
+
+	# Fuerza en los golpes: daño y empuje suben igual en todos; la postura y el alcance, no.
+	var strong := Stats.new({&"fuerza": 50.0})
+	for kind in Melee.Kind.values():
+		for aerial in ([false, true] if kind == Melee.Kind.KICK else [false]):
+			var plain := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial, none)
+			var bare := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial)
+			var boosted := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial, strong)
+			var label := "%s%s" % [Melee.Kind.keys()[kind], " aérea" if aerial else ""]
+			check(plain == bare, "%s: sin atributos no cambia nada" % label)
+			check(near(boosted.trauma, plain.trauma * 1.4) and near(boosted.knockback, plain.knockback * 1.4), "%s: +40 %% de daño y empuje" % label)
+			check(boosted.posture == plain.posture and boosted.topple == plain.topple and boosted.reach == plain.reach and boosted.stamina == plain.stamina,
+				"%s: postura, equilibrio, alcance y costo, iguales" % label)
+	# Y en el ritmo de las armas: ganan más las que más pesan.
+	var saved := {}
+	for weapon in Melee.WEAPONS:
+		var kind: int = Melee.WEAPONS[weapon].kind
+		var before := _strike_time(Melee.technique(kind, Melee.Cut.LEFT, false, false, none, weapon))
+		var after := _strike_time(Melee.technique(kind, Melee.Cut.LEFT, false, false, strong, weapon))
+		saved[weapon] = 1.0 - after / before
+	check(saved[&"hammer"] > saved[&"staff"] and saved[&"staff"] > saved[&"katana"] and saved[&"katana"] > saved[&"baton"] and saved[&"baton"] > saved[&"knife"],
+		"Cuanto más pesa el arma, más tiempo ahorra la Fuerza: %s" % saved)
+	check(saved[&"hammer"] > 0.30 and saved[&"hammer"] < 0.33 and saved[&"knife"] < 0.06, "El martillo gana casi un tercio; la daga, apenas: %s" % saved)
+	var heavy := Melee.technique(Melee.Kind.STAFF, Melee.Cut.LEFT, false, false, none, &"hammer")
+	var quick := Melee.technique(Melee.Kind.STAFF, Melee.Cut.LEFT, false, false, strong, &"hammer")
+	check(quick.windup < heavy.windup and quick.active < heavy.active and quick.recover < heavy.recover, "Prepara, golpea y se recupera antes")
+
+	# Fijar niveles: exacto, sin memoria y avisando solo si cambia.
+	var body := Stats.new({&"fuerza": 5.0})
+	var events := [0]
+	body.changed.connect(func(): events[0] += 1)
+	body.set_level(&"fuerza", 25.0)
+	body.set_level(&"fuerza", 25.0)
+	body.set_level(&"inventado", 10.0)
+	check(body.level(&"fuerza") == 25.0 and events[0] == 1, "Fija el nivel y avisa una vez")
+	body.set_level(&"fuerza", 0.0)
+	check(body.level(&"fuerza") == 0.0 and events[0] == 2, "Vuelve a cero")
+	check(near(body.train(&"fuerza", 100.0), 1.0, 0.0001), "Sin memoria de lo que tuvo: 100 XP vuelven a ser un nivel")
+	body.set_level(&"fuerza", -3.0)
+	check(body.level(&"fuerza") == 0.0, "Nunca baja de cero")
+
+func _strike_time(tech: Dictionary) -> float:
+	return tech.windup + tech.active + tech.recover
+
 func _make_player(profile: CharacterProfile) -> Array:
 	var scene := preload("res://scenes/movement_test.tscn").instantiate()
 	var p = scene.get_node("Player")
@@ -140,6 +200,13 @@ func _make_player(profile: CharacterProfile) -> Array:
 	root.add_child(scene)
 	return [scene, p, bot]
 
+## Dirección + toque de salto, como los bots.
+func _dodge_left(bot) -> void:
+	bot.move = Vector2.LEFT
+	bot.emit_action(&"jump", true)
+	bot.emit_action(&"jump", false)
+	bot.move = Vector2.ZERO
+
 func _test_player() -> void:
 	# Perfil sin atributos: comportamiento idéntico al anterior.
 	var base := _make_player(CharacterProfile.new())
@@ -148,8 +215,7 @@ func _test_player() -> void:
 		await physics_frame
 	check(p.max_stamina == 100.0 and p.stamina == 100.0, "Estamina base intacta")
 	check(p.action_cost(p.dodge_stamina_cost, &"dodge") == p.dodge_stamina_cost, "Costo base intacto")
-	base[2].action_pressed.emit(&"move_left")
-	base[2].action_pressed.emit(&"move_left")
+	_dodge_left(base[2])
 	await physics_frame
 	check(p.is_dodging and p.stamina == 100.0 - p.dodge_stamina_cost, "Esquiva cuesta lo mismo sin atributos")
 	var base_stats = p.stats
@@ -165,10 +231,10 @@ func _test_player() -> void:
 	for frame in 4:
 		await physics_frame
 	var expected_max := 100.0 * (1.0 + 0.5 * (100.0 / 140.0))
-	var expected_cost: float = q.dodge_stamina_cost * (1.0 - 0.30 * (0.7 * (100.0 / 160.0) + 0.3 * (100.0 / 150.0)))
+	# Dominio de la esquiva y, aparte, lo que abarata la Resistencia cualquier acción.
+	var expected_cost: float = q.dodge_stamina_cost * (1.0 - 0.30 * (0.7 * (100.0 / 160.0) + 0.3 * (100.0 / 150.0))) * (1.0 - 0.54 * (100.0 / 140.0))
 	check(near(q.max_stamina, expected_max) and near(q.stamina, expected_max), "Estamina máxima por Resistencia")
-	trained[2].action_pressed.emit(&"move_left")
-	trained[2].action_pressed.emit(&"move_left")
+	_dodge_left(trained[2])
 	await physics_frame
 	check(q.is_dodging and near(q.stamina, expected_max - expected_cost), "Esquiva entrenada cuesta menos")
 	check(q.dodge_stamina_cost == 8.0, "Costo base del inspector no se modifica")
@@ -256,8 +322,7 @@ func _test_player_vitality() -> void:
 	check(p.vitality.max_vitality == 80.0 and p.vitality.available() == 80.0, "Vitalidad máxima desde el perfil")
 	p.take_damage(80.0)
 	check(p.vitality.state == Vitality.State.UNCONSCIOUS, "Daño llega al jugador")
-	base[2].action_pressed.emit(&"move_left")
-	base[2].action_pressed.emit(&"move_left")
+	_dodge_left(base[2])
 	await physics_frame
 	check(not p.is_dodging and p.stamina == p.max_stamina, "Inconsciente no esquiva ni gasta estamina")
 	for frame in 60 * 100:

@@ -1,5 +1,6 @@
 extends Node3D
-## Mapa de combate con bots: todos contra todos y con el inventario vacío. Calcula la
+## Mapa de combate con bots: todos contra todos. Empiezan a puños y patadas y las armas
+## cuerpo a cuerpo están en el suelo; vuelven a aparecer al rato de recogerlas. Calcula la
 ## malla de navegación al empezar (así se puede mover cualquier pieza del mapa en el
 ## editor), crea los bots, reparte los turnos de ataque, lleva el marcador y hace
 ## reaparecer a quien cae.
@@ -8,6 +9,13 @@ const Character = preload("res://scenes/player.tscn")
 const Catalog = preload("res://scripts/bots/bot_catalog.gd")
 const Brain = preload("res://scripts/bots/bot_brain.gd")
 const BotKeys = preload("res://scripts/bots/bot_input.gd")
+const MeleeBrain = preload("res://scripts/bots/melee_brain.gd")
+const Pickup = preload("res://scripts/shooter/shooter_pickup.gd")
+const FloorItems = preload("res://scripts/shooter/shooter_catalog.gd")
+const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Progress = preload("res://scripts/progression/arena_progress.gd")
+const UpgradePanel = preload("res://scripts/progression/upgrade_panel.gd")
 const WORLD := 1
 ## Un turno de ataque se libera solo si el bot no llega a usarlo.
 const TURN_TIME := 4.0
@@ -18,16 +26,25 @@ const VOID_HEIGHT := -8.0
 const CREDIT_TIME := 8.0
 ## Pasos de física que se espera a la malla antes de avisar de que algo va mal.
 const NAVIGATION_STEPS := 180
+## Segundos que dura en el suelo el arma de un caído.
+const DROP_TIME := 15.0
+## Lo que tarda en salir el menú de mejoras desde que caes (s): antes se te ve caer.
+const UPGRADE_DELAY := 1.2
 
 signal score_changed
 signal player_defeated
+## El jugador recogió algo del suelo.
+signal picked_up(text: String, color: Color)
 
 @export_range(1, 8) var bot_count := 5
 @export var difficulty: Catalog.Level = Catalog.Level.NORMAL
 ## Cada uno pelea contra todos los demás. Sin marcar, todos los bots van a por ti.
 @export var free_for_all := true
+## Armas cuerpo a cuerpo en el suelo (los nodos de Pickups). Sin marcar, solo puños y
+## patadas. No cuenta con `armed`.
+@export var floor_weapons := true
 ## Con armas: tú llevas las del Player y cada bot, las de su tipo. Sin marcar, todos
-## tienen el inventario vacío y pelean a puños y patadas.
+## empiezan con el inventario vacío.
 @export var armed := false
 ## Con armas, orden en que se reparten los tipos de bot; se repite si hay más bots.
 @export var roster: Array[Catalog.Kind] = [Catalog.Kind.BRAWLER, Catalog.Kind.BATON, Catalog.Kind.GUNNER, Catalog.Kind.GUARD, Catalog.Kind.STAFF]
@@ -35,6 +52,11 @@ signal player_defeated
 @export_range(1.0, 30.0, 0.5, "suffix:s") var player_respawn_delay := 4.0
 ## Trauma que recuperas con cada bot caído cuando todos van a por ti.
 @export_range(0.0, 100.0, 1.0) var recovery_per_knockout := 20.0
+## Al caer, tu marcador (derribos − caídas) da puntos para mejorar atributos y habilidades.
+## Los bots mejoran sus atributos con la misma regla. Sin marcar, nadie mejora.
+@export var progression := true
+## Puntos con los que empiezas, para probar las mejoras.
+@export_range(0, 60) var test_points := 0
 
 @onready var player: CharacterBody3D = $Player
 @onready var _region: NavigationRegion3D = $Navigation
@@ -47,6 +69,12 @@ var brains: Array[Brain] = []
 ## Luchador -> rivales que ha derribado y veces que ha caído.
 var knockouts := {}
 var falls := {}
+## Puntos y mejoras de cada luchador.
+var progress := Progress.new()
+## Menú para gastarlos; sin `progression` no hay.
+var upgrades: UpgradePanel
+## Todavía no se le ha ofrecido el menú por esta caída.
+var _offer := false
 var player_wait := 0.0
 ## Quién está fuera de combate -> segundos para reaparecer.
 var _waiting := {}
@@ -56,10 +84,15 @@ var _bodies: Array[RID] = []
 ## Luchador -> [último que lo golpeó, cuándo].
 var _last_hits := {}
 var _clock := 0.0
+## Se recogen cosas del suelo y se pierden al caer.
+var scavenging := false
+## Luchador -> arma que llevaba antes de caer.
+var _held := {}
 
 
 func _enter_tree() -> void:
 	# Antes de que el jugador y los suministros se preparen con lo que traen.
+	scavenging = floor_weapons and not armed
 	if not armed:
 		$Player.starting_items = {}
 		for supplies in [$SuppliesStart, $SuppliesStorehouse, $SuppliesTerrace]:
@@ -67,14 +100,29 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	if not scavenging:
+		$Pickups.free()
 	_add_fighter(player)
 	for i in bot_count:
 		_add_bot(i)
 	player.player_camera.make_current()
+	if progression:
+		progress.gift(player, test_points)
+		upgrades = UpgradePanel.new()
+		upgrades.name = "Upgrades"
+		upgrades.setup(progress, player, $Instructions)
+		add_child(upgrades)
+	# Las líneas más largas crecen hacia la izquierda, sin salirse de la ventana.
+	$Instructions/Controls.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	if armed:
 		# Tras el título, las teclas que solo sirven con armas.
 		var controls: Label = $Instructions/Controls
 		controls.text = controls.text.insert(controls.text.find("\n"), "\n1–4 armas · 0 guardar · Tab inventario")
+	elif scavenging:
+		var controls: Label = $Instructions/Controls
+		controls.text += "\n\nArmas en el suelo: pasa por encima\n3–7 armas · 0 puños · rueda abajo cambia\nRueda arriba: escudo, otra arma, agarre doble o telequinesis"
+	if progression:
+		$Instructions/Controls.text += "\n\nAl caer, derribos − caídas = puntos para mejoras\nHabilidades: rueda arriba elige, F lanza"
 	_prepare_navigation()
 
 
@@ -126,10 +174,20 @@ func _add_fighter(body: CharacterBody3D) -> void:
 	fighters.append(body)
 	knockouts[body] = 0
 	falls[body] = 0
+	progress.add(body)
 	_bodies.append(body.get_rid())
 	body.vitality.state_changed.connect(_on_state_changed.bind(body))
 	body._melee.hit_landed.connect(func(target: Node3D, _result: int) -> void: _note_hit(target, body))
 	body._weapons.shot_landed.connect(_note_hit.bind(body))
+	# Un empujón no le quita la baja a quien lo venía golpeando.
+	body.abilities.shove.pushed.connect(func(other: CharacterBody3D) -> void:
+		if attacker_of(other, CREDIT_TIME) == null:
+			_note_hit(other, body))
+	# Lanzado contra otro, el golpe que se lleva ese otro es de quien lo lanzó.
+	body.struck_by.connect(func(other: CharacterBody3D) -> void:
+		var by := attacker_of(other, CREDIT_TIME)
+		if by and by != body:
+			_note_hit(body, by))
 
 
 func _add_bot(index: int) -> void:
@@ -181,7 +239,7 @@ func _prepare_bot(_bot: CharacterBody3D) -> void:
 
 
 func _make_brain() -> Brain:
-	return Brain.new()
+	return MeleeBrain.new() if scavenging else Brain.new()
 
 
 ## Nombre y color.
@@ -214,7 +272,7 @@ func _physics_process(delta: float) -> void:
 			_turns.erase(brain)
 	for body in fighters:
 		if body.global_position.y < VOID_HEIGHT and not _waiting.has(body):
-			_revive(body)
+			_leave_map(body)
 		# Solo el jugador usa telequinesis: lo que pase al soltarlo es cosa suya.
 		if body.is_lifted and body != player:
 			_note_hit(body, player)
@@ -223,38 +281,146 @@ func _physics_process(delta: float) -> void:
 		if not body.is_lifted:
 			_waiting[body] -= delta
 		if _waiting[body] <= 0.0:
+			_settle(body)
 			_revive(body)
+	if _offer and player_respawn_delay - float(_waiting.get(player, INF)) >= minf(UPGRADE_DELAY, player_respawn_delay * 0.5):
+		_offer = false
+		# Al final del paso: el menú pausa el juego, y no debe dejarlo a medias.
+		_offer_upgrades.call_deferred()
+	if scavenging:
+		_collect_pickups()
 	player_wait = maxf(0.0, _waiting.get(player, 0.0))
+
+
+## Se salió del mapa. Si otro lo echó, muere ahí y cuenta como cualquier caída, con su
+## espera; si se salió solo, reaparece sin que cuente.
+func _leave_map(body: CharacterBody3D) -> void:
+	var by := attacker_of(body, CREDIT_TIME)
+	if by and by != body:
+		body.take_damage(0.0, body.vitality.max_vitality)
+	else:
+		_revive(body)
 
 
 func _on_state_changed(state: int, body: CharacterBody3D) -> void:
 	if state == body.vitality.State.CONSCIOUS or _waiting.has(body):
 		return
 	_waiting[body] = player_respawn_delay if body == player else bot_respawn_delay
+	# Con muchas heridas despertaría en un momento y volvería a pelear antes de reaparecer.
+	body.vitality.is_out = true
 	falls[body] += 1
 	if body == player:
+		_offer = progression
 		player_defeated.emit()
 	else:
 		end_turn(brain_of(body))
 		if not free_for_all:
 			player.vitality.trauma = maxf(0.0, player.vitality.trauma - recovery_per_knockout)
+	if scavenging:
+		_drop_weapon.call_deferred(body)
 	# Un desmayo sin derribo (por ejemplo, de un disparo) también lo deja en el suelo.
 	_collapse.call_deferred(body)
 	# El golpe se anuncia después del daño: esperar a saber quién fue.
 	_credit.call_deferred(body)
 
 
+func _collect_pickups() -> void:
+	var pickups := get_tree().get_nodes_in_group(Pickup.GROUP)
+	for body in fighters:
+		if not body.vitality.is_conscious() or body.is_knocked_down:
+			continue
+		_held[body] = body.chosen_weapon()
+		for pickup: Pickup in pickups:
+			if pickup.in_reach(body) and pickup.give(body) and body == player:
+				picked_up.emit(pickup.data.name, pickup.data.color)
+
+
+## El arma que llevaba queda en el suelo un rato, con la munición que le sobraba.
+func _drop_weapon(body: CharacterBody3D) -> void:
+	var id: StringName = _held.get(body, &"unarmed")
+	if not FloorItems.ITEMS.has(id) or not body.inventory.has(id):
+		return
+	var rounds: int = body._weapons.ammo.get(id, 0)
+	if Guns.is_gun(id) and rounds <= 0:
+		return
+	var query := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP, body.global_position + Vector3.DOWN * 20.0, WORLD, _bodies)
+	var floor_hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if floor_hit.is_empty():
+		return
+	var pickup := Pickup.new()
+	pickup.item = String(id)
+	pickup.dropped_ammo = rounds
+	pickup.position = to_local(floor_hit.position)
+	add_child(pickup)
+	pickup.expires = DROP_TIME
+	body.inventory.remove(id)
+
+
+## Quien reaparece pierde lo que recogió.
+func _lose_items(body: CharacterBody3D) -> void:
+	for id in Strikes.WEAPONS:
+		body.inventory.remove(id)
+	body.inventory.remove(&"shield")
+
+
 func _note_hit(target: Node3D, by: CharacterBody3D) -> void:
-	if target != by and target in fighters:
+	# También se golpean cajas, y buscarlas en una lista de personajes es un error.
+	if target != by and target is CharacterBody3D and target in fighters:
 		_last_hits[target] = [by, _clock]
 
 
+## Quién lo tumbó no se olvida hasta que reaparece: su cuerpo aún puede tumbar a otro.
 func _credit(body: CharacterBody3D) -> void:
 	var by := attacker_of(body, CREDIT_TIME)
 	if by:
 		knockouts[by] += 1
-	_last_hits.erase(body)
+		# Su granada estalló cuando ya se le había ofrecido el menú: si le da algo, otra vez.
+		if by == player and _waiting.has(player) and progress.expected(player, score_of(player)) > progress.available(player):
+			_offer = progression
 	score_changed.emit()
+
+
+## Lo que vale su marcador para las mejoras: a cuántos derribó menos las veces que cayó.
+func score_of(body: CharacterBody3D) -> int:
+	return knockouts[body] - falls[body]
+
+
+## Cobra lo que vale su marcador. Aquí la baja de quien lo tumbó, y la suya si cayeron a la
+## vez, ya están contadas. Los bots lo gastan en el acto.
+func _settle(body: CharacterBody3D) -> void:
+	if not progression:
+		return
+	progress.settle(body, score_of(body))
+	var brain := brain_of(body)
+	if brain:
+		progress.buy_all(body, _bot_upgrades(brains.find(brain)))
+
+
+## En qué gastan los bots, del primero al último.
+func _upgrade_order() -> Array[StringName]:
+	return Progress.Catalog.BOT_MELEE
+
+
+## Los bots se reparten por cuál empiezan; cada uno, siempre por la misma.
+func _bot_upgrades(index: int) -> Array[StringName]:
+	var order := _upgrade_order()
+	var first := posmod(index, order.size())
+	return order.slice(first) + order.slice(0, first)
+
+
+## Abre el menú si le alcanza para algo.
+func _offer_upgrades() -> void:
+	if get_tree().paused:
+		_offer = true
+		return
+	_settle(player)
+	if _can_upgrade() and progress.can_buy_any(player, Progress.Catalog.ALL):
+		upgrades.open(score_of(player) + falls[player], falls[player])
+
+
+## Sigue en el suelo y hay alguien al teclado que pueda elegir.
+func _can_upgrade() -> bool:
+	return _waiting.has(player) and player.movement_input.uses_device_input
 
 
 ## Luchadores del primero al último: más derribos y, a igualdad, menos caídas.
@@ -277,6 +443,15 @@ func _collapse(body: CharacterBody3D) -> void:
 func _revive(body: CharacterBody3D) -> void:
 	_waiting.erase(body)
 	_last_hits.erase(body)
+	# Antes de reaparecer: respawn vuelve a sacar el arma que todavía tenga.
+	if scavenging:
+		_lose_items(body)
+	if body == player:
+		_offer = false
+	if progression:
+		# Entero antes de cambiarle los máximos: ni despierta a medias ni muere al bajarlos.
+		body.vitality.revive()
+		progress.apply(body)
 	var place: Vector3 = $PlayerSpawn.global_position if body == player and not free_for_all else _free_spawn(body)
 	body.respawn(place, _yaw_to_center(place))
 	var brain := brain_of(body)
@@ -329,6 +504,8 @@ func rivals_of(body: CharacterBody3D) -> Array[CharacterBody3D]:
 func nearest_rival(body: CharacterBody3D) -> CharacterBody3D:
 	var nearest: CharacterBody3D
 	for other in rivals_of(body):
+		if other.is_hidden_from(body):
+			continue
 		if nearest == null or body.global_position.distance_squared_to(other.global_position) < body.global_position.distance_squared_to(nearest.global_position):
 			nearest = other
 	return nearest
@@ -387,9 +564,11 @@ func clear_shot(shooter: CharacterBody3D, target: CharacterBody3D, point: Vector
 
 
 func someone_ahead(body: CharacterBody3D, direction: Vector3) -> bool:
+	# Lo que necesita de más para frenar con el sprint mejorado.
+	var room: float = 2.4 + (pow(body.sprint_speed(), 2.0) - pow(body.speed_run, 2.0)) / 12.0
 	for other in fighters:
 		var gap := other.global_position - body.global_position
-		if other != body and gap.length() < 2.4 and gap.normalized().dot(direction) > 0.5:
+		if other != body and gap.length() < room and gap.normalized().dot(direction) > 0.5:
 			return true
 	return false
 

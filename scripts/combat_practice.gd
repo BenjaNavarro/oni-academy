@@ -38,6 +38,9 @@ class PartnerInput extends MovementInput:
 			_held_attack = &""
 
 
+## El rival se cubre tras golpear hasta que falta este tiempo para su siguiente ataque.
+const GUARD_UNTIL := 0.45
+
 @onready var _player = $"../Player"
 var mode := Mode.OFF
 var partner
@@ -49,6 +52,9 @@ var _timer := 0.0
 var _trajectory := ""
 var _feedback := Label.new()
 var _feedback_left := 0.0
+var _deflect := ""
+## Ataques del rival contra una guardia alta, para mezclar los que se pueden desviar.
+var _against_guard := 0
 
 
 func _ready() -> void:
@@ -64,6 +70,7 @@ func _ready() -> void:
 	_player._melee.strike_started.connect(_show_direction)
 	_player._melee.feinted.connect(_show_feint)
 	_player._melee.hit_landed.connect(_report)
+	_player._melee.deflected.connect(_show_deflect)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -72,6 +79,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			_advance = true
 		elif mode != Mode.OFF and (event.physical_keycode == KEY_Y or event.keycode == KEY_Y):
 			set_rival_shield(not rival_shield)
+		elif event.physical_keycode == KEY_U or event.keycode == KEY_U:
+			set_fluid(not _player.fluid_combat)
+
+
+## U: compara el combate enlazado con las reglas anteriores, para los dos.
+func set_fluid(value: bool) -> void:
+	_player.fluid_combat = value
+	if partner:
+		partner.fluid_combat = value
+	_feedback.text = "Combate enlazado" if value else "Combate anterior"
+	_feedback_left = 1.6
+	if mode == Mode.OFF:
+		get_tree().create_timer(1.6).timeout.connect(_clear_hint)
 
 
 func set_rival_shield(value: bool) -> void:
@@ -100,7 +120,8 @@ func _physics_process(delta: float) -> void:
 	_feedback_left -= delta
 	if _feedback_left <= 0.0:
 		_feedback.text = TITLES[mode] + "    ·    T  " + ["", "Guardia", "Duelo", "Salir"][mode] \
-			+ "    ·    Y  " + ("Quitar escudo" if rival_shield else "Rival con escudo")
+			+ "    ·    Y  " + ("Quitar escudo" if rival_shield else "Rival con escudo") \
+			+ "    ·    U  " + ("Combate anterior" if _player.fluid_combat else "Combate enlazado")
 	_input_source.move = Vector2.ZERO
 	if not partner._melee.strike.is_busy():
 		_input_source.release_attack()
@@ -124,7 +145,8 @@ func _physics_process(delta: float) -> void:
 		_timer = 0.9
 		return
 	_timer -= delta
-	_input_source.defend(_timer > 0.85 and not partner._melee.is_busy)
+	var fluid: bool = _player.fluid_combat
+	_input_source.defend(_timer > (GUARD_UNTIL if fluid else 0.85) and not partner._melee.is_busy)
 	if partner._melee.is_busy:
 		return
 	if distance > 1.49 or (distance > 1.27 and _timer > 0.0):
@@ -132,11 +154,15 @@ func _physics_process(delta: float) -> void:
 	elif _timer <= 0.0:
 		var lateral: float = toward.dot(partner.global_basis.x.normalized())
 		var high_guard: bool = _player._melee.guard.active and not _player._melee.guard.low
+		if high_guard and fluid and _player.click_deflect:
+			# Siempre por abajo no dejaría probar el desvío con clic: uno de cada tres.
+			_against_guard += 1
+			high_guard = _against_guard % 3 == 0
 		var kick := distance > 1.27 or high_guard
 		# Con escudo, de cerca intenta abrir la guardia empujando.
 		if partner.has_shield() and _player._melee.guard.active and distance <= 1.27:
 			_input_source.attack(&"function", Vector2.ZERO)
-			_timer = 1.6
+			_timer = 0.95 if fluid else 1.6
 			return
 		var direction := Vector2.ZERO
 		if absf(lateral) > 0.25:
@@ -144,7 +170,10 @@ func _physics_process(delta: float) -> void:
 		if high_guard:
 			direction.y = -1.0
 		_input_source.attack(&"kick" if kick else &"attack", direction)
-		_timer = 1.85 if kick else 1.45
+		if fluid:
+			_timer = 1.0 if kick else 0.8
+		else:
+			_timer = 1.85 if kick else 1.45
 
 
 func _next_mode() -> void:
@@ -200,6 +229,7 @@ func _spawn() -> bool:
 	partner.add_child(_input_source)
 	partner.movement_input = _input_source
 	add_child(partner)
+	partner.fluid_combat = _player.fluid_combat
 	partner.set_process_input(false)
 	partner.get_node("BhopDebugger").set_process_input(false)
 	_player.player_camera.make_current()
@@ -225,6 +255,14 @@ func _show_feint() -> void:
 		_feedback_left = 0.8
 
 
+func _show_deflect(clicked: bool) -> void:
+	if mode == Mode.OFF:
+		return
+	_deflect = "Desvío con clic" if clicked else "Desvío con guardia"
+	_feedback.text = "%s    ·    %s" % [TITLES[mode], _deflect]
+	_feedback_left = 0.8
+
+
 func _report(target: Node3D, result: int) -> void:
 	if target != partner:
 		return
@@ -235,5 +273,8 @@ func _report(target: Node3D, result: int) -> void:
 		outcome += " arrollado"
 	if partner.is_knocked_down:
 		outcome = "Derribo"
+	if _player._melee.strike.riposte and _deflect != "":
+		outcome = "%s    ·    Réplica: %s" % [_deflect, outcome.to_lower()]
+		_deflect = ""
 	_feedback.text = "%s    ·    %s    ·    %s" % [TITLES[mode], _trajectory, outcome]
 	_feedback_left = 0.8

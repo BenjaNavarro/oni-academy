@@ -37,7 +37,7 @@ const STRIKE_REACH := {
 	Strikes.Kind.STAFF: 2.1, Strikes.Kind.BASH: 1.3,
 }
 ## Lo más lejos que golpea cada arma. Con lo demás en la mano quedan las patadas.
-const WEAPON_REACH := {&"baton": 1.62, &"staff": 2.1}
+const WEAPON_REACH := {&"knife": 1.26, &"baton": 1.62, &"katana": 1.8, &"staff": 2.1, &"hammer": 1.8}
 
 ## `attackers`: cuántos golpean a la vez; el resto espera alrededor.
 ## `pause`: descanso entre ataques (s). `combo`: golpes seguidos como máximo.

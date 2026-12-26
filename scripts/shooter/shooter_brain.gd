@@ -1,9 +1,8 @@
-extends "res://scripts/bots/bot_brain.gd"
+extends "res://scripts/bots/scavenger_brain.gd"
 ## Bot de la arena de armas: parte con pistola, va a por lo que le falta, elige arma
 ## según la distancia y dispara como corresponde a cada una.
 
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
-const Pickup = preload("res://scripts/shooter/shooter_pickup.gd")
 
 ## Distancia (m) que intenta mantener con cada arma.
 const RANGES := {
@@ -12,11 +11,7 @@ const RANGES := {
 }
 ## Más cerca, el cohete le estallaría encima.
 const ROCKET_MIN := 4.5
-## Peleando, se desvía a por algo que tenga así de cerca (m).
-const GRAB_RANGE := 7.0
 
-var _wanted: Pickup
-var _think_left := 0.0
 var _burst_left := 0.0
 var _grenade_left := 3.0
 ## Distancias (m) entre las que un bot tira granadas.
@@ -29,7 +24,6 @@ func is_gunner() -> bool:
 
 func reset() -> void:
 	super()
-	_wanted = null
 	_burst_left = 0.0
 
 
@@ -38,17 +32,12 @@ func _physics_process(delta: float) -> void:
 		_burst_left -= delta
 		if _burst_left <= 0.0:
 			input.set_held(&"attack", false)
-	_think_left -= delta
-	if _think_left <= 0.0:
-		_think_left = 0.4
-		_choose_weapon()
-		_wanted = _best_pickup(INF if state != State.FIGHT else GRAB_RANGE)
 	super(delta)
 
 
 func _choose_weapon() -> void:
 	var gun = body._weapons
-	if not body.vitality.is_conscious() or gun.switching or body._melee.strike.is_busy():
+	if not body.vitality.is_conscious() or body.is_dazed or gun.switching or body._melee.strike.is_busy():
 		return
 	var distance := body.global_position.distance_to(target.global_position) if is_instance_valid(target) else 10.0
 	var best: StringName = &"pistol"
@@ -70,40 +59,6 @@ func _choose_weapon() -> void:
 		gun.select(best, true)
 
 
-func _best_pickup(within: float) -> Pickup:
-	var best: Pickup
-	var best_score := 0.0
-	for pickup: Pickup in body.get_tree().get_nodes_in_group(Pickup.GROUP):
-		if not pickup.is_available():
-			continue
-		var distance := body.global_position.distance_to(pickup.global_position)
-		if distance > within:
-			continue
-		var score := pickup.worth(body) / (distance + 6.0)
-		if score > best_score:
-			best = pickup
-			best_score = score
-	return best
-
-
-func _has_goal() -> bool:
-	return is_instance_valid(_wanted) and _wanted.is_available() and _wanted.worth(body) > 0.0
-
-
-func _patrol(delta: float) -> void:
-	if not _has_goal():
-		super(delta)
-		return
-	_level_view(delta)
-	if _stare(delta):
-		return
-	_wait_left = 0.0
-	_go_to(_wanted.global_position, true, delta)
-	if _stuck_count > 5:
-		_wanted = null
-		_stuck_count = 0
-
-
 func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 	var gun = body._weapons
 	var strike: Strike = body._melee.strike
@@ -118,7 +73,7 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		_go_to(_wanted.global_position if _has_goal() else _last_seen, true, delta)
 		return
 	input.set_held(&"sprint", false)
-	if distance < 1.5 and _pause_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
+	if distance < 1.5 and _pause_left <= 0.0 and body._melee.stagger_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
 		input.set_held(&"block-aim", false)
 		input.set_held(&"attack", false)
 		_begin_strike(&"kick", Vector2.ZERO)

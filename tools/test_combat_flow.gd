@@ -190,9 +190,11 @@ func _defense() -> void:
 	await frames(7)
 	mouse(false)
 	mouse(true)
-	await frames(24)
+	await frames(8)
+	check(moves.size() == 1 and player._melee.strike.blocked, "El bloqueo retrasa el siguiente golpe")
+	await frames(16)
 	mouse(false)
-	check(moves.size() == 1 and player._melee.strike.blocked, "El bloqueo impide cortar la recuperación")
+	check(moves.size() == 2, "Y después el intercambio sigue")
 	fixture()
 	other = _dummy(Vector3(0, 0, -1.15))
 	await frames(10)
@@ -445,6 +447,8 @@ func _practice() -> void:
 		return
 	check(root.get_camera_3d() == player.player_camera, "El rival no se queda con la cámara")
 	_click()
+	_button(MOUSE_BUTTON_RIGHT, true)
+	_button(MOUSE_BUTTON_RIGHT, false)
 	await frames(14)
 	check("Amague" in practice._feedback.text and practice.partner.vitality.trauma == 0.0, "La práctica distingue el amague del impacto")
 	mouse(true)
@@ -452,12 +456,31 @@ func _practice() -> void:
 	mouse(false)
 	check("Recto" in practice._feedback.text and "Impacto" in practice._feedback.text, "La práctica informa la trayectoria y el resultado")
 	check(practice.partner.vitality.trauma > 0, "Se puede golpear sin moverse")
+	tap(KEY_U)
+	check(not player.fluid_combat and not practice.partner.fluid_combat and not player._melee.fluid, "U vuelve a las reglas anteriores para los dos")
+	tap(KEY_U)
+	check(player.fluid_combat and practice.partner._melee.guard.fluid, "Y otra U al combate enlazado")
 	tap(KEY_T)
 	await frames(26)
 	check(practice.partner._melee.guard.active, "La segunda T activa su guardia")
 	tap(KEY_T)
 	await frames(110)
 	check(player.vitality.trauma > 0.0, "El rival contraataca en duelo")
+	# Contra una guardia alta mezcla golpes a la altura del clic, y el desvío se anuncia.
+	_button(MOUSE_BUTTON_RIGHT, true)
+	var lows := []
+	practice.partner._melee.strike_started.connect(func(_kind: int, _cut: int) -> void:
+		lows.append(bool(practice.partner._melee.strike.tech.low_attack)))
+	for i in 420:
+		player.vitality.trauma = 0.0
+		player.stamina = 100.0
+		player.posture.current = 100.0
+		player.balance.current = 100.0
+		await frames(1)
+	check(true in lows and lows.count(false) >= lows.count(true), "El rival no ataca siempre por abajo (%s)" % [lows])
+	_button(MOUSE_BUTTON_RIGHT, false)
+	practice._show_deflect(true)
+	check("Desvío con clic" in practice._feedback.text, "La práctica dice con qué se desvió")
 	tap(KEY_T)
 	await frames(3)
 	check(practice.partner == null and get_nodes_in_group(&"characters").size() == 1, "La cuarta T retira al rival")

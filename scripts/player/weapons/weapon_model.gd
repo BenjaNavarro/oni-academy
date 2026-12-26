@@ -3,6 +3,7 @@ extends Node3D
 
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const STEEL := Color("39495c")
+const BLADE := Color("c9d4de")
 const DARK := Color("182332")
 const BRASS := Color("e4a34c")
 const WOOD := Color("955032")
@@ -32,6 +33,12 @@ func build(weapon: StringName) -> void:
 			_rail()
 		&"baton", &"staff":
 			_rod(weapon == &"staff")
+		&"knife":
+			_blade(weapon, 0.075, 0.034, 0.0)
+		&"katana":
+			_blade(weapon, 0.17, 0.032, 0.05)
+		&"hammer":
+			_hammer()
 
 
 func _part(mesh: PrimitiveMesh, color: Color, at: Vector3, angle := 0.0) -> void:
@@ -39,7 +46,7 @@ func _part(mesh: PrimitiveMesh, color: Color, at: Vector3, angle := 0.0) -> void
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = color
 		mat.roughness = 0.48
-		if color in [BRASS, STEEL, DARK]:
+		if color in [BRASS, STEEL, DARK, BLADE]:
 			mat.metallic = 0.45
 		if color == MINT:
 			mat.emission_enabled = true
@@ -160,6 +167,51 @@ func _rail() -> void:
 	_tube(0.036, 0.04, BRASS, 0.165, -0.21)
 	_box(Vector3(0.048, 0.06, 0.08), DARK, 0.01, -SUPPORT)
 	muzzle = Vector3(0, BORE, -0.89)
+
+
+## Distancia de la empuñadura a la punta: la misma que usa la zona de daño.
+func _reach(weapon: StringName) -> float:
+	var kind: int = Catalog.WEAPONS[weapon].kind
+	return float(Catalog.technique(kind, Catalog.Cut.LEFT, false, false, null, weapon).reach)
+
+
+## Hoja con el filo hacia abajo. `pommel`: largo del mango por detrás de la mano.
+## `curve`: cuánto sube la punta, repartido en tramos.
+func _blade(weapon: StringName, pommel: float, width: float, curve: float) -> void:
+	var tip := _reach(weapon)
+	rod_length = tip
+	var guard := 0.075
+	_tube(0.018, pommel + guard, WRAP, 0, (pommel - guard) * 0.5)
+	_tube(0.022, 0.02, BRASS, 0, pommel)
+	_tube(0.045 if curve > 0.0 else 0.032, 0.014, BRASS, 0, -guard)
+	var pieces := 5
+	var length := (tip - guard) / pieces
+	var before := 0.0
+	for i in pieces:
+		var after := curve * pow(float(i + 1) / pieces, 2.0)
+		var tall := width * (0.55 if i == pieces - 1 else 1.0)
+		var at := -guard - length * (i + 0.5)
+		var angle := atan2(after - before, length)
+		_box(Vector3(0.011, tall, length + 0.006), BLADE, (before + after) * 0.5, at, angle)
+		_box(Vector3(0.013, 0.005, length + 0.004), MINT, (before + after) * 0.5 + tall * 0.5, at, angle)
+		before = after
+
+
+## Mazo de madera a dos manos, con la cabeza cruzada en la punta.
+func _hammer() -> void:
+	var tip := _reach(&"hammer")
+	rod_length = tip
+	var heel := 0.16
+	_tube(0.024, heel + tip - 0.1, WOOD, 0, (heel - tip + 0.1) * 0.5)
+	for grip in [0.0, -SUPPORT]:
+		_tube(0.029, 0.19, WRAP, 0, grip)
+	_tube(0.033, 0.03, BRASS, 0, heel)
+	var head := -tip + 0.09
+	_box(Vector3(0.15, 0.34, 0.18), WOOD, 0, head)
+	for y in [-0.15, 0.15]:
+		_box(Vector3(0.17, 0.05, 0.2), STEEL, y, head)
+	for y in [-0.105, 0.105]:
+		_box(Vector3(0.16, 0.012, 0.19), MINT, y, head)
 
 
 func _rod(long: bool) -> void:

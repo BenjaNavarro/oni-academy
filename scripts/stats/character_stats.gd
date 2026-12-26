@@ -90,9 +90,46 @@ func melee_speed_multiplier() -> float:
 	return 1.0 + 0.16 * efficiency(&"agilidad") + 0.20 * efficiency(&"cuerpo_a_cuerpo") + 0.06 * efficiency(&"fuerza")
 
 
+## Daño y empuje de los golpes propios.
+func melee_power_multiplier() -> float:
+	return 1.0 + Catalog.MELEE_POWER_BONUS * efficiency(&"fuerza")
+
+
+## Divide la carga de un arma cuerpo a cuerpo (ver melee_catalog.gd).
+func weapon_load_relief() -> float:
+	return 1.0 + Catalog.WEAPON_LOAD_RELIEF * efficiency(&"fuerza")
+
+
+## Factor sobre el costo de cualquier acción, aparte del dominio de cada una.
+func stamina_cost_factor() -> float:
+	return 1.0 - Catalog.STAMINA_COST_REDUCTION * efficiency(&"resistencia")
+
+
+func sprint_speed_multiplier() -> float:
+	return 1.0 + Catalog.SPRINT_SPEED_BONUS * efficiency(&"atleticismo")
+
+
+## Aceleración y giro en el suelo.
+func traction_multiplier() -> float:
+	return 1.0 + Catalog.TRACTION_BONUS * efficiency(&"agilidad")
+
+
+## Factor sobre la espera que sigue a una esquiva.
+func dodge_recovery_factor() -> float:
+	return 1.0 - Catalog.DODGE_RECOVERY_REDUCTION * efficiency(&"agilidad")
+
+
 ## Factor sobre las consecuencias de una caída.
 func fall_damage_factor() -> float:
 	return 1.0 - Catalog.FALL_DAMAGE_REDUCTION * efficiency(&"acrobacias")
+
+
+## Fija el nivel de un atributo, sin experiencia de por medio (mejoras de las arenas).
+func set_level(id: StringName, value: float) -> void:
+	if not _attributes.has(id) or is_equal_approx(_attributes[id].level, maxf(value, 0.0)):
+		return
+	_attributes[id].start_at(value)
+	changed.emit()
 
 
 ## Entrena un atributo. `learning_multiplier` agrupa bonificaciones externas
