@@ -4,6 +4,7 @@ extends SceneTree
 
 const MainMenu = preload("res://scripts/main_menu.gd")
 const Pause = preload("res://scripts/pause_controller.gd")
+const Rules = preload("res://scripts/arena/arena_rules.gd")
 
 var failures := 0
 var checks := 0
@@ -15,6 +16,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	seed(11)
+	# Sin leer ni pisar la arena que tenga configurada quien juega.
+	Rules.path = "user://arena_menu_test.cfg"
 	# En headless la ventana mide 64 × 64 y los botones quedarían fuera.
 	root.size = Vector2i(1152, 648)
 	# Si un paso falla y el resto no puede seguir, terminar igualmente.
@@ -24,7 +27,7 @@ func _run() -> void:
 	var main: String = ProjectSettings.get_setting("application/run/main_scene")
 	check(main == Pause.MAIN_MENU, "El juego arranca en el menú")
 	for map in MainMenu.MAPS:
-		check(ResourceLoader.exists(map.scene), "Existe el mapa %s" % map.name)
+		check(not map.has("scene") or ResourceLoader.exists(map.scene), "Existe el mapa %s" % map.name)
 	change_scene_to_file(main)
 	check(await until(in_menu, 2.0), "Se abre el menú")
 	check(current_scene.map_buttons[0].has_focus(), "El teclado empieza en el primer mapa")
@@ -39,7 +42,39 @@ func _run() -> void:
 	await frames(2)
 	check(current_scene.map_buttons[1].has_focus(), "Las flechas cambian de mapa")
 	tap(KEY_ENTER)
-	check(await arrives(MainMenu.MAPS[1].scene), "Enter abre la arena")
+	await frames(2)
+	var setup = current_scene.setup
+	check(setup.is_visible_in_tree() and setup.play_button.has_focus(), "Enter abre la configuración de la arena")
+	tap(KEY_ESCAPE)
+	await frames(2)
+	check(not setup.visible and current_scene.map_buttons[1].is_visible_in_tree(), "Escape vuelve a los mapas")
+	await click(current_scene.map_buttons[1])
+	await frames(2)
+	for row in setup.rows.values() + [setup.play_button, setup.back_button]:
+		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(row.get_global_rect()), "%s cabe en la ventana" % row.name)
+	# Con el ratón: la fila avanza, y su flecha izquierda o el botón derecho retroceden.
+	await click(setup.rows[&"bots"])
+	check(Rules.current.bots == 6, "Un clic pasa al siguiente valor")
+	await click(setup.rows[&"bots"], MOUSE_BUTTON_RIGHT)
+	check(Rules.current.bots == 5, "El clic derecho, al anterior")
+	await click(setup.rows[&"bots"], MOUSE_BUTTON_LEFT, Vector2(237, 18))
+	check(Rules.current.bots == 4, "La flecha izquierda, también")
+	# Con el teclado.
+	setup.rows[&"bots"].grab_focus()
+	tap(KEY_LEFT)
+	await frames(1)
+	check(Rules.current.bots == 3, "Flecha izquierda, uno menos")
+	tap(KEY_RIGHT)
+	await frames(1)
+	check(Rules.current.bots == 4 and setup.rows[&"bots"].has_focus(), "Flecha derecha, uno más, sin cambiar de fila")
+	tap(KEY_UP)
+	await frames(1)
+	check(setup.rows[&"realistic"].has_focus(), "Arriba cambia de fila")
+	await click(setup.rows[setup.PRESET])
+	check(Rules.preset() == 1 and Rules.current.bots == 4, "La combinación cambia las reglas y respeta los bots")
+	await click(setup.play_button)
+	check(await arrives(Rules.SCENES[Rules.Place.TOWER]), "Jugar abre el mapa elegido")
+	check(current_scene.brains.size() == 4 and current_scene.has_guns, "Con lo que se eligió")
 	await bots_move()
 	# Continuar no sale del mapa.
 	var arena := current_scene
@@ -51,7 +86,11 @@ func _run() -> void:
 
 	# Otra vez la arena: la malla del mapa anterior no debe estorbar.
 	await click(current_scene.map_buttons[1])
-	check(await arrives(MainMenu.MAPS[1].scene), "La arena se puede volver a abrir")
+	await frames(2)
+	check(Rules.current.bots == 4, "Recuerda lo elegido")
+	await click(current_scene.setup.rows[&"place"])
+	await click(current_scene.setup.play_button)
+	check(await arrives(Rules.SCENES[Rules.Place.PATIO]), "La arena se puede volver a abrir en otro mapa")
 	await bots_move()
 	await back_to_menu()
 
@@ -63,6 +102,7 @@ func _run() -> void:
 	await back_to_menu()
 	check(Engine.time_scale == 1.0, "Al volver, el juego va a su velocidad")
 	current_scene.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Rules.path))
 	await process_frame
 	print("Menú. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)
@@ -122,14 +162,14 @@ func back_to_menu() -> void:
 
 
 ## Un clic de verdad en el centro del botón: también falla si algo lo tapa.
-func click(button: Button) -> void:
+func click(button: Button, which := MOUSE_BUTTON_LEFT, at := Vector2(-1, -1)) -> void:
 	# Los contenedores colocan los botones al final del cuadro.
 	await frames(2)
 	for down in [true, false]:
 		var event := InputEventMouseButton.new()
-		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_index = which
 		event.pressed = down
-		event.position = button.get_global_rect().get_center()
+		event.position = button.get_global_rect().get_center() if at.x < 0.0 else button.get_global_rect().position + at
 		event.global_position = event.position
 		root.push_input(event)
 

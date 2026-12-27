@@ -54,7 +54,7 @@ func advance(delta: float, body: Node3D, rig: Skeleton3D) -> void:
 	weight = move_toward(weight, 1.0 if lean.active else 0.0, delta / BLEND_TIME)
 	var blend := smoothstep(0.0, 1.0, weight)
 	if gear:
-		# La vara cruzada chocaría con la pared antes que el hombro.
+		# El arma larga cruzada chocaría con la pared antes que el hombro.
 		gear.staff_upright = blend * smoothstep(0.2, 0.7, absf(_toward.dot(body.global_basis.x.normalized())))
 	if lean.active:
 		var target := _contact_angle(body, rig)

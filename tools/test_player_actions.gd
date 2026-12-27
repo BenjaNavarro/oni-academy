@@ -40,11 +40,17 @@ func fixture(position := Vector3(0, 0.01, 0)) -> Node3D:
 	p.get_node("CollisionShape3D").shape = p.get_node("CollisionShape3D").shape.duplicate()
 	p.scale = Vector3.ONE
 	p.position = position
+	# Los tiempos de cornisa que se miden aquí son los del personaje sin frenar por carga.
+	if not baseline:
+		p.equipped_climb_time = 1.0
+		p.climb_time_per_kg = 0.0
 	var bot := ModuleTests.BotInput.new()
 	p.movement_input = bot
 	p.add_child(bot)
 	world.add_child(p)
 	root.add_child(world)
+	if not baseline:
+		p.abilities.set_rank(&"acrobatics", 3)
 	return world
 
 func sample(scenario: String, frame: int, p: CharacterBody3D) -> void:

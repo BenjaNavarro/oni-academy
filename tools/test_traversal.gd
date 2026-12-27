@@ -8,7 +8,19 @@ func map_player(at: Vector3, yaw: float) -> void:
 	player = stage.get_node("Player")
 	player.position = at
 	player.rotation.y = yaw
+	_unloaded_climbs()
 	root.add_child(stage)
+
+
+func fixture(pos := Vector3.ZERO) -> void:
+	super(pos)
+	_unloaded_climbs()
+
+
+## Los tiempos de trepado que se miden aquí son los del personaje sin frenar por carga.
+func _unloaded_climbs() -> void:
+	player.equipped_climb_time = 1.0
+	player.climb_time_per_kg = 0.0
 
 func _run() -> void:
 	for cross_over in [false, true]:

@@ -3,7 +3,6 @@ extends "res://scripts/bots/scavenger_brain.gd"
 ## arma mejor que la suya y pelea a la distancia de la que lleva en la mano.
 
 const FloorItems = preload("res://scripts/shooter/shooter_catalog.gd")
-const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
 const OffHand = preload("res://scripts/player/off_hand.gd")
 ## Lo que suma a un arma de una mano llevar también un escudo.
 const SHIELD_BONUS := 3.0
@@ -37,9 +36,19 @@ func _fight_with(weapon: StringName) -> void:
 
 
 func _choose_weapon() -> void:
-	var hands = body._weapons
-	if hands.switching or body._melee.is_busy or not body._hands_free():
+	if not _can_switch():
 		return
+	_wield(_best_blade())
+
+
+## Ni a medio golpe ni a medio poder se cambia de arma.
+func _can_switch() -> bool:
+	return not (body._weapons.switching or body._melee.is_busy or powers.casting or _leap_time >= 0.0 or _clinch != &"") \
+		and body._hands_free()
+
+
+## Su mejor arma de mano, o los puños.
+func _best_blade() -> StringName:
 	var armed_with_shield: bool = body.inventory.has(&"shield")
 	var best: StringName = &"unarmed"
 	var best_value := 0.0
@@ -54,14 +63,20 @@ func _choose_weapon() -> void:
 		if value > best_value:
 			best = id
 			best_value = value
+	return best
+
+
+## La saca y elige con qué acompañarla en la otra mano.
+func _wield(best: StringName) -> void:
+	var hands = body._weapons
 	if best != hands.equipped:
 		body._make_room_for(best)
 		hands.select(best, true)
 	if best != kind.weapon:
 		_fight_with(best)
-	if armed_with_shield and not body.has_shield() and not OffHand.two_handed(best):
+	if body.inventory.has(&"shield") and not body.has_shield() and not OffHand.two_handed(best):
 		body.toggle_shield()
-	elif body._off_hand.hand_free and body._off_hand.available(OffHand.GRIP, best, body.inventory):
+	elif body._off_hand.item == OffHand.FREE and body._off_hand.available(OffHand.GRIP, best, body.inventory):
 		body._off_hand.choose(OffHand.GRIP)
 
 
@@ -78,6 +93,11 @@ func _fight(delta: float) -> void:
 
 
 func _should_fetch() -> bool:
+	return _fetches()
+
+
+## Hay algo mejor más cerca que el rival.
+func _fetches() -> bool:
 	if not _has_goal() or not is_instance_valid(target) or not target.vitality.is_conscious() \
 			or body._melee.strike.is_busy() or _strike_action != &"":
 		return false

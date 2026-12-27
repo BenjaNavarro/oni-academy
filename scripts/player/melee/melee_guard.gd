@@ -1,24 +1,27 @@
 extends RefCounted
-## Guardia de un personaje: bloqueo mantenido y desvío (parry) al pulsarlo.
+## Guardia de un personaje: bloqueo mantenido, parry al pulsarlo justo a tiempo y desvío al
+## atacar mientras bloquea (la mecánica de Movie Duels 2).
 ## Con escudo cubre más arco y también los golpes desde arriba agachado, a cambio
 ## de una ventana de desvío más corta.
 ## Sin escena: el controlador le pasa las direcciones.
 
 enum Result { HIT, BLOCKED, PARRIED }
 
-## Tras pulsar la guardia, un golpe que llega en este tiempo se desvía.
+## Tras pulsar la guardia, un golpe que llega en este tiempo es un parry.
 const PARRY_WINDOW := 0.20
-## Evita encadenar pulsaciones para tener un desvío permanente.
+## Evita encadenar pulsaciones para tener un parry permanente.
 const PARRY_LOCKOUT := 0.60
 ## Cobertura frontal de la guardia, medida desde la dirección de la mirada.
 const ARC_COS := -0.17
 const SHIELD_ARC_COS := -0.42
 const SHIELD_PARRY_WINDOW := 0.16
-## El desvío con clic pide mirar al atacante: cubre 60° a cada lado.
+## El desvío pide mirar al atacante: cubre 60° a cada lado.
 const CLICK_ARC_COS := 0.5
+## Lo que llega desde más de 120° de la mirada es por la espalda.
+const BACK_COS := -0.5
 
-## Un toque basta para desviar: la ventana sigue abierta al soltar el botón, y un
-## desvío logrado permite intentar el siguiente enseguida.
+## Un toque basta para el parry: la ventana sigue abierta al soltar el botón, y un
+## parry logrado permite intentar el siguiente enseguida.
 var fluid := true
 ## El botón de guardia está pulsado.
 var held := false
@@ -29,15 +32,16 @@ var shield := false
 var active := false
 var parry_left := 0.0
 var lockout_left := 0.0
-## Desvío con clic: atacar desde la guardia desvía lo que llegue en este tiempo. La espera
-## tras fallar es aparte: levantar la guardia no gasta el intento del clic.
+## Desvío: atacar mientras se bloquea desvía lo que llegue en este tiempo. La espera tras
+## fallar es aparte: levantar la guardia no gasta el intento del desvío.
 var click_window := 0.15
 var click_left := 0.0
 var click_lockout := 0.0
-## El último desvío fue con el clic.
+## El último golpe parado así fue un desvío (con el clic de ataque), no un parry.
 var clicked := false
-## Destello del último desvío (1 → 0), para la pose.
+## Destello del último parry y del último desvío (1 → 0), para la pose.
 var parry_flash := 0.0
+var deflect_flash := 0.0
 
 
 func press(can_parry: bool) -> void:
@@ -55,7 +59,7 @@ func release() -> void:
 	parry_left = 0.0
 
 
-## Se atacó con la guardia puesta. La ventana sigue abierta aunque el golpe ya haya salido.
+## Se atacó mientras se bloqueaba: abre la ventana del desvío.
 func open_click() -> void:
 	if click_lockout <= 0.0:
 		click_left = click_window
@@ -77,6 +81,11 @@ func tick(delta: float, allowed: bool) -> void:
 	click_left = maxf(0.0, click_left - delta)
 	click_lockout = maxf(0.0, click_lockout - delta)
 	parry_flash = maxf(0.0, parry_flash - delta * 4.0)
+	deflect_flash = maxf(0.0, deflect_flash - delta * 3.0)
+
+
+static func is_behind(facing: Vector3, toward_attacker: Vector3) -> bool:
+	return facing.dot(toward_attacker) <= BACK_COS
 
 
 ## `facing` y `toward_attacker` son horizontales y normalizados.
@@ -87,18 +96,19 @@ func covers(facing: Vector3, toward_attacker: Vector3) -> bool:
 func resolve(facing: Vector3, toward_attacker: Vector3, low_attack := false, overhead := false) -> int:
 	if (low_attack and not low) or (overhead and low and not shield):
 		return Result.HIT
-	clicked = click_left > 0.0 and facing.dot(toward_attacker) >= CLICK_ARC_COS
-	if clicked:
-		click_left = 0.0
-		click_lockout = 0.0
-		parry_flash = 1.0
-		return Result.PARRIED
-	if not active or not covers(facing, toward_attacker):
-		return Result.HIT
-	if parry_left > 0.0:
+	clicked = false
+	var guarding := active and covers(facing, toward_attacker)
+	# El parry pesa más: si las dos ventanas están abiertas, cuenta él.
+	if guarding and parry_left > 0.0:
 		parry_left = 0.0
 		if fluid:
 			lockout_left = 0.0
 		parry_flash = 1.0
 		return Result.PARRIED
-	return Result.BLOCKED
+	if click_left > 0.0 and facing.dot(toward_attacker) >= CLICK_ARC_COS:
+		clicked = true
+		click_left = 0.0
+		click_lockout = 0.0
+		deflect_flash = 1.0
+		return Result.PARRIED
+	return Result.BLOCKED if guarding else Result.HIT

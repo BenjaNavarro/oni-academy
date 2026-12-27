@@ -66,10 +66,13 @@ func _free_attacks() -> void:
 		player.movement_input.emit_action(second, false)
 		tap(KEY_V)
 		await frames(36)
-		check(moves.size() == 3 and moves.back() == [Catalog.Kind.KICK, Catalog.Cut.STRAIGHT],
-			"Una V neutra siempre es frontal (%s)" % [moves])
-		check(player._melee.strike.tech.knockback == Catalog.technique(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT).knockback,
-			"La patada mantiene su empuje al mezclar botones")
+		if second == &"kick":
+			check(moves.size() == 3 and player._melee.strike.tech.spin, "La patada encadenada da la vuelta (%s)" % [moves])
+		else:
+			check(moves.size() == 3 and moves.back() == [Catalog.Kind.KICK, Catalog.Cut.STRAIGHT],
+				"Una V neutra tras puñetazos es frontal (%s)" % [moves])
+			check(player._melee.strike.tech.knockback == Catalog.technique(Catalog.Kind.KICK, Catalog.Cut.STRAIGHT).knockback,
+				"La patada mantiene su empuje al mezclar botones")
 
 
 func _directions_by_weapon() -> void:
@@ -111,12 +114,14 @@ func _directions_by_weapon() -> void:
 		for direction in directions:
 			lateral.clear()
 			input.move = direction.normalized()
+			# Cada dirección suelta: sin la vuelta de la cadena (ver test_spin.gd).
+			fighter._melee._break_chain()
 			input.emit_action(action, true)
 			input.move = Vector2.ZERO
 			index += 1
 			check(log.size() == index and log.back() == [kind, directions[direction]],
 				"Dirección %s, arma %d (%s)" % [direction, kind, log])
-			await frames(59)
+			await frames(66)
 			input.emit_action(action, false)
 			if direction.x != 0:
 				check(lateral.size() >= 2 and lateral.front() * direction.x < 0.0 and lateral.back() * direction.x > 0.0,
@@ -160,8 +165,12 @@ func _input_window() -> void:
 	check(log.size() == 1 and log[0][1] == Catalog.Cut.RIGHT, "La patada aérea conserva la dirección")
 	await frames(17)
 	tap(KEY_V)
-	check(log.size() == 1 and player._melee.strike.tech.aerial, "Máximo una patada aérea sin cambiar la gravedad")
-	await frames(40)
+	await frames(12)
+	check(log.size() == 2 and player._melee.strike.tech.aerial and player._melee.strike.tech.spin,
+		"En el aire cabe una segunda patada, con vuelta (%s)" % [log])
+	tap(KEY_V)
+	check(log.size() == 2, "Máximo dos patadas por salto")
+	await frames(90)
 	check(player.is_on_floor(), "La patada permite aterrizar")
 
 
@@ -411,7 +420,7 @@ func _rods_and_shots() -> void:
 		check(log.size() == 2 and log[0][1] == Catalog.Cut.LEFT and log[1][1] == Catalog.Cut.LEFT, "La vara neutra conserva el sentido del hombro")
 		tap(KEY_Q)
 		_click()
-		check(log.back()[1] == Catalog.Cut.RIGHT, "Cambiar de hombro invierte la vara neutra")
+		check(log.back()[1] == Catalog.Cut.LEFT, "Cambiar de hombro no invierte la vara neutra: sigue en su mano")
 		await frames(60)
 		key(KEY_W, true)
 		key(KEY_D, true)
@@ -480,7 +489,7 @@ func _practice() -> void:
 	check(true in lows and lows.count(false) >= lows.count(true), "El rival no ataca siempre por abajo (%s)" % [lows])
 	_button(MOUSE_BUTTON_RIGHT, false)
 	practice._show_deflect(true)
-	check("Desvío con clic" in practice._feedback.text, "La práctica dice con qué se desvió")
+	check("Desvío" in practice._feedback.text, "La práctica dice con qué se desvió")
 	tap(KEY_T)
 	await frames(3)
 	check(practice.partner == null and get_nodes_in_group(&"characters").size() == 1, "La cuarta T retira al rival")

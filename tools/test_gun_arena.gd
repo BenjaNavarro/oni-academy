@@ -6,6 +6,7 @@ const Arena = preload("res://scenes/gun_arena.tscn")
 const Keys = preload("res://scripts/bots/bot_input.gd")
 const Pickup = preload("res://scripts/shooter/shooter_pickup.gd")
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Upgrades = preload("res://scripts/progression/progression_catalog.gd")
 
 var failures := 0
 var checks := 0
@@ -78,7 +79,7 @@ func _loadout() -> void:
 		check(body.scale.is_equal_approx(Vector3.ONE), "%s tiene el mismo tamaño que los demás" % body.name)
 		check(body.inventory.items() == [&"pistol"], "%s empieza solo con la pistola" % body.name)
 		check(body._weapons.equipped == &"pistol", "%s la lleva en la mano" % body.name)
-		check(body.vitality.max_vitality == 100.0 and body.armor == 0.0, "%s: vida 100 y sin blindaje" % body.name)
+		check(body.vitality.max_vitality == Upgrades.BASE.max_vitality and body.vitality.max_vitality < 100.0 and body.armor == 0.0, "%s: menos vida que en el mapa de movimiento y sin blindaje" % body.name)
 	# Todos los objetos se alcanzan andando desde la salida.
 	for pickup: Pickup in get_nodes_in_group(Pickup.GROUP):
 		var path: PackedVector3Array = arena.find_path(player.global_position, pickup.global_position)
@@ -140,7 +141,7 @@ func _weapons() -> void:
 	player.global_position = pickup_of("plate").global_position
 	await frames(3)
 	check(player.armor == 100.0 and player.armor_absorb == 0.7, "La coraza se recoge")
-	player.receive_shot(Vector3.RIGHT, player.global_position + Vector3.UP, 20.0, 1.0)
+	player.receive_shot(player.global_basis.z.normalized(), player.global_position + Vector3.UP, 20.0, 1.0)
 	check(is_equal_approx(player.vitality.wounds, 6.0) and is_equal_approx(player.armor, 86.0), "Y absorbe el 70 %")
 	player.global_position = pickup_of("vest").global_position
 	await frames(3)
@@ -261,7 +262,8 @@ func _shield_and_head() -> void:
 	check(await shot(ahead, chest) == null, "A la espalda, la bala por la espalda se detiene en el pecho")
 	check(await shot(ahead, knees) != null, "Las piernas quedan sin cubrir")
 	check(await shot(-ahead, chest) != null, "Desde el frente, el escudo de la espalda no tapa")
-	var body_damage: float = await shot(ahead, knees)
+	var body_damage: float = await shot(-ahead, knees)
+	check(is_equal_approx(await shot(ahead, knees), body_damage * 1.25), "Por la espalda, una bala hiere un 25 % más")
 	var head_damage: float = await shot(-ahead, player.head_position())
 	check(player.last_headshot and is_equal_approx(head_damage, body_damage * 2.0), "A la cabeza duele el doble (%.0f y %.0f)" % [head_damage, body_damage])
 	player.movement_input.tap(&"offhand_next")
@@ -272,7 +274,7 @@ func _shield_and_head() -> void:
 	check(await shot(-ahead, chest) == null, "Levantado, detiene lo que llega de frente")
 	check(await shot(-ahead, knees) != null, "Levantado, las piernas siguen expuestas")
 	check(await shot(-ahead, player.head_position()) != null, "Levantado, la cabeza asoma")
-	check(await shot(ahead, chest) != null, "En la mano, la espalda queda expuesta")
+	check(is_equal_approx(await shot(ahead, chest), body_damage * 1.5), "En la mano, la espalda queda expuesta y duele un 50 % más")
 	player.movement_input.set_held(&"block-aim", false)
 
 
@@ -293,6 +295,9 @@ func _free_mode() -> void:
 	var map: Node3D = load("res://scenes/movement_test.tscn").instantiate()
 	root.add_child(map)
 	var walker: CharacterBody3D = map.get_node("Player")
+	# Aquí se mide el reparto de teclas: la regla de las armas pesadas, que impide
+	# guardar la alabarda, se prueba en test_stealth_heavy.gd.
+	walker.heavy_in_hands_only = false
 	await frames(120)
 	var found := {}
 	for item in get_nodes_in_group(&"inventory_items"):

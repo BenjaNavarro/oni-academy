@@ -1,5 +1,5 @@
 extends "res://scripts/player/animation/strike_footwork.gd"
-## La pelvis inicia el giro, el pecho lo sigue y los brazos llevan la vara
+## La pelvis inicia el giro, el pecho lo sigue y los brazos llevan el arma
 ## por el arco de contacto. Los ángulos se expresan en radianes.
 
 const StaffFootwork = preload("res://scripts/player/melee/staff_footwork.gd")
@@ -39,10 +39,14 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 		sweep = strike.preparation_sweep()
 	elif strike.phase == Strike.Phase.ACTIVE:
 		sweep = strike.active_sweep()
+	elif strike.planted_at >= 0.0:
+		sweep = 1.0
 	elif strike.rebound_from >= 0.0:
 		# Al chocar, la cadera también frena en el punto del arco alcanzado.
 		sweep = strike.rebound_sweep()
 	var release := (1.0 - strike.feint_return()) * (1.0 - smoothstep(0.08, 0.94, recovery))
+	if strike.planted_at >= 0.0:
+		release = strike.planted_weight()
 	weight = armed * release
 	var drive := smoothstep(-0.22, 0.75, pull - 1.0 + sweep) * weight
 	var windup_weight := weight - drive
@@ -59,8 +63,24 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 		_blend_from_previous(carry)
 		return
 
+	if strike.tech.flip:
+		# El cuerpo lo lleva la voltereta.
+		weight = 0.0
+		yaw = 0.0
+		twist = 0.0
+		lean = 0.0
+		roll = 0.0
+		wind = 0.0
+		swing = 0.0
+		return
+
+	if strike.tech.plunge:
+		_plunge(side, drive, 1.0 if strike.planted_at >= 0.0 else 0.0)
+		_blend_from_previous(carry)
+		return
+
 	# En un revés el hombro del arma ya parte adelantado. A dos manos
-	# el hombro de apoyo necesita espacio para guiar el extremo de la vara.
+	# el hombro de apoyo necesita espacio para guiar el extremo del arma.
 	if travel != 0.0:
 		var bias := side * (-0.10 if long else 0.23)
 		twist = bias * weight + travel * ((0.68 if long else 0.56) * wind - 0.83 * swing)
@@ -103,3 +123,21 @@ func update(delta: float, strike: Strike, step: StaffFootwork) -> void:
 	feet[step_foot] += step.step_direction * (distance * reach)
 	feet[step_foot].y += 0.055 * sin(PI * reach)
 	pivot[step_foot] += -travel * 0.20 * reach
+
+
+## Arqueado hacia atrás con el arma en alto; al soltarla el cuerpo se cierra sobre ella y
+## cae en zancada, con la rodilla de atrás casi en el suelo.
+func _plunge(side: float, drive: float, grounded: float) -> void:
+	twist = 0.0
+	roll = 0.0
+	yaw = 0.0
+	lean = 0.34 * wind - 0.46 * swing
+	elbow_lift += 0.95 * wind + 0.35 * swing
+	hips = Vector3(0.0, -0.30 * drive * grounded, -0.05 * drive)
+	if grounded <= 0.0:
+		return
+	var front := 0 if side > 0.0 else 1
+	step_foot = front
+	feet[front] += Vector3(0.0, 0.0, -0.20) * weight
+	feet[1 - front] += Vector3(0.0, 0.0, 0.24) * weight
+	heel[1 - front] += 0.85 * weight

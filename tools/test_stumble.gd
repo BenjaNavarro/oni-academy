@@ -23,6 +23,7 @@ func _run() -> void:
 	await _squeezed()
 	await _tackled()
 	await _crashes()
+	await _hopping_crashes()
 	await _sliding_wall()
 	await _corridor()
 	stage.free()
@@ -136,6 +137,7 @@ func _while_stumbling() -> void:
 
 func _recovery_roll() -> void:
 	_stage()
+	player.abilities.set_rank(&"acrobatics", 1)
 	_hurdle(0.25)
 	await _go(true)
 	check(await _until_trip(), "Tropieza")
@@ -319,6 +321,46 @@ func _crashes() -> void:
 	await _go(false)
 	await frames(120)
 	check(not player.is_stumbling and not player.is_knocked_down, "Caminar contra un muro no desequilibra")
+
+
+## Contra un muro en pleno bunny hop se pierden postura y equilibrio; en un salto suelto,
+## solo postura.
+func _hopping_crashes() -> void:
+	for hops in [1, 3]:
+		_stage()
+		await _go(true)
+		await frames(40)
+		for hop in hops:
+			bot.held.append(&"jump")
+			bot.action_pressed.emit(&"jump")
+			await frames(12 if hop == 0 else 5)
+			bot.held.erase(&"jump")
+			bot.released.append(&"jump")
+			bot.action_released.emit(&"jump")
+			for i in 30:
+				if not player.is_on_floor():
+					break
+				await physics_frame
+			if hop < hops - 1:
+				for i in 120:
+					if player.is_on_floor():
+						break
+					await physics_frame
+		check(not player.is_on_floor() and (player.bhop_chain_count > 0) == (hops > 1), "Lleva %d saltos en cadena" % player.bhop_chain_count)
+		box(player.global_position + Vector3(0, 0.5, -1.4), Vector3(6, 6, 0.4))
+		var posture := 1.0
+		var balance := 1.0
+		for i in 30:
+			await physics_frame
+			posture = minf(posture, player.posture.ratio())
+			balance = minf(balance, player.balance.ratio())
+			if player.is_on_floor():
+				break
+		check(posture < 1.0, "Pierde postura (%.2f)" % posture)
+		if hops > 1:
+			check(balance < 1.0, "Y equilibrio (%.2f)" % balance)
+		else:
+			check(balance == 1.0, "Un salto suelto no le quita equilibrio (%.2f)" % balance)
 
 
 func _wall(x: float, amplitude: float, period: float) -> AnimatableBody3D:

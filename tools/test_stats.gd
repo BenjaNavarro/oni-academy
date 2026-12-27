@@ -150,7 +150,7 @@ func _test_attribute_effects() -> void:
 	# Fuerza en los golpes: daño y empuje suben igual en todos; la postura y el alcance, no.
 	var strong := Stats.new({&"fuerza": 50.0})
 	for kind in Melee.Kind.values():
-		for aerial in ([false, true] if kind == Melee.Kind.KICK else [false]):
+		for aerial in [false, true]:
 			var plain := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial, none)
 			var bare := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial)
 			var boosted := Melee.technique(kind, Melee.Cut.STRAIGHT, false, aerial, strong)
@@ -405,6 +405,8 @@ func _drop(height: float, profile: CharacterProfile, roll: bool, initial_speed :
 		p.profile = profile
 	world.add_child(p)
 	root.add_child(world)
+	if roll:
+		p.abilities.set_rank(&"acrobatics", 1)
 	p.velocity.y = -initial_speed
 	var pressed := false
 	for frame in 600:

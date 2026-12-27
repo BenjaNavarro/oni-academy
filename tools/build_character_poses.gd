@@ -850,6 +850,41 @@ func pose_dodge(kind: String, p: float) -> void:
 		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, Vector3(sx * 0.24, 0.0, 1.0))
 		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", world_pos(side + "Arm") + arm, Vector3(sx * 0.45, -0.6, -0.7))
 
+# Esquiva lateral en carrera: un salto abierto. La pierna de atrás queda estirada
+# tras el impulso, la rodilla que guía sube hacia fuera y los brazos se abren.
+func pose_dodge_run(kind: String, p: float) -> void:
+	# En el rig, +X es la izquierda del personaje y +Z es su frente.
+	var lateral := 1.0 if kind.ends_with("_left") else -1.0
+	var air := smoothstep(0.0, 0.30, p) * (1.0 - smoothstep(0.66, 1.0, p))
+	var land := smoothstep(0.66, 1.0, p)
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var offset := Vector3(lateral * 0.04 * air, -0.07 - 0.07 * land, 0.0)
+	skeleton.set_bone_pose_position(hips, base_pose[hips].origin + skeleton.global_basis.inverse() * offset)
+	# La cadera se vuelca hacia el salto y el pecho se endereza para seguir mirando al frente.
+	var bank := lateral * (-16.0 * air + 6.0 * land)
+	rotate_world_axis("Hips", Vector3.BACK, bank)
+	rotate_world_axis("Spine", Vector3.BACK, -0.45 * bank)
+	var pitch := 14.0 + 8.0 * air
+	rotate_world("Spine", pitch)
+	rotate_world_axis("Spine1", Vector3.UP, 14.0 * lateral * air)
+	rotate_world_axis("Neck", Vector3.UP, -14.0 * lateral * air)
+	rotate_world_axis("Neck", Vector3.BACK, -0.55 * bank)
+	rotate_world("Neck", -0.7 * pitch)
+	for side in ["Left", "Right"]:
+		var sx := 1.0 if side == "Left" else -1.0
+		var lead := sx == lateral
+		var ground := Vector3(sx * (0.28 if lead else 0.20), BOUND_FLOOR, 0.10 if lead else -0.14)
+		var flight := Vector3(sx * 0.42, 0.50, 0.24) if lead else Vector3(sx * 0.60, 0.20, -0.20)
+		var foot := ground.lerp(flight, air)
+		var knee := Vector3(sx * (0.65 if lead else 0.25), 0.0, 1.0)
+		solve_limb(side + "UpLeg", side + "Leg", side + "Foot", foot, knee)
+		# La punta del pie de impulso queda caída.
+		if not lead:
+			rotate_world(side + "Foot", 30.0 * air)
+		var rest := Vector3(sx * 0.14, -0.34, 0.16 if lead else -0.04)
+		var spread := Vector3(sx * 0.40, -0.06, 0.20) if lead else Vector3(sx * 0.36, -0.14, -0.22)
+		solve_limb(side + "Arm", side + "ForeArm", side + "Hand", world_pos(side + "Arm") + rest.lerp(spread, air), Vector3(sx * 0.45, -0.6, -0.7))
+
 # +X del rig es la izquierda. En apoyo la suela queda a 0,5 m del eje,
 # y el tobillo retrocede a la velocidad de avance (3 m por ciclo).
 func pose_wall_run(kind: String, phase: float) -> void:
@@ -1478,6 +1513,9 @@ func pose(kind: String, t: float, duration: float):
 	if kind.begins_with("wall_run_"):
 		pose_wall_run(kind, t / duration)
 		return
+	if kind.begins_with("dodge_run_"):
+		pose_dodge_run(kind, t / duration)
+		return
 	if kind.begins_with("dodge_"):
 		pose_dodge(kind, t / duration)
 		return
@@ -1708,7 +1746,7 @@ func build():
 	elif args.has("--_crouch_run_no_slide"):
 		kinds = ["crouch_run_no_slide"]
 	elif dodge_only:
-		kinds = ["dodge_left", "dodge_right", "dodge_back", "dodge_forward", "dodge_forward_left", "dodge_forward_right", "dodge_back_left", "dodge_back_right"]
+		kinds = ["dodge_left", "dodge_right", "dodge_back", "dodge_forward", "dodge_forward_left", "dodge_forward_right", "dodge_back_left", "dodge_back_right", "dodge_run_left", "dodge_run_right"]
 	elif hard_landing_only:
 		kinds = ["hard_landing"]
 	elif get_up_only:

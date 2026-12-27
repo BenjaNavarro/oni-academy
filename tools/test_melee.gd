@@ -22,6 +22,8 @@ func _run() -> void:
 	await _guard()
 	_click_window()
 	await _click_deflect()
+	await _alternate_attack()
+	await _cover_direction()
 	await _kick()
 	await _gating()
 	await _pose()
@@ -553,7 +555,7 @@ func _guard() -> void:
 	await frames(24)
 	mouse(false)
 	await frames(6)
-	check(results == [Guard.Result.PARRIED], "Pulsar la guardia a tiempo desvía el golpe")
+	check(results == [Guard.Result.PARRIED], "Pulsar la guardia a tiempo es un parry")
 	check(target.stamina == before_parry, "El desvío conserva la estamina")
 	check(target.vitality.trauma == 0.0, "El desvío no causa daño")
 	check(player._melee.stagger_left > 0.0 or player.posture.current < player.posture.max_posture, "El atacante desviado pierde postura y queda aturdido")
@@ -659,9 +661,14 @@ func _exchange(lead: int, options := {}) -> Array:
 		_button(MOUSE_BUTTON_RIGHT, true)
 	await frames(45)
 	player.stamina = options.get("stamina", player.stamina)
+	var side: Key = options.get("side", KEY_NONE)
+	if side != KEY_NONE:
+		key(side, true)
+		await frames(1)
 	var results := _record_hits(other)
 	var deflects := []
 	player._melee.deflected.connect(func(clicked: bool) -> void: deflects.append(clicked))
+	var mine := _record_strikes()
 	# Lo que tarda en llegar el golpe del rival, medido contra la guardia quieta.
 	var contact := 14 if kick else 9
 	for i in contact + 8:
@@ -673,8 +680,9 @@ func _exchange(lead: int, options := {}) -> Array:
 			mouse(true)
 			mouse(false)
 		await frames(1)
-	_button(MOUSE_BUTTON_RIGHT, false)
-	return [other, results, deflects]
+	if side == KEY_NONE:
+		_button(MOUSE_BUTTON_RIGHT, false)
+	return [other, results, deflects, mine]
 
 
 func until(done: Callable, limit: int) -> bool:
@@ -685,44 +693,84 @@ func until(done: Callable, limit: int) -> bool:
 	return done.call()
 
 
+## Ángulo (grados) entre el frente del rival y la posición del jugador.
+func _around(other: Node3D) -> float:
+	var offset: Vector3 = (player.global_position - other.global_position).slide(Vector3.UP)
+	return rad_to_deg((-other.global_basis.z).slide(Vector3.UP).signed_angle_to(offset, Vector3.UP))
+
+
 func _click_deflect() -> void:
 	var Result := Guard.Result
-	# Puños: a tiempo desvía, y el mismo golpe pega como réplica.
+	var parry_loss: float = player._melee.PARRY_POSTURE_LOSS
+	var deflect_loss: float = player._melee.DEFLECT_POSTURE_LOSS
+	check(deflect_loss < parry_loss, "El desvío quita menos postura que el parry")
+	# A tiempo desvía: no ataca, no hiere y el rival pierde postura.
 	var r: Array = await _exchange(5)
 	check(r[1] == [Result.PARRIED] and r[2] == [true], "Con la guardia puesta, el clic a tiempo desvía")
-	check(player.vitality.trauma == 0.0 and player._melee.strike.riposte, "No hiere, y el golpe que ya salió es la réplica")
-	check(absf(r[0].vitality.trauma - 7.0 * player._melee.RIPOSTE_DAMAGE) < 0.15, "La réplica pega un 25 % más")
-	check(r[0].posture.current < 70.0 and r[0]._melee.stagger_left > 0.45, "Y deja al rival aturdido más tiempo")
+	check(r[3].is_empty() and r[0].vitality.trauma == 0.0, "Bloqueando no se ataca: el clic no lanza ningún golpe")
+	check(player.vitality.trauma == 0.0 and player._melee.riposte_left == 0.0, "No hiere ni abre réplica")
+	check(r[0].posture.current < 100.0 and r[0].posture.current > 100.0 - parry_loss, "El rival pierde la postura del desvío")
 	r = await _exchange(0)
 	check(r[1] == [Result.BLOCKED] and r[2].is_empty(), "Tarde, la guardia todavía bloquea")
-	# Con un arma lenta, adelantarse demasiado sale caro.
+	# Con un arma lenta, adelantarse demasiado solo bloquea.
 	r = await _exchange(13, {"weapons": [&"staff"], "kick": true, "high_kick": true})
-	check(r[1] == [Result.HIT] and r[2].is_empty() and player.vitality.trauma > 0.0, "Pronto, el golpe entra")
+	check(r[1] == [Result.BLOCKED] and r[2].is_empty(), "Pronto, el golpe se bloquea")
 	for id in [&"baton", &"katana", &"staff", &"hammer"]:
 		r = await _exchange(4, {"weapons": [id]})
 		await frames(25)
-		check(r[1] == [Result.PARRIED] and r[2] == [true] and r[0].vitality.trauma > 0.0, "Desvía y replica con %s" % id)
+		check(r[1] == [Result.PARRIED] and r[2] == [true] and r[0].vitality.trauma == 0.0, "Desvía sin golpear con %s" % id)
 	# Lo que no vale.
 	r = await _exchange(5, {"enabled": false})
-	check(r[1] == [Result.HIT] and r[2].is_empty(), "Apagado, atacar desde la guardia la baja")
+	check(r[1] == [Result.BLOCKED] and r[3].is_empty(), "Apagado, atacar bloqueando no hace nada")
 	r = await _exchange(5, {"guard": false})
 	check(r[1] == [Result.HIT] and r[2].is_empty(), "Sin la guardia puesta, el clic solo ataca")
 	r = await _exchange(5, {"kick": true})
 	check(r[1] == [Result.HIT] and r[2].is_empty(), "De pie no desvía una patada a las piernas")
 	r = await _exchange(5, {"stamina": 0.5})
-	check(r[2].is_empty(), "Sin estamina para golpear, el clic no desvía")
+	check(r[2] == [true], "Desviar no pide estamina para golpear")
 
-	# Amagar retira la apuesta: no deja la ventana abierta.
+	# Con A o D el desvío rodea hacia la espalda.
+	for side in [KEY_A, KEY_D]:
+		r = await _exchange(5, {"side": side})
+		key(side, false)
+		await frames(20)
+		var angle := _around(r[0])
+		var way := -1.0 if side == KEY_A else 1.0
+		var label := "A" if side == KEY_A else "D"
+		check(r[2] == [true] and angle * way > 95.0, "Con %s rodea hacia ese lado (%.0f°)" % [label, angle])
+		var distance: float = player.global_position.distance_to(r[0].global_position)
+		check(distance > 0.9 and distance < 1.5, "Sin separarse ni chocar (%.2f m)" % distance)
+		var toward: Vector3 = (r[0].global_position - player.global_position).normalized()
+		check((-player.global_basis.z).dot(toward) > 0.9, "Y queda mirándolo")
+		check(not player._deflect_step.active and player.vitality.trauma == 0.0, "El paso termina y no cuesta daño")
+		_button(MOUSE_BUTTON_RIGHT, false)
+	r = await _exchange(5)
+	await frames(20)
+	check(absf(_around(r[0])) < 25.0, "Sin dirección se queda de frente")
+
+	# Bloqueando no se golpea con las manos; V patea y F empuja sin soltar la guardia.
 	fixture()
 	await frames(10)
+	var mine := _record_strikes()
 	_button(MOUSE_BUTTON_RIGHT, true)
-	await frames(20)
+	await frames(10)
 	mouse(true)
-	check(player._melee.guard.click_left > 0.0, "El clic abre la ventana")
-	_button(MOUSE_BUTTON_RIGHT, false)
-	_button(MOUSE_BUTTON_RIGHT, true)
-	check(player._melee.strike.feint and player._melee.guard.click_left == 0.0, "El amague la cierra")
 	mouse(false)
+	await frames(10)
+	check(mine.is_empty(), "Con la guardia puesta el clic no golpea (%s)" % [mine])
+	for case in [[KEY_V, Catalog.Kind.KICK], [KEY_F, Catalog.Kind.SHOVE]]:
+		mine.clear()
+		tap(case[0])
+		await frames(60)
+		check(mine.size() == 1 and mine[0][0] == case[1], "Desde la guardia sale %s (%s)" % [OS.get_keycode_string(case[0]), mine])
+		check(player._melee.guard.active, "Y la guardia vuelve sola")
+	mine.clear()
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await frames(15)
+	mouse(true)
+	mouse(false)
+	await frames(3)
+	check(mine.size() == 1, "Al soltarla se vuelve a atacar")
 
 	# Serie: bloquea el primero y desvía el segundo sin soltar la guardia.
 	fixture()
@@ -741,41 +789,24 @@ func _click_deflect() -> void:
 	mouse(false)
 	await frames(14)
 	check(second and results == [Result.BLOCKED, Result.PARRIED], "Bloquea un golpe y desvía el siguiente sin soltar (%s)" % [results])
+	_button(MOUSE_BUTTON_RIGHT, false)
 
-	# Cubierto al recuperarse, el clic espera su turno pero la ventana se abre ya.
+	# El toque de guardia es un parry: castiga más y abre réplica.
 	fixture()
 	other = _dummy(Vector3(0, 0, -1.05))
 	await frames(10)
-	mouse(true)
-	mouse(false)
-	await until(func() -> bool: return player._melee.strike.phase == Strike.Phase.ACTIVE, 30)
+	results = _record_hits(other)
+	other.movement_input.action_pressed.emit(&"attack")
+	await frames(3)
 	_button(MOUSE_BUTTON_RIGHT, true)
-	var waiting := await until(func() -> bool: return player._melee.guard.active and player._melee._link_wait > 0.0, 60)
-	mouse(true)
-	mouse(false)
-	check(waiting and player._melee._buffered_kind >= 0 and player._melee.guard.click_left > 0.0, "En la recuperación, el clic guardado también desvía")
-	await frames(30)
+	_button(MOUSE_BUTTON_RIGHT, false)
+	await until(func() -> bool: return not results.is_empty(), 30)
+	check(results == [Result.PARRIED] and not player._melee.guard.clicked, "El toque de guardia es un parry")
+	check(player._melee.riposte_left > 0.0, "El parry abre réplica")
+	check(other.posture.current <= 100.0 - parry_loss + 0.01 and other._melee.stagger_left > player._melee.DEFLECT_STAGGER, "Y castiga más que el desvío")
 
-	# El toque de guardia, con el clic activado, solo salva.
-	var stuns := []
-	for on in [true, false]:
-		fixture()
-		player.click_deflect = on
-		other = _dummy(Vector3(0, 0, -1.05))
-		await frames(10)
-		results = _record_hits(other)
-		other.movement_input.action_pressed.emit(&"attack")
-		await frames(3)
-		_button(MOUSE_BUTTON_RIGHT, true)
-		_button(MOUSE_BUTTON_RIGHT, false)
-		await until(func() -> bool: return not results.is_empty(), 30)
-		check(results == [Result.PARRIED], "El toque de guardia sigue desviando")
-		check((player._melee.riposte_left > 0.0) == not on, "Solo abre réplica con el clic apagado")
-		stuns.append(other._melee.stagger_left)
-	check(stuns[0] > 0.2 and stuns[0] < stuns[1], "Y aturde menos que antes")
-
-	# Prueba solo para quien juega.
-	check(player._melee.click_deflect == false and other.click_deflect and not other._melee.click_deflect, "Los bots no desvían con el clic")
+	# Solo para quien juega.
+	check(other.click_deflect and not other._melee.click_deflect, "Los bots no desvían con el clic")
 	player.click_deflect = true
 	player.fluid_combat = false
 	_button(MOUSE_BUTTON_RIGHT, true)
@@ -786,6 +817,81 @@ func _click_deflect() -> void:
 	_button(MOUSE_BUTTON_RIGHT, false)
 	player.click_deflect_window = 0.2
 	check(player._melee.guard.click_window == 0.2, "La ventana se ajusta en el Player")
+
+
+## F golpea cuando no hay nada que recoger ni nada en la secundaria.
+func _alternate_attack() -> void:
+	var Kind := Catalog.Kind
+	# Sin armas y con la maza: puño con la mano que no lleva el arma.
+	for id in [&"", &"baton", &"katana", &"pistol"]:
+		fixture()
+		var other := _dummy(Vector3(0, 0, -1.0))
+		await frames(10)
+		if id != &"":
+			player.inventory.add(id)
+			player.equip(id)
+		await frames(45)
+		var mine := _record_strikes()
+		tap(KEY_F)
+		await frames(4)
+		var strike: Strike = player._melee.strike
+		var name := "sin arma" if id == &"" else String(id)
+		check(mine.size() == 1 and mine[0][0] == Kind.PUNCH and strike.side == -player._melee.lead_side,
+			"F da un puñetazo con la mano libre (%s: %s)" % [name, mine])
+		await frames(25)
+		check(other.vitality.trauma > 0.0, "Y conecta (%s)" % name)
+	# Los ganchos de la mano libre entran hacia dentro.
+	fixture()
+	await frames(10)
+	for code in [KEY_A, KEY_D]:
+		key(code, true)
+		tap(KEY_F)
+		await frames(3)
+		key(code, false)
+		var hook: Strike = player._melee.strike
+		check(Catalog.travel_sign(hook.cut) == -hook.side, "El gancho de F cruza hacia dentro")
+		await frames(50)
+	# Las dos manos en el arma: empujón.
+	for id in [&"staff", &"hammer", &"rifle"]:
+		fixture()
+		var other := _dummy(Vector3(0, 0, -1.1))
+		await frames(10)
+		player.inventory.add(id)
+		player.equip(id)
+		await frames(45)
+		var mine := _record_strikes()
+		var from: float = other.global_position.z
+		tap(KEY_F)
+		await frames(40)
+		check(mine.size() == 1 and mine[0][0] == Kind.SHOVE, "F empuja con %s (%s)" % [id, mine])
+		check(other.global_position.z < from - 0.15 and other.balance.current < other.balance.max_posture,
+			"El empujón con %s aparta y desequilibra" % id)
+
+
+## La guardia se mueve hacia el lado del golpe antes de que llegue.
+func _cover_direction() -> void:
+	var cases := [[Vector2.LEFT, Vector2(-1, 0)], [Vector2.RIGHT, Vector2(1, 0)], [Vector2.UP, Vector2(0, 1)], [Vector2.DOWN, Vector2(0, -1)]]
+	for case in cases:
+		fixture()
+		var other := _dummy(Vector3(0, 0, -1.05))
+		await frames(10)
+		_button(MOUSE_BUTTON_RIGHT, true)
+		await frames(45)
+		other.movement_input.move = case[0]
+		other.movement_input.action_pressed.emit(&"attack")
+		other.movement_input.move = Vector2.ZERO
+		await frames(7)
+		var cover: Vector2 = player._melee.cover
+		check(cover.dot(case[1]) > 0.5, "La guardia anticipa el golpe (%s: %s)" % [case[0], cover])
+		await frames(80)
+		check(player._melee.cover.length() < 0.05, "Y vuelve al centro")
+		_button(MOUSE_BUTTON_RIGHT, false)
+	fixture()
+	var idle := _dummy(Vector3(0, 0, -1.05))
+	await frames(10)
+	idle.movement_input.action_pressed.emit(&"attack")
+	await frames(7)
+	check(player._melee.cover == Vector2.ZERO, "Sin guardia no se mueve")
 
 
 func _kick() -> void:
@@ -839,14 +945,14 @@ func _gating() -> void:
 	await frames(2)
 	check(not player._melee.strike.is_busy(), "Tampoco se patea")
 
-	# En el aire no se golpea.
+	# En el aire se golpea una vez, con un golpe propio.
 	fixture()
 	await frames(8)
 	player.position.y = 3.0
 	await frames(4)
 	mouse(true)
 	mouse(false)
-	check(not player._melee.strike.is_busy(), "En el aire no se golpea")
+	check(player._melee.strike.is_busy() and player._melee.strike.tech.aerial, "En el aire el puño da un golpe aéreo")
 
 	# Sin equilibrio no se golpea y se pierde el golpe en curso.
 	fixture()

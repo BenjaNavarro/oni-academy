@@ -3,7 +3,7 @@ extends Button
 ## que se notaría con uno más. Apagada cuando no alcanza, pero se puede recorrer igual.
 
 const MenuOption = preload("res://scripts/menu_option.gd")
-const SIZE := Vector2(520, 74)
+const SIZE := Vector2(520, 52)
 const PIP_GAP := 17.0
 const PRICE_WIDTH := 120.0
 
@@ -46,15 +46,15 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var full := _rank >= _max_rank
 	var alpha := 1.0 if _affordable or full else 0.5
-	draw_string(font, Vector2(18, 24), _title, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, alpha))
+	draw_string(font, Vector2(18, 18), _title, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, alpha))
 	for i in _max_rank:
-		var at := Vector2(168 + i * PIP_GAP, 18)
+		var at := Vector2(190 + i * PIP_GAP, 13)
 		draw_circle(at, 5.5, Color(_color, alpha if i < _rank else 0.25 * alpha))
-	draw_string(font, Vector2(size.x - PRICE_WIDTH - 14, 23), _price, HORIZONTAL_ALIGNMENT_RIGHT, PRICE_WIDTH, 14,
+	draw_string(font, Vector2(size.x - PRICE_WIDTH - 14, 17), _price, HORIZONTAL_ALIGNMENT_RIGHT, PRICE_WIDTH, 14,
 		MenuOption.ACCENT if _affordable else Color(1, 1, 1, 0.5))
 	var width := size.x - 32.0
-	draw_string(font, Vector2(18, 45), _now, HORIZONTAL_ALIGNMENT_LEFT, width, 13, Color(1, 1, 1, 0.7 * alpha))
-	draw_string(font, Vector2(18, 64), _next, HORIZONTAL_ALIGNMENT_LEFT, width, 13, Color(_color, alpha))
+	draw_string(font, Vector2(18, 32), _now, HORIZONTAL_ALIGNMENT_LEFT, width, 13, Color(1, 1, 1, 0.7 * alpha))
+	draw_string(font, Vector2(18, 46), _next, HORIZONTAL_ALIGNMENT_LEFT, width, 13, Color(_color, alpha))
 
 
 func _style(color: Color, marked: bool) -> StyleBoxFlat:

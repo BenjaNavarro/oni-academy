@@ -1,8 +1,8 @@
 extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/test_abilities.gd
 ## Habilidades: la rueda y F, relámpago, truco mental, invisibilidad, empuje y telequinesis. Con
-## el nombre de una sección (teclas, rayo, truco, invisible, bots, empuje, esquivas,
-## telequinesis) solo se ejecuta esa: godot ... --script tools/test_abilities.gd -- empuje
+## el nombre de una sección (caidas, movimiento, teclas, cura, aura, rayo, truco, invisible, bots, empuje, esquivas,
+## telequinesis, reflejo, barrera) solo se ejecuta esa: godot ... --script tools/test_abilities.gd -- empuje
 
 const PlayerScene = preload("res://scenes/player.tscn")
 const Melee = preload("res://scenes/bot_arena.tscn")
@@ -11,8 +11,11 @@ const Keys = preload("res://scripts/bots/bot_input.gd")
 const Brain = preload("res://scripts/bots/bot_brain.gd")
 const Catalog = preload("res://scripts/player/abilities/ability_catalog.gd")
 const Controller = preload("res://scripts/player/abilities/ability_controller.gd")
+const HandAura = preload("res://scripts/player/abilities/hand_aura.gd")
 const OffHand = preload("res://scripts/player/off_hand.gd")
 const Refusal = Controller.Refusal
+const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
+const Guard = preload("res://scripts/player/melee/melee_guard.gd")
 
 var failures := 0
 var checks := 0
@@ -33,8 +36,8 @@ func _initialize() -> void:
 
 func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
-	var sections := {"teclas": _keys, "rayo": _lightning, "truco": _mind_trick, "invisible": _invisibility,
-		"bots": _against_bots, "empuje": _shove, "esquivas": _dashes, "telequinesis": _telekinesis}
+	var sections := {"caidas": _super_jump_landings, "movimiento": _movement, "teclas": _keys, "cura": _heal, "aura": _hand_aura, "rayo": _lightning, "truco": _mind_trick, "invisible": _invisibility,
+		"bots": _against_bots, "empuje": _shove, "esquivas": _dashes, "telequinesis": _telekinesis, "reflejo": _reflex, "barrera": _force_shield}
 	var chosen := OS.get_cmdline_user_args()
 	for section in sections:
 		if chosen.is_empty() or section in chosen:
@@ -175,6 +178,260 @@ func ghostly(body: Node3D) -> int:
 # TECLAS
 # =============================================================================
 
+## Mismo impulso, distintas alturas de llegada y umbrales de daño.
+func _super_jump_landings() -> void:
+	for trial in [[0.0, 10.0], [4.0, 10.0], [16.0, 10.0], [0.0, 7.0]]:
+		var drop: float = trial[0]
+		await open_floor()
+		player.abilities.set_rank(Catalog.SUPER_JUMP, 3)
+		player.fall_trauma_min_speed = trial[1]
+		var support: StaticBody3D
+		if drop > 0.0:
+			support = box(Vector3(0, drop - 0.25, 0), Vector3(4, 0.5, 4))
+			player.position.y = drop
+			await frames(6)
+		player.movement_input.set_held(&"jump", true)
+		await frames(80)
+		player.movement_input.set_held(&"jump", false)
+		await frames(1)
+		near(player.velocity.y, 8.0, 0.01, "Supersalto al máximo")
+		if drop > 0.0:
+			support.queue_free()
+		check(await until(func() -> bool: return player.is_on_floor(), 4.0), "Vuelve al suelo")
+		var speed: float = player.last_fall_speed
+		var life = player.vitality
+		if drop == 0.0 and trial[1] == 10.0:
+			check(life.available() == life.max_vitality, "A igual altura el supersalto actual queda bajo el umbral")
+		else:
+			check(speed > player.fall_trauma_min_speed and life.available() < life.max_vitality, "Superar el umbral resta vida")
+			near(life.trauma, (speed - player.fall_trauma_min_speed) * player.fall_trauma_per_speed, 0.01, "Mismo trauma que una caída normal")
+			check((life.wounds > 0.0) == (drop == 16.0), "Las caídas más altas también causan heridas")
+
+
+func _movement() -> void:
+	# Tiempo hasta la carga natural y tramo extra, con y sin concentración.
+	for trial in [[0, 90, 100, 5, 0], [3, 40, 100, 5, 0], [3, 58, 100, 6.5, 15],
+			[1, 90, 100, 6, 30], [2, 90, 100, 7, 30], [3, 90, 100, 8, 30],
+			[3, 90, 0, 5, 0], [3, 90, 12, 6.2, 12]]:
+		await open_floor()
+		player.abilities.set_rank(Catalog.SUPER_JUMP, trial[0])
+		player.concentration = trial[2]
+		player._concentration_pool.recovery_left = 5.0
+		player.movement_input.set_held(&"jump", true)
+		await frames(trial[1])
+		near(player.concentration, trial[2], 0.001, "Mantener no cobra")
+		player.movement_input.set_held(&"jump", false)
+		await frames(1)
+		near(player.velocity.y, trial[3], 0.02, "Despegue %s" % [trial])
+		near(trial[2] - player.concentration, trial[4], 0.01, "Coste proporcional %s" % [trial])
+		check(player.jump_charge == 0.0, "Se limpia la carga")
+		if trial[1] == 40:
+			check(player._concentration_pool.recovery_left < 5.0 and player._concentration_pool.recovery_left > 4.0, "El salto natural no reinicia la recuperación")
+	await open_floor()
+	player.abilities.set_rank(Catalog.SUPER_JUMP, 3)
+	player.is_charging = true
+	player.jump_charge = 2.0
+	player.stamina = 0.0
+	player.release_jump_charge()
+	check(player.velocity.y == 0.0 and player.concentration == player.max_concentration, "Sin estamina no se paga el impulso")
+
+	for rank in 5:
+		await open_floor()
+		player.abilities.set_rank(Catalog.ACROBATICS, rank)
+		check(player._off_hand.learned.is_empty(), "Acrobacias es pasiva")
+		player.movement_input.set_held(&"crouch", true)
+		await frames(5)
+		player.movement_input.set_held(&"sprint", true)
+		player.movement_input.move = Vector2.UP
+		await frames(3)
+		check(player.is_rolling == (rank >= 1), "Rodada al nivel %d" % rank)
+		await open_floor()
+		player.abilities.set_rank(Catalog.ACROBATICS, rank)
+		box(Vector3(0, 2.5, -1.6), Vector3(4, 5, 2))
+		player.position.y = 2.0
+		await frames(3)
+		player.movement_input.tap(&"jump")
+		await frames(2)
+		check((player.velocity.y > 0.0) == (rank >= 2), "Salto de pared al nivel %d" % rank)
+		await open_floor()
+		player.abilities.set_rank(Catalog.ACROBATICS, rank)
+		player.position.y = 2.0
+		await frames(3)
+		player._air.flip_takeoff = Vector2.UP
+		player.movement_input.set_held(&"crouch", true)
+		await frames(2)
+		check(player.is_air_flipping == (rank >= 3), "Giro aéreo al nivel %d" % rank)
+		await open_floor()
+		player.abilities.set_rank(Catalog.ACROBATICS, rank)
+		box(Vector3(1.6, 2.5, 0), Vector3(2, 5, 30))
+		player.position.y = 2.0
+		player.movement_input.set_held(&"sprint", true)
+		player.movement_input.move = Vector2.UP
+		player.velocity = Vector3(0, 0, -5)
+		await frames(4)
+		check(player.is_wall_running == (rank >= 4), "Carrera por la pared al nivel %d" % rank)
+
+
+## Mantiene F `count` pasos con la curación en la mano.
+func hold_heal(count: int) -> void:
+	player.movement_input.set_held(&"function", true)
+	await frames(count)
+
+
+func let_go() -> void:
+	player.movement_input.set_held(&"function", false)
+	await frames(2)
+
+
+func _heal() -> void:
+	await open_floor()
+	var life = player.vitality
+	var abilities = player.abilities
+	for rank in [1, 2, 3]:
+		life.revive()
+		life.take_damage(0.0, 70.0)
+		learn(Catalog.HEAL, rank)
+		player.concentration = player.max_concentration
+		var rate: float = [10.0, 17.5, 25.0][rank - 1]
+		await hold_heal(62)
+		check(abilities.healing and abilities.aura_active, "Mantener F cura")
+		near(70.0 - life.wounds, rate, rate * 0.04, "Vida en un segundo al nivel %d" % rank)
+		near(player.max_concentration - player.concentration, Catalog.HEAL_DRAIN, 1.0, "Concentración en un segundo")
+		await let_go()
+		var wounds: float = life.wounds
+		await frames(20)
+		check(not abilities.healing and life.wounds == wounds, "Soltar F la corta")
+	await cast(Catalog.HEAL)
+	await frames(20)
+	check(not abilities.healing and player.max_concentration - player.concentration < 2.0, "Un toque apenas gasta")
+
+	# Al sanar del todo para sola y solo gasta lo que curó.
+	life.revive()
+	life.take_damage(0.0, 5.0)
+	player.concentration = player.max_concentration
+	await hold_heal(40)
+	check(not abilities.healing and life.wounds == 0.0, "Con la vida completa se detiene")
+	near(player.max_concentration - player.concentration, 5.0, 0.01, "Y no gasta de más")
+	await let_go()
+	refusals.clear()
+	await cast(Catalog.HEAL)
+	check(refusals == [Refusal.FULL_HEALTH] and player.concentration == player.max_concentration, "Con vida completa no gasta")
+
+	refusals.clear()
+	life.take_damage(15.0, 60.0)
+	player.concentration = 3.0
+	await cast_poor()
+	check(refusals == [Refusal.CONCENTRATION] and life.wounds == 60.0, "Sin concentración no empieza")
+	refusals.clear()
+	player.concentration = 10.0
+	await hold_heal(60)
+	check(refusals == [Refusal.CONCENTRATION] and not abilities.healing, "Al agotarla se corta y avisa: %s" % [refusals])
+	near(life.wounds, 50.0, 0.6, "Con 10 de concentración cura 10 al nivel 3")
+	await let_go()
+
+	# Lo que la interrumpe, y lo que no.
+	var cuts := {
+		"Un golpe": func() -> void: player.vitality.take_damage(6.0),
+		"Atacar": func() -> void: player.movement_input.tap(&"attack"),
+		"Saltar": func() -> void: player.movement_input.tap(&"jump"),
+		"Cambiar de poder": func() -> void: player._off_hand.choose(OffHand.FREE),
+	}
+	for label: String in cuts:
+		await open_floor()
+		life = player.vitality
+		abilities = player.abilities
+		life.take_damage(0.0, 60.0, 1.0)
+		learn(Catalog.HEAL, 1)
+		await hold_heal(30)
+		check(abilities.healing, "El sangrado no la corta")
+		cuts[label].call()
+		await frames(12)
+		check(not abilities.healing and not player._off_hand.channeling, "%s la corta" % label)
+	await let_go()
+
+	# Curándose se camina más despacio, y se acaba la invisibilidad.
+	await open_floor()
+	life = player.vitality
+	player.movement_input.move = Vector2.UP
+	await frames(60)
+	var pace := Vector2(player.velocity.x, player.velocity.z).length()
+	life.take_damage(0.0, 60.0)
+	player.abilities.set_rank(Catalog.INVISIBILITY, 1)
+	await cast(Catalog.INVISIBILITY)
+	check(player.abilities.invisible, "Invisible antes de curarse")
+	await frames(40)
+	learn(Catalog.HEAL, 1)
+	await hold_heal(40)
+	near(Vector2(player.velocity.x, player.velocity.z).length() / pace, player.heal_speed_factor, 0.08, "Paso al curarse")
+	check(player.abilities.healing and not player.abilities.invisible, "Curarse te devuelve a la vista")
+	await let_go()
+
+	life.revive()
+	life.take_damage(15.0, 10.0, 1.0)
+	player.concentration = player.max_concentration
+	learn(Catalog.HEAL, 3)
+	await hold_heal(90)
+	check(life.trauma == 0.0 and life.bleed_rate == 1.0 and life.wounds < 0.5, "Cura también el trauma y conserva el sangrado")
+	await let_go()
+	life.revive()
+	life.take_damage(30.0, 12.0)
+	life.heal(20.0)
+	check(life.wounds == 0.0 and life.trauma == 22.0, "Las heridas se curan primero")
+	life.take_damage(0.0, 500.0)
+	life.heal(500.0)
+	check(life.is_dead() and life.available() == 0.0, "No revive")
+
+
+## Un toque a F sin tocar la concentración que haya.
+func cast_poor() -> void:
+	player.movement_input.tap(&"function")
+	await frames(2)
+
+
+## El aura de la mano: qué poder enseña, cuándo se esconde y que se dibuje sin errores.
+func _hand_aura() -> void:
+	await open_floor()
+	var abilities = player.abilities
+	var glow := HandAura.new()
+	glow.setup(player, player.get_node("visuals/mixamo_base/Armature/Skeleton3D"))
+	check(abilities.aura == &"", "Sin poderes no hay aura")
+	for id in Catalog.ACTIVE:
+		learn(id, 1)
+		player.concentration = player.max_concentration
+		check(abilities.aura == id and abilities.is_affordable(id), "La mano enseña el poder elegido (%s)" % id)
+		await frames(40)
+		glow._redraw()
+		check(glow._shown == id and is_equal_approx(glow._power, HandAura.CALM) and glow._light.visible, "Y brilla (%s)" % id)
+		check(glow._light.light_color.is_equal_approx(HandAura.tint(id)), "De su color (%s)" % id)
+		check(glow.mesh.get_surface_count() == 1, "Se dibuja (%s)" % id)
+		var hand: Vector3 = player.to_global(player.collision_shape.position)
+		check(glow._center.distance_to(hand) < 1.2, "Junto al cuerpo (%s)" % id)
+		for i in 12:
+			player.concentration = 0.0
+			await physics_frame
+		check(is_equal_approx(glow._power, HandAura.FAINT), "Sin concentración casi se apaga (%s)" % id)
+	player.vitality.take_damage(0.0, 50.0)
+	player.concentration = player.max_concentration
+	learn(Catalog.HEAL, 1)
+	await hold_heal(40)
+	check(is_equal_approx(glow._power, HandAura.VIVID), "Al curarse se aviva")
+	await let_go()
+	player.inventory_open = true
+	check(abilities.aura == &"", "Con el inventario abierto se esconde")
+	player.inventory_open = false
+	learn(Catalog.INVISIBILITY, 1)
+	await cast(Catalog.INVISIBILITY)
+	check(abilities.aura == &"", "Invisible no hay aura que te delate")
+	abilities.reveal()
+	player._off_hand.choose(OffHand.FREE)
+	await frames(20)
+	glow._redraw()
+	check(abilities.aura == &"" and not glow._light.visible and glow.mesh.get_surface_count() == 0, "Con la mano libre se apaga")
+	learn(Catalog.LIGHTNING, 1)
+	player.knock_down(Vector3.BACK * 3.0)
+	check(abilities.aura == &"", "Derribado también")
+
+
 func _keys() -> void:
 	await open_floor()
 	var rival := spawn(Vector3(0, 0, -6))
@@ -186,18 +443,20 @@ func _keys() -> void:
 	for i in 2:
 		player.movement_input.tap(&"offhand_next")
 		wheel.append(player._off_hand.item)
-	check(wheel == [OffHand.TELEKINESIS, OffHand.FREE], "Sin habilidades, la rueda es la de siempre: %s" % [wheel])
+	check(wheel == [OffHand.FREE, OffHand.FREE], "Sin habilidades, la rueda deja la mano libre: %s" % [wheel])
 	for id in Catalog.ACTIVE:
 		player._off_hand.choose(id)
 		check(player.abilities.selected == &"", "La que no se tiene no se lanza (%s)" % id)
 		player.movement_input.tap(&"function")
-		await frames(25)
+		# Con la mano libre F da un puñetazo: dejarlo terminar.
+		await frames(40)
 		check(player._off_hand.item == OffHand.FREE, "Ni se queda en la mano (%s)" % id)
 	check(refusals.is_empty() and landed.is_empty(), "Sin habilidades, F no lanza nada")
 	check(player.concentration == full and rival.vitality.trauma == 0.0 and not player.abilities.invisible, "Ni gastan")
 	check(player.abilities.aimed_target() == null and player.abilities.owned().is_empty(), "Ni marcan a nadie")
 	player.abilities.set_rank(Catalog.SHOVE, 3)
 	check(player._off_hand.learned.is_empty(), "El empuje no se elige: actúa solo")
+	player.abilities.set_rank(Catalog.TELEKINESIS, 1)
 	player.abilities.set_rank(Catalog.INVISIBILITY, 1)
 	check(player._off_hand.item == OffHand.FREE, "Comprar no cambia lo que lleva la mano")
 	wheel.clear()
@@ -230,7 +489,8 @@ func _keys() -> void:
 	player.concentration = full
 	player.movement_input.tap(&"function")
 	await frames(30)
-	check(refusals == [Refusal.NO_TARGET] and player.concentration == full, "De espaldas no hay a quién: %s" % [refusals])
+	check(refusals.is_empty() and landed.is_empty(), "De espaldas sale igual, sin dar a nadie: %s" % [refusals])
+	check(player.concentration < full - 20.0, "Y se paga")
 	# Pedirla al final de una esquiva la lanza al terminar; al principio, no llega.
 	player.abilities.set_rank(Catalog.INVISIBILITY, 1)
 	player._off_hand.choose(Catalog.INVISIBILITY)
@@ -374,6 +634,7 @@ func _lightning() -> void:
 	await aim_at(rival)
 	await cast(Catalog.LIGHTNING)
 	near(rival.vitality.trauma, row.damage, 0.5, "La guardia no lo para")
+	check(rival.is_dazed and not rival._melee.guard.active, "Y se la baja")
 	rival.movement_input.release_all()
 	# El blindaje absorbe su parte.
 	await frames(200)
@@ -402,23 +663,31 @@ func _lightning() -> void:
 	landed.clear()
 	await cast(Catalog.LIGHTNING)
 	await frames(25)
-	check(landed.is_empty() and player.concentration == player.max_concentration, "Y no se gasta")
+	check(landed.is_empty() and rival.vitality.trauma == 0.0, "El rayo muere en él")
+	near(player.abilities._aim_end(row.range).z, -3.85, 0.1, "Ahí se ve terminar")
 	wall.free()
 	await frames(2)
 	check(player.abilities.aimed_target() == rival, "Sin muro vuelve a marcarlo")
-	# Por qué no sale: a quien miras está lejos, o no hay nadie.
+	# Lejos o sin nadie sale igual, y no da a nadie.
 	rival.respawn(Vector3(0, 0, -25), 0.0)
 	await frames(20)
 	await aim_at(rival)
-	refusals.clear()
-	await cast(Catalog.LIGHTNING)
-	await frames(25)
-	check(refusals == [Refusal.TOO_FAR], "Avisa de que está lejos %s" % [refusals])
+	for turned in [false, true]:
+		if turned:
+			player.rotate_y(PI)
+			await frames(5)
+		refusals.clear()
+		var casts := []
+		var count := func(id: StringName) -> void: casts.append(id)
+		player.abilities.cast.connect(count)
+		await cast(Catalog.LIGHTNING)
+		near(player.max_concentration - player.concentration, Catalog.COSTS[Catalog.LIGHTNING], 0.01, "Al aire también se paga")
+		check(casts == [Catalog.LIGHTNING] and refusals.is_empty() and player._off_hand.cast_left > 0.0, "Hace el gesto y no se queja")
+		check(landed.is_empty() and rival.vitality.trauma == 0.0, "No alcanza a nadie")
+		near(player.abilities._aim_end(row.range).distance_to(Controller.chest_of(player)), row.range, 0.1, "Y se pierde a su alcance")
+		player.abilities.cast.disconnect(count)
+		await frames(30)
 	player.rotate_y(PI)
-	refusals.clear()
-	await cast(Catalog.LIGHTNING)
-	await frames(25)
-	check(refusals == [Refusal.NO_TARGET], "O de que no hay nadie %s" % [refusals])
 	rival.respawn(Vector3(0, 0, -8), 0.0)
 	await frames(20)
 	await aim_at(rival)
@@ -426,9 +695,71 @@ func _lightning() -> void:
 	rival.take_damage(500.0)
 	await frames(40)
 	check(player.abilities.aimed_target() == null, "A quien no está consciente no se le lanza")
+	await _stun()
 	await _finish_rising()
 	await _low_cover()
 	await _chain()
+
+
+## Aturde: corta lo que hacía y lo deja quieto lo que dice su nivel, sin encadenarse.
+func _stun() -> void:
+	for rank in [1, 2, 3]:
+		await open_floor()
+		learn(Catalog.LIGHTNING, rank)
+		var row := Catalog.values(Catalog.LIGHTNING, rank)
+		var rival := spawn(Vector3(0, 0, -9), PI)
+		await aim_at(rival)
+		rival.movement_input.move = Vector2.UP
+		rival.movement_input.set_held(&"sprint", true)
+		await frames(15)
+		await aim_at(rival, 3)
+		rival.movement_input.tap(&"attack")
+		await frames(3)
+		check(rival._melee.strike.is_busy(), "Viene pegando")
+		await cast(Catalog.LIGHTNING)
+		check(rival.is_dazed and rival.is_exposed and not rival.posture.is_broken, "Queda aturdido, con la postura en pie")
+		check(not rival._melee.strike.is_busy(), "Y se le corta el golpe")
+		var time := 2.0 / 60.0
+		var acted := false
+		while rival.is_dazed and time < 4.0:
+			if int(time * 60.0) % 10 == 0:
+				for action: StringName in [&"attack", &"block-aim", &"jump", &"kick"]:
+					rival.movement_input.tap(action)
+			await physics_frame
+			time += 1.0 / 60.0
+			acted = acted or (rival.is_dazed and (rival._melee.strike.is_busy() or rival._melee.guard.active or rival.is_dashing or not rival.is_on_floor()))
+		near(time, row.stun, 0.06, "Nivel %d: lo que dura" % rank)
+		check(not acted, "Ni pega, ni se cubre, ni salta")
+		# Otro rayo enseguida duele, pero no lo vuelve a aturdir.
+		rival.movement_input.release_all()
+		await frames(20)
+		await aim_at(rival, 12)
+		var before: float = rival.vitality.available()
+		await cast(Catalog.LIGHTNING)
+		check(not rival._stun_left > 0.0 and rival.vitality.available() < before - 10.0, "El siguiente hiere sin aturdir")
+		await frames(int((float(row.stun) + rival.STUN_REST) * 60.0))
+		rival.respawn(Vector3(0, 0, -8), PI)
+		await frames(10)
+		await aim_at(rival, 12)
+		await cast(Catalog.LIGHTNING)
+		check(rival.is_dazed, "Pasado un rato, otra vez sí")
+	# Derribado o inconsciente ya no está aturdido.
+	await open_floor()
+	learn(Catalog.LIGHTNING, 3)
+	var rival := spawn(Vector3(0, 0, -7), PI)
+	await aim_at(rival)
+	await cast(Catalog.LIGHTNING)
+	rival.take_damage(500.0)
+	await frames(3)
+	check(not rival.is_dazed, "Inconsciente, tampoco")
+	# A quien lo recibe se le acaba la invisibilidad.
+	await frames(40)
+	learn(Catalog.INVISIBILITY, 3)
+	await cast(Catalog.INVISIBILITY)
+	check(player.abilities.invisible, "Invisible")
+	player.receive_spell(Vector3.FORWARD, 5.0, 5.0, 0.8)
+	await frames(2)
+	check(player.is_dazed and not player.abilities.invisible, "El aturdido no se sostiene invisible")
 
 
 ## Rematado a medio levantarse, vuelve al suelo: no se queda inconsciente y de pie.
@@ -475,7 +806,7 @@ func _low_cover() -> void:
 	landed.clear()
 	await cast(Catalog.LIGHTNING)
 	await frames(25)
-	check(landed.is_empty() and player.concentration == player.max_concentration, "Ni se gasta")
+	check(landed.is_empty() and rival.vitality.trauma == 0.0, "El rayo da en el murete")
 
 
 ## Salta de uno a otro según el nivel.
@@ -570,7 +901,8 @@ func _mind_trick() -> void:
 	check(player.abilities.aimed_target() == null, "No se acumula")
 	await cast(Catalog.MIND_TRICK)
 	await frames(25)
-	check(refusals == [Refusal.NO_TARGET] and player.concentration == player.max_concentration, "Ni se gasta: %s" % [refusals])
+	check(refusals.is_empty() and landed == [rival], "Sale al aire: %s" % [refusals])
+	near(rival.posture.recovery_left, 1.0, 1.0, "Y no lo alarga")
 	# Un golpe no lo despierta.
 	rival.receive_spell(Vector3.FORWARD, 10.0, 10.0)
 	await frames(5)
@@ -861,7 +1193,7 @@ func _against_gunners() -> void:
 	for gun: StringName in [&"launcher", &"shotgun"]:
 		bot._weapons.ammo[gun] = 5
 	brain._engage(player)
-	check(await until(func() -> bool: return bot._weapons.equipped == &"launcher" and not bot._weapons.switching, 3.0), "A 9 m saca el lanzacohetes")
+	check(await until(func() -> bool: return bot._weapons.equipped == &"launcher" and not bot._weapons.switching, 3.0), "A 9 m saca el lanzagranadas")
 	player.respawn(Vector3(6, 0.05, 17.5), PI / 2.0)
 	bot.global_position = Vector3(-3, 0.05, 17.5)
 	bot.velocity = Vector3.ZERO
@@ -1027,6 +1359,7 @@ func _acrobatics() -> void:
 		player.movement_input.set_held(&"jump", false)
 		check(await until(func() -> bool: return not player.is_on_floor(), 0.5) and not player.is_dashing, "Salta")
 		if flip:
+			player.abilities.set_rank(Catalog.ACROBATICS, 3)
 			player.movement_input.set_held(&"crouch", true)
 			check(await until(func() -> bool: return player.is_air_flipping, 0.3), "Da una voltereta")
 		# Aparece justo delante, a la altura del vuelo.
@@ -1057,6 +1390,7 @@ func _acrobatics() -> void:
 		await frames(1)
 		input.set_held(&"jump", true)
 		var charging := 0
+		var supports := 0
 		for i in 30:
 			if i == 5:
 				input.set_held(&"jump", false)
@@ -1064,12 +1398,40 @@ func _acrobatics() -> void:
 			if not player.is_on_floor():
 				break
 			charging += int(Controller.Shove.is_charging(player))
-		check(not player.is_on_floor() and charging == 0, "En el apoyo %d de un bunny hop, no (%d pasos)" % [hop, charging])
+			supports += 1
+		check(not player.is_on_floor() and charging == supports, "En el apoyo %d de un bunny hop, sí (%d de %d pasos)" % [hop, charging, supports])
+		check(Controller.Shove.is_charging(player) == (player.bhop_chain_count > 0), "Y en el aire, si ya encadena")
 	# Al dejar de saltar vuelve a ser una carrera.
 	await until(func() -> bool: return player.is_on_floor(), 2.0)
-	check(not Controller.Shove.is_charging(player), "Recién caído del último, todavía no")
+	check(Controller.Shove.is_charging(player), "Recién caído del último, también")
 	await frames(20)
 	check(Controller.Shove.is_charging(player), "Y si sigue corriendo, sí")
+	# En pleno vuelo de la cadena aparta a quien se cruza, y sigue saltando.
+	for in_air in [true, false]:
+		await open_floor()
+		player.abilities.set_rank(Catalog.SHOVE, 3)
+		input = player.movement_input
+		input.move = Vector2(0, -1)
+		input.set_held(&"sprint", true)
+		await frames(40)
+		for hop in 3:
+			input.set_held(&"jump", true)
+			await frames(6)
+			input.set_held(&"jump", false)
+			await until(func() -> bool: return not player.is_on_floor(), 0.5)
+			if hop < 2:
+				await until(func() -> bool: return player.is_on_floor(), 2.0)
+		check(player.bhop_chain_count > 0, "Encadena (%d)" % player.bhop_chain_count)
+		if not in_air:
+			await until(func() -> bool: return player.is_on_floor(), 2.0)
+			input.set_held(&"jump", true)
+		var pace: float = player.get_horizontal_speed()
+		var rival := spawn(Vector3(player.global_position.x + 0.1, player.global_position.y - 0.05 if in_air else 0.0, player.global_position.z - 1.3), PI)
+		await frames(5)
+		input.set_held(&"jump", false)
+		await frames(10)
+		check(pushed == [rival], "%s de un bunny hop empuja (%d)" % ["En el aire" if in_air else "En el apoyo", pushed.size()])
+		check(player.get_horizontal_speed() > pace * 0.85 and not player.is_stumbling, "Y no pierde el paso (%.1f de %.1f m/s)" % [player.get_horizontal_speed(), pace])
 	# La esquiva frontal enlaza con el bunny hop, pero al salir de ella se corre.
 	await open_floor()
 	player.abilities.set_rank(Catalog.SHOVE, 3)
@@ -1219,13 +1581,12 @@ func lift(other: CharacterBody3D) -> void:
 
 func _telekinesis() -> void:
 	var hurt: Array[float] = []
-	for rank in 4:
-		# Sin mejorarla, lo de siempre.
-		var row: Dictionary = Catalog.values(Catalog.TELEKINESIS, rank) if rank > 0 else {"range": 14.0, "throw": 1.0, "cost": 1.0}
+	for rank in [1, 2, 3]:
+		var row: Dictionary = Catalog.values(Catalog.TELEKINESIS, rank)
 		var tag := "nivel %d" % rank
 		await open_floor()
 		player.abilities.set_rank(Catalog.TELEKINESIS, rank)
-		check(player.abilities.owned().is_empty(), "No es de las que se compran para poder usarlas (%s)" % tag)
+		check(player.abilities.owned() == [Catalog.TELEKINESIS], "Se desbloquea al comprarla (%s)" % tag)
 		player._off_hand.choose(OffHand.TELEKINESIS)
 		var rival := spawn(Vector3(0, 0, -(float(row.range) + 0.5)), PI)
 		await frames(8)
@@ -1238,14 +1599,14 @@ func _telekinesis() -> void:
 		await frames(100)
 		var before: float = player.concentration
 		await frames(60)
-		near(before - player.concentration, 2.0 * (1.0 + rival._ragdoll.total_mass() / 25.0) * float(row.cost), 0.02, "Concentración por segundo (%s)" % tag)
+		near(before - player.concentration, 4.0 * (1.0 + rival._ragdoll.total_mass() / 25.0) * float(row.cost), 0.02, "Concentración por segundo (%s)" % tag)
 		# Contra un muro, a la vista de frente.
 		box(Vector3(0, 3, -10), Vector3(14, 6, 1))
 		player.camera_mount.rotation.x = 0.0
 		await frames(40)
 		before = player.concentration
 		player.movement_input.tap(&"throw_object")
-		near(before - player.concentration, 8.0 * float(row.cost), 0.001, "Lanzar cuesta (%s)" % tag)
+		near(before - player.concentration, 16.0 * float(row.cost), 0.001, "Lanzar cuesta (%s)" % tag)
 		check(player._tk.held == null, "Sale lanzado (%s)" % tag)
 		await frames(1)
 		near(rival._ragdoll.center_velocity().length(), 12.0 * float(row.throw), 0.5, "Velocidad al lanzarlo (%s)" % tag)
@@ -1261,15 +1622,15 @@ func _telekinesis() -> void:
 		stage.add_child(crate)
 		await frames(2)
 		player._tk.grab(crate, player._tk_chest())
-		near(player._tk.hold_cost(), 2.0 * 1.4 * float(row.cost), 0.001, "Sostener 10 kg (%s)" % tag)
+		near(player._tk.hold_cost(), 4.0 * 1.4 * float(row.cost), 0.001, "Sostener 10 kg (%s)" % tag)
 		player._tk.throw(crate.global_position + Vector3(5, 0, -5))
 		near(crate.linear_velocity.length(), 17.0 * float(row.throw), 0.01, "Un objeto de 10 kg (%s)" % tag)
 	print("  daño al estrellar a alguien, por nivel: ", hurt.map(func(value: float) -> String: return "%.0f" % value))
-	for rank in [1, 2, 3]:
+	for rank in [1, 2]:
 		check(hurt[rank] > hurt[rank - 1] + 2.0, "Con más nivel, estrellarlo duele más (%.1f y %.1f)" % [hurt[rank - 1], hurt[rank]])
-	check(hurt[0] > 8.0 and hurt[3] < 45.0, "Ni al máximo tumba de un golpe a un bot entero (%.1f)" % hurt[3])
+	check(hurt[0] > 8.0 and hurt[2] < 45.0, "Ni al máximo tumba de un golpe a un bot entero (%.1f)" % hurt[2])
 	player.abilities.set_rank(Catalog.TELEKINESIS, 0)
-	check(player._tk.upgrade.is_empty() and player._tk.reach() == 14.0, "Sin niveles vuelve a ser la de siempre")
+	check(player._tk.upgrade.is_empty() and not player._off_hand.available(OffHand.TELEKINESIS, &"unarmed", player.inventory), "Sin niveles queda bloqueada")
 	await _bowling()
 	await _over_the_wall()
 
@@ -1298,7 +1659,7 @@ func _bowling() -> void:
 			thrown.global_position = Vector3(0, 0.1, 2)
 			hit.global_position = Vector3(0, 0.1, -1.5)
 			third.global_position = Vector3(8, 0.1, 8)
-			player._off_hand.choose(OffHand.TELEKINESIS)
+			learn(Catalog.TELEKINESIS, 1)
 			await frames(30)
 			if tag == "sin vida de antes":
 				thrown.take_damage(0.0, 500.0)
@@ -1350,7 +1711,7 @@ func _over_the_wall() -> void:
 	player.global_position = Vector3(-18.85, 2.0, 0)
 	player.rotation.y = 0.0
 	bot.global_position = Vector3(-18.85, 2.0, -4)
-	player._off_hand.choose(OffHand.TELEKINESIS)
+	learn(Catalog.TELEKINESIS, 1)
 	await frames(30)
 	await lift(bot)
 	await frames(18)
@@ -1367,3 +1728,293 @@ func _over_the_wall() -> void:
 	check(await until(func() -> bool: return bot.vitality.is_conscious(), arena.bot_respawn_delay + 1.0), "Reaparece")
 	await frames(20)
 	check(bot.global_position.y > -0.5 and arena.falls[bot] == 1 and arena.knockouts[player] == 1, "En el mapa y contado una sola vez")
+
+
+# =============================================================================
+# SUPERREFLEJO
+# =============================================================================
+
+const Rocket = preload("res://scripts/player/weapons/rocket.gd")
+const Grenade = preload("res://scripts/player/weapons/grenade.gd")
+const Pickup = preload("res://scripts/inventory/item_pickup.gd")
+const Impact = preload("res://scripts/inventory/thrown_impact.gd")
+const GunData = preload("res://scripts/player/weapons/gun_catalog.gd")
+const SHOT_MASK := 1 | 2
+
+
+## El jugador en guardia y un tirador a `distance` metros, que lo mira.
+func _standoff(rank: int, distance := 8.0) -> CharacterBody3D:
+	await open_floor()
+	var rival := spawn(Vector3(0, 0, -distance), PI)
+	player.abilities.set_rank(Catalog.SUPER_REFLEX, rank)
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(30)
+	check(player._melee.guard.active, "En guardia")
+	return rival
+
+
+## Una bala de `gun` desde el pecho de `from` al de `to`.
+func _shoot(from: CharacterBody3D, to: CharacterBody3D, gun := &"pistol") -> void:
+	var chest := Controller.chest_of(from)
+	from._weapons.fire_line(chest, chest, Controller.chest_of(to), GunData.GUNS[gun])
+
+
+func _hurt(body: CharacterBody3D) -> float:
+	return body.vitality.max_vitality - body.vitality.available()
+
+
+func _reflex() -> void:
+	check(Catalog.SUPER_REFLEX not in Catalog.ACTIVE, "Actúa solo: no se elige con la rueda")
+	var rival := await _standoff(0)
+	_shoot(rival, player)
+	await frames(3)
+	check(_hurt(player) > 17.0, "Sin la habilidad, la guardia no para una bala")
+	for rank in [1, 2, 3]:
+		rival = await _standoff(rank)
+		_shoot(rival, player)
+		await frames(3)
+		check(_hurt(player) == 0.0, "Nivel %d: la bala no llega" % rank)
+		near(player.max_concentration - player.concentration, [9.0, 6.75, 4.5][rank - 1], 0.01, "Lo que cuesta")
+		near(_hurt(rival), [0.0, 9.0, 18.0][rank - 1], 0.4, "Nivel %d: lo que vuelve" % rank)
+		check(landed == ([] if rank == 1 else [rival]), "Y cuenta como disparo propio")
+	# Sin guardia, por la espalda o sin concentración, entra.
+	player.movement_input.set_held(&"block-aim", false)
+	await frames(20)
+	_shoot(rival, player)
+	await frames(3)
+	check(_hurt(player) > 17.0, "Con la guardia baja, hiere")
+	rival = await _standoff(3)
+	# Colgado a la espalda, el escudo pararía la bala.
+	player.inventory.remove(&"shield")
+	player.rotate_y(PI)
+	await frames(2)
+	_shoot(rival, player)
+	await frames(3)
+	near(_hurt(player), 22.5, 0.4, "Por la espalda hiere más")
+	check(player.concentration == player.max_concentration, "Y no gasta")
+	rival = await _standoff(3)
+	player.concentration = 1.0
+	_shoot(rival, player)
+	await frames(3)
+	check(_hurt(player) > 17.0 and _hurt(rival) == 0.0, "Sin concentración, hiere")
+	# Entre dos con la habilidad, la bala no va y viene.
+	rival = await _standoff(3)
+	rival.abilities.set_rank(Catalog.SUPER_REFLEX, 3)
+	rival.movement_input.set_held(&"block-aim", true)
+	await frames(20)
+	_shoot(rival, player)
+	await frames(6)
+	check(_hurt(player) == 0.0 and _hurt(rival) == 0.0, "Devuelta a otro que desvía, se pierde")
+	near(rival.max_concentration - rival.concentration, 4.5, 0.01, "Cada uno paga una vez")
+	# De un disparo real: el arma del rival, con su cadencia, y él cae por sus propias balas.
+	rival = await _standoff(3)
+	rival.inventory.add(&"shotgun")
+	rival.equip(&"shotgun")
+	rival.vitality.take_damage(0.0, 60.0)
+	await frames(60)
+	rival.movement_input.tap(&"attack")
+	await frames(30)
+	check(rival._weapons.ammo[&"shotgun"] == 5 and _hurt(player) == 0.0, "Aparta la perdigonada entera")
+	check(rival.vitality.is_dead(), "Y quien disparó cae con ella (%.0f)" % _hurt(rival))
+	await _reflex_projectiles()
+
+
+func _reflex_projectiles() -> void:
+	# El cohete es el del redentor. Aquí se mide el desvío, no la explosión: con sus 10 m
+	# de radio, devuelto al rival alcanzaría también al jugador.
+	var round: Dictionary = GunData.GUNS[&"redeemer"].duplicate()
+	round.radius = 4.2
+	for rank in [0, 1, 3]:
+		var rival := await _standoff(rank, 10.0)
+		var rocket := Rocket.new()
+		stage.add_child(rocket)
+		rocket.launch(rival, Controller.chest_of(rival), Controller.chest_of(player), round, SHOT_MASK, Callable())
+		await frames(80)
+		if rank == 0:
+			check(_hurt(player) > 50.0, "Sin la habilidad, el cohete estalla en la guardia")
+		else:
+			check(_hurt(player) == 0.0, "Nivel %d: el cohete no estalla encima (%.0f)" % [rank, _hurt(player)])
+			near(player.max_concentration - player.concentration, 42.0 if rank == 1 else 21.0, 0.01, "Desviar un cohete")
+			check((_hurt(rival) > 50.0) == (rank == 3), "Nivel %d: %s" % [rank, "vuelve a quien lo lanzó" if rank == 3 else "se va a otro lado"])
+	for rank in [0, 3]:
+		var rival := await _standoff(rank, 10.0)
+		var grenade := Grenade.new()
+		stage.add_child(grenade)
+		grenade.toss(rival, Controller.chest_of(rival), Controller.chest_of(player), SHOT_MASK, Callable())
+		await frames(180)
+		check((_hurt(player) > 0.0) == (rank == 0), "Granada, nivel %d: al jugador %.0f" % [rank, _hurt(player)])
+		check((_hurt(rival) > 0.0) == (rank == 3), "Granada, nivel %d: al rival %.0f" % [rank, _hurt(rival)])
+	for rank in [0, 3]:
+		var rival := await _standoff(rank, 5.0)
+		var item: RigidBody3D = Pickup.create(&"knife")
+		stage.add_child(item)
+		item.global_position = Controller.chest_of(player) + Vector3(0, 0.1, -2.5)
+		item.linear_velocity = Vector3(0, 0.5, 14)
+		Impact.arm(item, rival)
+		await frames(60)
+		check((_hurt(player) > 0.0) == (rank == 0), "Daga lanzada, nivel %d: al jugador %.0f" % [rank, _hurt(player)])
+		check((_hurt(rival) > 0.0) == (rank == 3), "Daga lanzada, nivel %d: al rival %.0f" % [rank, _hurt(rival)])
+	# La granada propia que vuelve de un rebote se aparta, no se manda hacia uno mismo.
+	await _standoff(3)
+	var own := Grenade.new()
+	stage.add_child(own)
+	own.toss(player, Controller.chest_of(player) + Vector3(0, 0, -5), Controller.chest_of(player), SHOT_MASK, Callable())
+	own._fuse = 1.6
+	await frames(60)
+	check(player.concentration < player.max_concentration and own._velocity.dot(Vector3.FORWARD) > 0.0, "La granada propia se aparta")
+	own.free()
+	# Lo pesado pide más concentración de la que hay.
+	await _standoff(3)
+	check(player.deflect_projectile(Vector3.BACK, Controller.chest_of(player), 40.0 * 8.0, null) == Vector3.ZERO
+		and player.concentration == player.max_concentration, "Una caja de 40 kg no se desvía")
+	player.movement_input.set_held(&"block-aim", false)
+
+
+# =============================================================================
+# ESCUDO DE ENERGÍA
+# =============================================================================
+
+## Cubre como el escudo de acero, pero lo paga la concentración.
+func _force_shield() -> void:
+	for rank in [1, 2, 3]:
+		await open_floor()
+		# Sin el de acero, que a la espalda también para balas.
+		player.inventory.remove(&"shield", 1)
+		learn(Catalog.FORCE_SHIELD, rank)
+		var row := Catalog.values(Catalog.FORCE_SHIELD, rank)
+		await frames(5)
+		check(not player.abilities.shield_raised and not player._off_hand_pose.force.visible, "Elegido no se ve hasta cubrirse")
+		check(player._off_hand.hand_free, "Ni ocupa la mano")
+		player.movement_input.set_held(&"block-aim", true)
+		await frames(20)
+		check(player.abilities.shield_raised and player._melee.guard.shield and player._off_hand_pose.force.visible, "El clic derecho lo levanta")
+		var middle: Vector3 = player.to_local(player._off_hand_pose.force.to_global(Vector3(0, 0.06, -0.17)))
+		check(middle.z < -0.35 and middle.y > 0.9 and absf(middle.x) < 0.3, "Delante del pecho (%s)" % middle)
+		# Mantenerlo gasta concentración, y nada de estamina.
+		player.concentration = player.max_concentration
+		await frames(60)
+		near(player.max_concentration - player.concentration, row.drain, 0.3, "Nivel %d: un segundo en alto" % rank)
+		check(player.stamina == player.max_stamina, "La estamina no se toca")
+		# Una bala.
+		var chest: Vector3 = player.global_position + Vector3(0, 1.2, -0.3)
+		var had: float = player.concentration
+		check(player.receive_shot(Vector3.BACK, chest, 18.0, 3.0) != null and player.vitality.wounds == 0.0, "Para la bala")
+		near(had - player.concentration, 3.0 * Catalog.SHOT_STAMINA * row.cost, 0.3, "Nivel %d: lo que cuesta" % rank)
+		check(player.receive_shot(Vector3.FORWARD, chest, 1.0, 0.1) == null, "Por la espalda, no")
+		player.movement_input.set_held(&"block-aim", false)
+		await frames(20)
+		check(not player.abilities.shield_raised and not player._off_hand_pose.force.visible, "Al soltar desaparece")
+		check(player.receive_shot(Vector3.BACK, chest, 1.0, 0.1) == null, "Y ya no para nada")
+	# Un golpe: sin daño, y desde más de lado que con los brazos.
+	await open_floor()
+	learn(Catalog.FORCE_SHIELD, 1)
+	var rival := spawn(Vector3(0, 0, -1.2), PI)
+	await frames(5)
+	var results := []
+	rival._melee.hit_landed.connect(func(_who: Node3D, result: int) -> void: results.append(result))
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(30)
+	player.concentration = player.max_concentration
+	rival.movement_input.tap(&"attack")
+	await frames(30)
+	check(results == [Guard.Result.BLOCKED] and player.vitality.trauma == 0.0, "Para el puñetazo entero (%s)" % [results])
+	check(player.max_concentration - player.concentration > Catalog.RANKS[Catalog.FORCE_SHIELD][0].drain * 0.5 + 2.0, "Y lo paga la concentración")
+	check(player.stamina == player.max_stamina, "No la estamina")
+	var ahead := Vector3.FORWARD
+	check(player._melee.guard.covers(ahead, ahead.rotated(Vector3.UP, deg_to_rad(110.0))), "Cubre el mismo arco que el de acero")
+	check(player._melee.back_damage(-ahead) == 1.5, "No pesa: por la espalda, lo normal")
+	check(is_inf(player.turn_limit()), "Ni frena el giro")
+	# F golpea con él; en guardia, sin bajarla.
+	await frames(40)
+	var strikes := []
+	player._melee.strike_started.connect(func(kind: int, _cut: int) -> void: strikes.append(kind))
+	var stood: Vector3 = rival.global_position
+	player.concentration = player.max_concentration
+	player.movement_input.tap(&"function")
+	await frames(30)
+	check(strikes == [Strikes.Kind.BASH] and player._melee.guard.active, "F golpea sin bajarlo (%s)" % [strikes])
+	check(rival.global_position.distance_to(stood) > 0.1, "Y aparta al rival")
+	check(player.max_concentration - player.concentration > Catalog.FORCE_BASH, "También se paga")
+	player.movement_input.set_held(&"block-aim", false)
+	# Se agota: se deshace, avisa y la guardia queda en la de siempre.
+	await open_floor()
+	learn(Catalog.FORCE_SHIELD, 1)
+	player.concentration = 7.0
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(20)
+	check(player.abilities.shield_raised, "Con poco también se levanta")
+	check(await until(func() -> bool: return not player.abilities.shield_raised, 2.0), "Sin concentración se deshace")
+	check(refusals == [Refusal.CONCENTRATION] and not player._melee.guard.active, "Y avisa %s" % [refusals])
+	player.movement_input.set_held(&"block-aim", false)
+	await frames(2)
+	player.concentration = 1.0
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(10)
+	check(player._melee.guard.active and not player._melee.shield, "Queda cubrirse con los brazos")
+	player.movement_input.set_held(&"block-aim", false)
+	await frames(20)
+	refusals.clear()
+	player.concentration = 1.0
+	player.movement_input.tap(&"function")
+	await frames(3)
+	check(refusals == [Refusal.CONCENTRATION] and not player._melee.strike.is_busy(), "Tampoco se golpea con él")
+	# Una bala que no puede pagar lo rompe y entra.
+	await open_floor()
+	learn(Catalog.FORCE_SHIELD, 1)
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(20)
+	player.concentration = 6.0
+	check(player.receive_shot(Vector3.BACK, player.global_position + Vector3(0, 1.2, -0.3), 18.0, 3.0) == null, "La que no puede pagar pasa")
+	check(player.vitality.wounds > 0.0 and not player._melee.guard.active, "Hiere y rompe la guardia")
+	player.movement_input.set_held(&"block-aim", false)
+	# Con un arma de dos manos flota delante; con una de fuego, además, se apunta.
+	for weapon: StringName in [&"staff", &"rifle", &"pistol"]:
+		await open_floor()
+		if not player.inventory.has(weapon):
+			player.inventory.add(weapon)
+		learn(Catalog.FORCE_SHIELD, 1)
+		player.movement_input.tap(weapon)
+		await frames(60)
+		check(player._weapons.equipped == weapon and player.abilities.selected == Catalog.FORCE_SHIELD, "Convive con %s" % weapon)
+		player.movement_input.set_held(&"block-aim", true)
+		await frames(20)
+		check(player.abilities.shield_raised and player._off_hand_pose.force.visible, "Y lo levanta (%s)" % weapon)
+		if weapon == &"staff":
+			player.movement_input.tap(&"function")
+			await frames(6)
+			check(player._melee.strike.is_busy() and player._melee.strike.kind == Strikes.Kind.BASH, "Golpea con él")
+			await frames(50)
+			check(player._melee.guard.active, "Y sigue cubierto")
+		if weapon != &"staff":
+			check(player._weapons.pose.aim > 0.9, "Apuntando a la vez (%s)" % weapon)
+			var ammo: int = player._weapons.ammo[weapon]
+			player.movement_input.tap(&"attack")
+			await frames(8)
+			check(player._weapons.ammo[weapon] < ammo and player.abilities.shield_raised, "Dispara cubierto (%s)" % weapon)
+		player.movement_input.set_held(&"block-aim", false)
+		await frames(10)
+	# Se ve: no sirve para seguir invisible.
+	await open_floor()
+	player.abilities.set_rank(Catalog.FORCE_SHIELD, 1)
+	player.abilities.set_rank(Catalog.INVISIBILITY, 1)
+	await cast(Catalog.INVISIBILITY)
+	check(player.abilities.invisible, "Invisible")
+	await frames(30)
+	player._off_hand.choose(Catalog.FORCE_SHIELD)
+	await frames(2)
+	check(player.abilities.invisible, "Elegirlo no te delata")
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(5)
+	check(not player.abilities.invisible and ghostly(player) == 0, "Levantarlo, sí")
+	player.movement_input.set_held(&"block-aim", false)
+	# El de acero a la espalda sigue parando lo que llega por detrás, sin gastar.
+	await open_floor()
+	player.inventory.add(&"shield")
+	learn(Catalog.FORCE_SHIELD, 1)
+	player.movement_input.set_held(&"block-aim", true)
+	await frames(20)
+	if player._gear.pieces.has(&"shield") and player._gear.pieces[&"shield"].visible:
+		var left: float = player.concentration
+		var back: Vector3 = player.global_position + Vector3(0, 1.2, 0.3)
+		check(player.receive_shot(Vector3.FORWARD, back, 18.0, 3.0) != null and player.concentration == left, "El de la espalda, gratis")
+	player.movement_input.set_held(&"block-aim", false)

@@ -28,24 +28,29 @@ const LOAD_THRESHOLDS := [
 const OVERLOADED_NAME := "Sobrecarga"
 
 ## `balance` es la distancia en metros del agarre principal al centro de masa.
-## Los contenedores suman `capacity` kg.
+## Los contenedores suman `capacity` kg. Las armas `heavy` frenan el giro (turn_weight.gd)
+## y en el mapa de movimiento no se guardan: solo van en las manos.
 const ITEMS := {
 	&"pistol": {"name": "Pistola", "weight": 0.9, "kind": Kind.WEAPON, "stack": 1},
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
-	&"baton": {"name": "Vara corta", "weight": 0.6, "balance": 0.32, "kind": Kind.WEAPON, "stack": 1},
-	&"staff": {"name": "Vara larga", "weight": 1.8, "balance": 0.60, "kind": Kind.WEAPON, "stack": 1},
+	&"baton": {"name": "Maza", "weight": 0.9, "balance": 0.40, "kind": Kind.WEAPON, "stack": 1},
+	&"staff": {"name": "Montante", "weight": 2.6, "balance": 0.42, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	# En la arena con bots y en el mapa de movimiento. El peso y el balance también marcan el ritmo del golpe.
 	&"knife": {"name": "Daga", "weight": 0.3, "balance": 0.10, "kind": Kind.WEAPON, "stack": 1},
 	&"katana": {"name": "Katana", "weight": 1.2, "balance": 0.36, "kind": Kind.WEAPON, "stack": 1},
-	&"hammer": {"name": "Mazo", "weight": 3.2, "balance": 0.75, "kind": Kind.WEAPON, "stack": 1},
+	&"hammer": {"name": "Alabarda", "weight": 2.8, "balance": 0.90, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	# En la arena de armas y en el mapa de movimiento.
 	&"shotgun": {"name": "Escopeta", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
 	&"smg": {"name": "Subfusil", "weight": 2.5, "kind": Kind.WEAPON, "stack": 1},
-	&"launcher": {"name": "Lanzacohetes", "weight": 7.0, "kind": Kind.WEAPON, "stack": 1},
+	&"launcher": {"name": "Lanzagranadas", "weight": 5.0, "kind": Kind.WEAPON, "stack": 1},
 	&"rail": {"name": "Riel", "weight": 4.5, "kind": Kind.WEAPON, "stack": 1},
+	# Solo en el mapa de movimiento.
+	&"redeemer": {"name": "Redentor", "weight": 10.0, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
+	&"minigun": {"name": "Minigun", "weight": 12.0, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	&"grenade": {"name": "Granada", "weight": 0.4, "kind": Kind.SUPPLY, "stack": 6},
-	# Va en la mano secundaria (ver off_hand.gd).
+	# Van en la mano secundaria (ver off_hand.gd).
 	&"shield": {"name": "Escudo", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
+	&"rope": {"name": "Cuerda con gancho", "weight": 1.6, "kind": Kind.SUPPLY, "stack": 1},
 	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},
 	# Suministros: por ahora solo ocupan peso.
 	&"bandage": {"name": "Venda", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 20},
@@ -93,6 +98,10 @@ static func is_equipment(id: StringName) -> bool:
 
 static func capacity_bonus(id: StringName) -> float:
 	return float(ITEMS[id].get("capacity", 0.0)) if ITEMS.has(id) else 0.0
+
+
+static func is_heavy(id: StringName) -> bool:
+	return ITEMS.has(id) and ITEMS[id].get("heavy", false)
 
 
 static func stack_limit(id: StringName) -> int:

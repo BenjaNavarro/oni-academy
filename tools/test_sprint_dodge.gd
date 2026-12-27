@@ -9,6 +9,7 @@ func _run() -> void:
 	await _chain(true)
 	await _repeat()
 	await _still_jumps()
+	await _sides()
 	await _edge()
 	await _gaps()
 	print("Esquiva y sprint. Comprobaciones: ", checks, ". Fallos: ", failures)
@@ -71,6 +72,25 @@ func _chain(early: bool) -> void:
 	check(p.active_model_animation == "runtime/sprint", "Sigue en la animación de sprint")
 	check(p.get_horizontal_speed() >= p.speed_run + p.sprint_dodge_boost + 0.9, "Acelera desde la esquiva (%.2f m/s)" % p.get_horizontal_speed())
 	await dispose(world)
+
+
+## De lado y en carrera sale el salto abierto; desde parado, la esquiva corta.
+func _sides() -> void:
+	for running in [false, true]:
+		for side in [Vector2.LEFT, Vector2.RIGHT]:
+			var world := fixture(Vector3(0, 0.01, 0))
+			var p = world.get_node("Player")
+			for frame in 6:
+				await physics_frame
+			if running:
+				p.movement_input.held.assign([&"sprint"])
+			p.movement_input.move = side
+			for frame in (40 if running else 1):
+				await physics_frame
+			await _tap(p)
+			var clip := "runtime/dodge_%s%s" % ["run_" if running else "", "left" if side.x < 0.0 else "right"]
+			check(p.is_dodging and p.active_model_animation == clip, "Esquiva lateral con %s (%s)" % [clip, p.active_model_animation])
+			await dispose(world)
 
 
 ## Repetir la esquiva no acumula velocidad: para eso está el timing.

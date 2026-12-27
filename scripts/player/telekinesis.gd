@@ -24,8 +24,10 @@ const MAX_SPEED := 11.0
 ## Velocidad de lanzamiento de un objeto de hasta 10 kg (m/s); más pesado, más lento.
 const THROW_SPEED := 17.0
 ## Concentración: por segundo sosteniendo (más por cada 25 kg) y al lanzar.
-const HOLD_COST := 2.0
-const THROW_COST := 8.0
+const HOLD_COST := 4.0
+const THROW_COST := 16.0
+## Concentración que se pierde al usarla sin nada en la mira.
+const MISS_COST := 4.0
 ## Personajes: se sostienen por la cadera, con el resto del cuerpo colgando un poco.
 const CHARACTER_THROW_SPEED := 12.0
 const LIMB_GRAVITY := 0.25

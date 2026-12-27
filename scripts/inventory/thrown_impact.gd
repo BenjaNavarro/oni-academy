@@ -47,8 +47,16 @@ func _on_body_entered(body: Node) -> void:
 	var relative: Vector3 = _velocity - body.velocity
 	if relative.length() < SPEED or relative.dot(body.global_position + Vector3.UP - item.global_position) <= 0.0:
 		return
-	queue_free()
 	var thrower := _thrower if is_instance_valid(_thrower) else null
+	var away: Vector3 = body.deflect_projectile(relative.normalized(), item.global_position, item.mass * relative.length(), thrower)
+	if away != Vector3.ZERO:
+		# Desviado, sigue siendo peligroso, ahora para los demás.
+		item.linear_velocity = away * relative.length()
+		_velocity = item.linear_velocity
+		_thrower = body
+		_left = LIFE
+		return
+	queue_free()
 	body.receive_thrown(relative.normalized(), item.mass, relative.length())
 	if thrower:
 		thrower._weapons.shot_landed.emit(body)

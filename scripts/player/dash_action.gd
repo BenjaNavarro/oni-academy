@@ -18,6 +18,8 @@ var dodging: bool:
 		return active and action != &""
 ## Esquiva hacia delante esprintando: sale con más velocidad y enlaza con el bunny hop.
 var sprint := false
+## La esquiva salió desde una carrera: los lados usan el salto abierto.
+var running := false
 var _step_duration := 0.0
 var _step_vector := Vector3.ZERO
 ## Parte de la velocidad media con la que arranca la esquiva: el primer empujón.
@@ -60,6 +62,7 @@ func step_velocity(delta: float) -> Vector3:
 func start_dodge(next_action: StringName, basis: Basis, gravity: Vector3, distance: float, duration: float, delta: float, move := Vector2.ZERO) -> Vector3:
 	_step_duration = 0.0
 	sprint = false
+	running = false
 	var direction: Vector3 = basis * DIRECTIONS[next_action]
 	if move != Vector2.ZERO:
 		# Las diagonales tienen su propio clip: dodge_forward_left, dodge_back_right...

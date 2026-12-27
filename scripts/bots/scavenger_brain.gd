@@ -38,7 +38,7 @@ func _best_pickup(within: float) -> Pickup:
 		if not pickup.is_available():
 			continue
 		var distance := body.global_position.distance_to(pickup.global_position)
-		var worth := pickup.worth(body)
+		var worth := pickup.appeal(body)
 		if distance > within or worth <= _min_worth:
 			continue
 		var score := worth / (distance + 6.0)
@@ -49,7 +49,7 @@ func _best_pickup(within: float) -> Pickup:
 
 
 func _has_goal() -> bool:
-	return is_instance_valid(_wanted) and _wanted.is_available() and _wanted.worth(body) > _min_worth
+	return is_instance_valid(_wanted) and _wanted.is_available() and _wanted.appeal(body) > _min_worth
 
 
 func _patrol(delta: float) -> void:

@@ -11,6 +11,7 @@ const Keys = preload("res://scripts/bots/bot_input.gd")
 const Catalog = preload("res://scripts/tackle_run/wave_catalog.gd")
 const Technique = preload("res://scripts/tackle_run/technique.gd")
 const Brain = preload("res://scripts/tackle_run/tackler_brain.gd")
+const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 const PATIENT := 0.999
 ## Esperas antes de salir (s) con las que se prueban los obstáculos móviles.
 const WAITS := [0.0, 0.5, 1.0, 1.5, 2.0]
@@ -159,6 +160,9 @@ func _tacklers() -> void:
 
 ## Cada maniobra, `delay` segundos después del aviso, contra un guardián de frente.
 func _moves() -> void:
+	open()
+	for move in [Abilities.Acrobatics.ROLL, Abilities.Acrobatics.WALL_JUMP, Abilities.Acrobatics.AIR_FLIP, Abilities.Acrobatics.WALL_RUN]:
+		check(player.abilities.can_perform(move), "La carrera trae la acrobacia %d" % move)
 	for move in [&"dodge", &"slide", &"roll"]:
 		var brain := duel(Catalog.Tackler.GUARD)
 		var got: Array[StringName] = []

@@ -30,6 +30,11 @@ var _stance := 0.0
 var _lead := 1.0
 var _block := 0.0
 var _parry := 0.0
+## De dónde viene el golpe que se cubre (ver melee_controller.gd).
+var _cover := Vector2.ZERO
+## Recorrido del desvío (0 → 1 → 0) y hacia qué lado aparta el golpe.
+var _slide := 0.0
+var _slide_way := 1.0
 var _stagger := 0.0
 var _idle_phase := 0.0
 var _extra_twist := 0.0
@@ -38,6 +43,8 @@ var _roll := 0.0
 var _hit := Vector3.ZERO
 var _head_snap := Vector2.ZERO
 var _low_guard := 0.0
+## En plena voltereta no hay guardia ni giro de hombros: manda la animación (0..1).
+var _tumble := 0.0
 ## Bloquea con escudo: la mano principal no sube al rostro.
 var _shield := false
 ## Los pies acompañan la entrada y salida del bloqueo de los antebrazos.
@@ -58,6 +65,9 @@ var _arm_pole: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _arm_weight: Array[float] = [0.0, 0.0]
 var _off_arm_offset: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _wrist_roll: Array[float] = [0.0, 0.0]
+## Inclinación extra del tronco en los golpes aéreos (rad).
+const AIR_ARCH := 0.12
+const AIR_CRUNCH := 0.16
 var kicks: Array[KickPose] = [KickPose.new(), KickPose.new()]
 var punch := preload("res://scripts/player/animation/punch_pose.gd").new()
 var rod := preload("res://scripts/player/animation/rod_pose.gd").new()
@@ -98,12 +108,15 @@ func reset_pose() -> void:
 	_stance = 0.0
 	_block = 0.0
 	_parry = 0.0
+	_cover = Vector2.ZERO
+	_slide = 0.0
 	_stagger = 0.0
 	_idle_phase = 0.0
 	_extra_twist = 0.0
 	_lean = 0.0
 	_roll = 0.0
 	_low_guard = 0.0
+	_tumble = 0.0
 	_shield = false
 	_hit = Vector3.ZERO
 	_head_snap = Vector2.ZERO
@@ -121,18 +134,27 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_stance = melee.readiness
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
+	_cover = melee.cover
+	var flash: float = melee.guard.deflect_flash
+	_slide = sin(PI * flash) if flash > 0.0 else 0.0
+	if flash > 0.9:
+		_slide_way = signf(_cover.x) if absf(_cover.x) > 0.1 else -signf(melee.lead_blend)
 	_hit = melee.reaction
 	_head_snap = melee.head_snap
 	_shield = melee.shield
 	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 or melee.exposed else 0.0, delta * 12.0)
 	if _stance > 0.001:
 		_idle_phase = fmod(_idle_phase + delta * 4.2, TAU)
-	_low_guard = move_toward(_low_guard, 1.0 if melee.guard.low and melee.guard.active else 0.0, delta * 9.0)
-	_block = move_toward(_block, 1.0 if melee.guard.active else 0.0, delta / 0.08)
+	# Cubrirse golpeando (escudo, dos armas) no cambia la pose del golpe.
+	var covering: bool = melee.guard.active and not melee.strike.is_busy()
+	_low_guard = move_toward(_low_guard, 1.0 if melee.guard.low and covering else 0.0, delta * 9.0)
+	_tumble = move_toward(_tumble, 1.0 if melee.flipping else 0.0, delta * 10.0)
+	_block = move_toward(_block, 1.0 if covering else 0.0, delta / 0.08)
 	var busy: bool = strike.is_busy()
 	var punching: bool = busy and strike.kind == Catalog.Kind.PUNCH
 	var kicking: bool = busy and strike.kind == Catalog.Kind.KICK
 	var bashing: bool = busy and strike.kind == Catalog.Kind.BASH
+	var shoving: bool = busy and strike.kind == Catalog.Kind.SHOVE
 	var baton_swing: bool = busy and strike.kind == Catalog.Kind.BATON
 	var thrust := strike.is_rod_thrust()
 	# Dos preparaciones pueden sucederse sin pasar por la guardia. Capturar
@@ -192,7 +214,8 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		var arm_target := 1.0 if arm_on else 0.0
 		_arm_weight[i] = move_toward(_arm_weight[i], arm_target,
 			delta / (LIMB_BLEND_IN if arm_on else LIMB_BLEND_OUT))
-		var default_pole := Vector3(s * 0.42, -0.92, -0.14)
+		# Cubriendo la cabeza, los codos se abren.
+		var default_pole := Vector3(s * 0.42, -0.92, -0.14).lerp(Vector3(s * 0.9, -0.42, 0.20), maxf(0.0, _cover.y) * _block)
 		if arm_on:
 			_arm_goal[i] = _arm_strike_goal(strike, side)
 			var pole_start := default_pole if _wind_elbow.is_zero_approx() else _wind_elbow
@@ -216,6 +239,13 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 				off_target = balance * extension + Vector3(s * 0.05, 0.02, -0.08) * wind
 			else:
 				off_target = Vector3(-s * 0.04, 0.085, -0.075) * (extension + wind)
+			# Frenando, los brazos se abren para no irse hacia delante.
+			off_target += Vector3(s * 0.20, -0.10, 0.06) * kick.brake
+		elif shoving and melee.weapon == &"unarmed":
+			# Sin arma, las dos palmas salen juntas al frente desde el pecho.
+			var chest := Vector3(s * 0.15, 0.02, 0.14)
+			var out := Vector3(s * 0.15, 0.05, 0.56)
+			off_target = (chest.lerp(out, extension) - _guard_goal(side)) * minf(1.0, extension + wind)
 		elif baton_swing and strike.side != side:
 			# Recoger la mano libre para despejar el revés y equilibrar el remate.
 			off_target = Vector3(s * 0.11, 0.025, -0.12) * rod.wind
@@ -241,7 +271,8 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		elif kicking:
 			var high := maxf(0.0, float(Catalog.vertical_sign(strike.cut)))
 			var incline := 0.15 if strike.tech.low_attack else 0.32 + high * 0.19
-			lean = incline * extension - 0.085 * wind
+			# Al frenar en carrera, el peso se echa atrás contra el pie plantado.
+			lean = incline * extension - 0.085 * wind + 0.30 * kick.brake
 			roll = side * (0.11 * wind + (0.32 if kick.circular else 0.12) * extension)
 			# El hombro contrario protege la cara al girar la cadera.
 			var counter := 0.32 if kick.circular else 0.20
@@ -252,6 +283,10 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 			lean = 0.07 * wind - 0.27 * extension
 			roll = side * (0.05 * wind - 0.08 * extension)
 			_load_shift += side * (0.30 * extension - 0.20 * wind)
+		elif shoving:
+			# De frente al rival, recoger el pecho y echar el peso detrás del arma.
+			twist_target = -_stance * TWIST * _lead * (wind + extension)
+			lean = 0.10 * wind - 0.28 * extension
 		elif thrust:
 			# Recoger el hombro del arma y dejar que inicie el empuje antes
 			# de extender el brazo. A dos manos el otro hombro sigue ayudando.
@@ -263,6 +298,9 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 			twist_target = rod.twist - _stance * TWIST * _lead * (rod.wind + rod.swing)
 			lean = rod.lean
 			roll = rod.roll
+		if strike.tech.aerial and not kicking and not strike.tech.flip:
+			# Arquearse hacia atrás al armar y encogerse sobre el golpe al soltarlo.
+			lean += AIR_ARCH * wind - AIR_CRUNCH * extension
 		if thrust:
 			var shift_side := _lead
 			if melee.staff_step.first_side != 0:
@@ -280,12 +318,19 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		_load_shift = _lead * 0.18 * staff_guard
 	elif _shield and _block > 0.0:
 		# El hombro del escudo pasa adelante y el cuerpo se recoge detrás.
-		twist_target = -_lead * (_stance * TWIST + 0.34) * _block
+		var shield_side := -float(melee.main_side)
+		twist_target = (shield_side * 0.34 - _lead * _stance * TWIST) * _block
 		lean = -0.09 * _block
-		_load_shift = -_lead * 0.12 * _block
+		_load_shift = shield_side * 0.12 * _block
+	if _block > 0.0 and not busy:
+		# El cuerpo acompaña a los brazos: gira hacia el lado, se echa atrás arriba y se dobla abajo.
+		twist_target -= _cover.x * 0.34 * _block
+		lean += (0.11 * maxf(0.0, _cover.y) - 0.22 * maxf(0.0, -_cover.y)) * _block
+		roll -= _cover.x * 0.08 * _block
 	if _parry > 0.01:
 		twist_target += _lead * 0.22 * _parry
 		lean += 0.10 * _parry
+	twist_target -= _slide_way * 0.40 * _slide
 	if _stagger > 0.01:
 		lean += 0.24 * _stagger
 		twist_target -= _lead * 0.18 * _stagger
@@ -317,9 +362,18 @@ func _guard_goal(side: int) -> Vector3:
 	var blocking := Vector3(s * 0.115, 0.20 - _low_guard * 0.33, 0.23)
 	if _shield:
 		blocking = Vector3(s * 0.21, -0.06, 0.17)
+	else:
+		# Los dos antebrazos van al lado del golpe: el de ese lado por fuera y el otro cruza delante.
+		blocking.x += _cover.x * 0.17 + s * maxf(0.0, s * _cover.x) * 0.05
+		blocking.z += maxf(0.0, -s * _cover.x) * 0.10
+		var high := maxf(0.0, _cover.y)
+		var under := maxf(0.0, -_cover.y) * (1.0 - _low_guard)
+		blocking += Vector3(-s * 0.04 * high, 0.20 * high - 0.44 * under, -0.02 * high + 0.08 * under)
 	guard = guard.lerp(blocking, _block)
-	# Al desviar, los antebrazos barren hacia afuera y arriba.
-	guard += Vector3(s * 0.28, 0.09, 0.08) * _parry
+	# Parry: los antebrazos salen al encuentro del golpe.
+	guard += Vector3(s * 0.20 + _cover.x * 0.10, 0.08 + _cover.y * 0.09, 0.13) * _parry
+	# Desvío: lo acompañan hacia fuera y abajo, y vuelven.
+	guard += Vector3(_slide_way * 0.26, -0.11, 0.11) * _slide
 	guard += Vector3(s * 0.12, -0.14, -0.06) * _stagger
 	return guard
 
@@ -419,7 +473,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 	# Marco del personaje (metros) -> dirección en el espacio del rig.
 	var frame := to_rig * Basis(right, Vector3.UP, forward).scaled(Vector3.ONE * unit)
 
-	var twist := _stance * TWIST * _lead + _extra_twist + _hit.y * 0.32
+	var twist := (_stance * TWIST * _lead + _extra_twist + _hit.y * 0.32) * (1.0 - _tumble)
 	for i in _spine.size():
 		_rotate_bone(_spine[i], to_rig * right, (_lean + _hit.z * 0.44) * SPINE_SHARE[i])
 		_rotate_bone(_spine[i], to_rig * -forward, (_roll - _hit.x * 0.38) * SPINE_SHARE[i])
@@ -446,7 +500,7 @@ func _process_modification_with_delta(_delta: float) -> void:
 		var s := -1.0 if i == 0 else 1.0
 		var arm: Array = _arms[i]
 		if not -1 in arm:
-			var guard_weight := maxf(_stance, _block)
+			var guard_weight := maxf(_stance, _block) * (1.0 - _tumble)
 			var weight := maxf(guard_weight, _arm_weight[i])
 			if weight > 0.001:
 				var chest := _chest()
@@ -518,6 +572,11 @@ func _solve(chain: Array, target: Vector3, pole: Vector3, weight: float) -> void
 	_direct(chain[0], chain[1], (mid - root).normalized(), weight)
 	var mid_after := _rig.get_bone_global_pose(chain[1]).origin
 	_direct(chain[1], chain[2], (tip - mid_after).normalized(), weight)
+
+
+## Para las poses que vienen después y necesitan mover una extremidad.
+func solve(chain: Array, target: Vector3, pole: Vector3, weight: float) -> void:
+	_solve(chain, target, pole, weight)
 
 
 ## Rotar solo el hueso padre conserva el largo de cada segmento.

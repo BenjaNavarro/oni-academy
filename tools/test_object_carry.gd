@@ -652,6 +652,7 @@ func _test_lifecycle() -> void:
 
 func _start_flip(direction: Key) -> RigidBody3D:
 	fixture()
+	player.abilities.set_rank(&"acrobatics", 3)
 	var item := ball()
 	await frames(6)
 	tap(KEY_F)
@@ -675,6 +676,7 @@ func _start_flip(direction: Key) -> RigidBody3D:
 
 func _start_roll(direction: Key, sprinting: bool) -> RigidBody3D:
 	fixture()
+	player.abilities.set_rank(&"acrobatics", 1)
 	var item := ball()
 	await frames(6)
 	tap(KEY_F)

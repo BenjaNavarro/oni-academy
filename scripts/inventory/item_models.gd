@@ -12,6 +12,9 @@ const GAUZE := Color("eeeae0")
 const MED_RED := Color("c23b3b")
 const AMMO_GREEN := Color("3f4a33")
 const AMMO_DARK := Color("2b2f36")
+const HEMP := Color("e8dcc0")
+const HEMP_DARK := Color("8a6a44")
+const STEEL_CLAW := Color("9fb0bd")
 const STEEL_BLUE := Color("4a5a70")
 const STEEL_DARK := Color("2a3442")
 ## Ángulo de la tapa de la mochila abierta.
@@ -22,7 +25,7 @@ static var _materials := {}
 
 static func build(id: StringName) -> Node3D:
 	match id:
-		&"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail":
+		&"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail", &"redeemer", &"minigun":
 			var model := WeaponModel.new()
 			model.build(id)
 			return model
@@ -30,6 +33,8 @@ static func build(id: StringName) -> Node3D:
 			return backpack()
 		&"shield":
 			return shield()
+		&"rope":
+			return rope()
 		&"bandage":
 			var roll := Node3D.new()
 			tube(roll, 0.035, 0.075, GAUZE, Vector3.ZERO, Vector3.RIGHT)
@@ -181,6 +186,33 @@ static func box(parent: Node3D, size: Vector3, color: Color, at: Vector3) -> Mes
 	part.position = at
 	parent.add_child(part)
 	return part
+
+
+## Rollo de cuerda tumbado, con el gancho sujeto dentro. Origen en el centro.
+static func rope() -> Node3D:
+	var coil := Node3D.new()
+	# Vueltas algo descentradas, para que se vea enrollada a mano.
+	for turn in [[0.105, Vector3(0.0, -0.022, 0.004)], [0.112, Vector3(0.005, 0.0, 0.0)], [0.103, Vector3(-0.004, 0.022, -0.003)]]:
+		var loop := TorusMesh.new()
+		loop.inner_radius = turn[0] - 0.013
+		loop.outer_radius = turn[0] + 0.013
+		loop.rings = 24
+		loop.ring_segments = 8
+		loop.material = material(HEMP)
+		var part := MeshInstance3D.new()
+		part.mesh = loop
+		part.position = turn[1]
+		coil.add_child(part)
+	# Atadura en dos lados del rollo.
+	for side in [-1.0, 1.0]:
+		box(coil, Vector3(0.05, 0.085, 0.022), HEMP_DARK, Vector3(side * 0.108, 0, 0))
+	# El gancho cruza el rollo de lado a lado, con las uñas hacia +Z.
+	tube(coil, 0.012, 0.17, STEEL_CLAW, Vector3(0, 0.02, 0.0), Vector3.BACK)
+	for i in 3:
+		var prong := box(coil, Vector3(0.016, 0.016, 0.085), STEEL_CLAW, Vector3.ZERO)
+		var turn := Basis(Vector3.BACK, TAU * i / 3.0)
+		prong.transform = Transform3D(turn * Basis(Vector3.RIGHT, 0.75), Vector3(0, 0.02, 0.058) + turn * Vector3(0, 0.03, 0))
+	return coil
 
 
 ## Cilindro con el eje a lo largo de `axis`.

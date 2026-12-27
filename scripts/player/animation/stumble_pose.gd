@@ -27,6 +27,8 @@ const BRACE_REACH := 0.9
 ## Distancia máxima del hombro al apoyo para que el brazo llegue (m).
 const ARM_REACH := 0.72
 
+## Parte del torso que ya lleva otra pose (la postura rota): aquí no se inclina.
+var yielded := 0.0
 var weight := 0.0
 ## Peso del apoyo de cada mano: 0 = izquierda, 1 = derecha.
 var brace: Array[float] = [0.0, 0.0]
@@ -64,6 +66,7 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, stumble: Stumble) -> void:
 
 func reset_pose() -> void:
 	weight = 0.0
+	yielded = 0.0
 	brace = [0.0, 0.0]
 	_bracing = [false, false]
 	_trailing = -1
@@ -142,13 +145,14 @@ func _process_modification_with_delta(delta: float) -> void:
 			_trail_leg(time, side_axis)
 
 		# Torso: se vence hacia donde va y se balancea mientras lo recupera.
-		var lean := LEAN * amount / maxf(_spine.size(), 1.0)
+		var bend := amount * (1.0 - yielded)
+		var lean := LEAN * bend / maxf(_spine.size(), 1.0)
 		if _stumble.kind == Stumble.Kind.RECOIL:
 			lean *= 0.6
-		var roll := WOBBLE * amount * sin(time * 13.0) / maxf(_spine.size(), 1.0)
+		var roll := WOBBLE * bend * sin(time * 13.0) / maxf(_spine.size(), 1.0)
 		var hunch := 0.0
 		if _stumble.kind != Stumble.Kind.TRIP:
-			hunch = HUNCH * amount / maxf(_spine.size(), 1.0)
+			hunch = HUNCH * bend / maxf(_spine.size(), 1.0)
 		var right_axis := (to_rig.basis * basis.x).normalized()
 		for bone in _spine:
 			_turn(bone, Basis(right_axis, -hunch) * Basis(front_axis, roll) * Basis(side_axis, -lean))

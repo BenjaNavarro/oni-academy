@@ -1,11 +1,11 @@
 extends RefCounted
-## Empuje: al correr o esquivar, a quien tienes delante lo apartas a un lado en vez de
+## Empuje: al correr, esquivar o hacer bunny hop, a quien tienes delante lo apartas a un lado en vez de
 ## chocar con él, y sigues tu camino. No hiere ni cansa: desequilibra, y lo manda más lejos
-## cuanto más rápido vas y más Fuerza tienes. Los saltos y las volteretas no empujan.
+## cuanto más rápido vas y más Fuerza tienes. Los saltos sueltos y las volteretas no empujan.
 
 const Catalog = preload("res://scripts/player/abilities/ability_catalog.gd")
 
-## Corriendo, a la misma persona no se la vuelve a empujar hasta pasado esto (s). Cada
+## Corriendo o saltando, a la misma persona no se la vuelve a empujar hasta pasado esto (s). Cada
 ## esquiva empuja a cada uno una vez.
 const REST := 0.8
 ## Hacia dónde sale: parte hacia delante y parte hacia el lado por el que lo pasas.
@@ -25,6 +25,8 @@ const CLEARANCE := 0.4
 ## `PART_SPEED` (m/s).
 const HOLD := 0.5
 const PART_SPEED := 1.5
+## Lo mismo al pasar por encima: desde esta distancia (m) deja de chocar.
+const GLIDE := 0.6
 
 ## Empujó a `other`.
 signal pushed(other: CharacterBody3D)
@@ -62,21 +64,20 @@ func update(body: CharacterBody3D, rank: int, delta: float) -> void:
 			_let_through(body, other)
 
 
-## Corre por el suelo o esquiva, aunque acabe de recibir un golpe. Los apoyos de un bunny
-## hop no cuentan como carrera.
+## Corre por el suelo, encadena saltos de bunny hop o esquiva, aunque acabe de recibir un
+## golpe.
 static func is_charging(body: CharacterBody3D) -> bool:
 	if body.is_stumbling or body._melee.strike.is_busy() or body._melee.is_lunging:
 		return false
 	if body.is_dashing:
 		return true
-	if body._melee.stagger_left > 0.0 or not body.is_on_floor() or body.velocity.y > 0.0:
+	if body._melee.stagger_left > 0.0 or body.is_crouching or body.is_prone or body.is_diving or body.is_air_flipping \
+			or body.is_wall_running or body._standing_guard() or body._beam.active or body._push.active:
 		return false
-	# Acaba de caer de un bunny hop, o ya tiene pedido el siguiente.
-	var hopping: bool = body._jump.sprint_pending or (body.bhop_chain_count > 0 and body._bhop._jedi_bound_started
-		and body.time_since_landed <= body.bhop_window_good)
-	return not hopping and body._sprint_requested() and body._gait_speed() > body.speed_base * 1.3 \
-		and not (body.is_crouching or body.is_prone or body.is_diving or body.is_air_flipping or body.is_wall_running
-			or body._standing_guard() or body._beam.active or body._push.active)
+	# En el aire, en el apoyo entre dos saltos, o con el siguiente ya pedido.
+	if body.is_bunny_hopping() or body._jump.sprint_pending:
+		return body.get_horizontal_speed() > body.speed_base * 1.3
+	return body.is_on_floor() and body.velocity.y <= 0.0 and body._sprint_requested() and body._gait_speed() > body.speed_base * 1.3
 
 
 ## Va hacia él y se tocarán en este paso.
@@ -123,6 +124,20 @@ func _let_through(body: CharacterBody3D, other: CharacterBody3D) -> void:
 	body.add_collision_exception_with(other)
 	other.add_collision_exception_with(body)
 	_passing[other] = 0.0
+
+
+## Una voltereta de ataque pasa por encima de quien tenga debajo, sin apoyarse en él.
+func glide_over(body: CharacterBody3D) -> void:
+	for other: Node in body.get_tree().get_nodes_in_group(&"characters"):
+		if other == body or not other is CharacterBody3D:
+			continue
+		var gap: Vector3 = (other.global_position - body.global_position).slide(Vector3.UP)
+		if gap.length() >= _radius(body) + _radius(other) + GLIDE:
+			continue
+		if _passing.has(other):
+			_passing[other] = 0.0
+		else:
+			_let_through(body, other)
 
 
 ## Hasta que termina de pasarlo no chocan. Volver a hacerlo antes lo frenaría en seco, y

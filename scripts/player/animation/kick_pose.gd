@@ -19,6 +19,9 @@ var hip_advance := 0.0
 var extension := 0.0
 var circular := false
 var crouched := false
+## Frenada de la patada en carrera (0..1): la pierna que golpeó cae delante, la cadera
+## baja y el pie de apoyo derrapa detrás.
+var brake := 0.0
 var _foot_offset := Vector3.ZERO
 var _preparing := false
 var _plant_lead := 0.0
@@ -39,6 +42,7 @@ func reset() -> void:
 	_sequence = -1
 	weight = 0.0
 	plant = 0.0
+	brake = 0.0
 	_foot_offset = Vector3.ZERO
 
 
@@ -47,6 +51,7 @@ func update(delta: float, strike: Strike, kicking: bool) -> void:
 		# Un impacto o el enlace a otro ataque pueden cortar la recuperación.
 		weight = move_toward(weight, 0.0, delta * 9.0)
 		plant = move_toward(plant, 0.0, delta * 8.0)
+		brake = move_toward(brake, 0.0, delta * 8.0)
 		return
 	var s := float(strike.side)
 	var vertical := float(Catalog.vertical_sign(strike.cut))
@@ -126,6 +131,32 @@ func update(delta: float, strike: Strike, kicking: bool) -> void:
 		pivot = lerpf(_from_pivot, pivot, lift)
 		hip_yaw = lerpf(_from_yaw, hip_yaw, lift)
 
+	brake = 0.0
+	if running and not aerial and not crouched and not _preparing:
+		_skid(s, p, recovery, contact)
+
+
+## La patada en carrera no recoge la pierna: la planta delante, hunde la cadera y deja que
+## el cuerpo frene sobre los dos pies antes de volver a la guardia.
+func _skid(s: float, p: float, recovery: bool, contact: Vector3) -> void:
+	if not recovery:
+		brake = 0.3 * smoothstep(0.6, 1.0, p)
+		return
+	var down := smoothstep(0.0, 0.34, p)
+	var release := 1.0 - smoothstep(0.72, 1.0, p)
+	brake = lerpf(0.3, 1.0, down) * release
+	weight = release
+	plant = release
+	_ankle = contact.lerp(Vector3(s * 0.12, ANKLE_HEIGHT, 0.46), down)
+	_ankle.y += 0.07 * sin(PI * down)
+	_roll = s * 0.09
+	_flex = lerpf(0.96, 0.35, down)
+	extension = 1.0 - smoothstep(0.0, 0.5, p)
+	# El apoyo se abre de lado, como el pie que frena un derrape.
+	pivot = lerpf(pivot, s * 1.15, down)
+	hip_yaw = lerpf(hip_yaw, s * 0.30, down)
+	hip_advance = lerpf(hip_advance, -0.08, down)
+
 
 func _contact(strike: Strike, chamber: Vector3, sweep: float, vertical: float) -> Vector3:
 	# El catálogo describe el centro del golpe. Descontar el empeine para
@@ -150,6 +181,10 @@ func track_support(body: CharacterBody3D) -> void:
 	if plant <= 0.0:
 		_foot_offset = Vector3.ZERO
 		return
+	# Derrapando, el apoyo resbala con el cuerpo en vez de quedarse atrás.
+	if brake >= 0.3:
+		_foot_offset = _foot_offset.move_toward(Vector3.ZERO, body.get_physics_process_delta_time() * 2.0)
+		return
 	var delta := body.get_physics_process_delta_time()
 	var motion := body.global_basis.inverse() * (body.get_position_delta() - body.get_platform_velocity() * delta)
 	motion.y = 0.0
@@ -166,6 +201,7 @@ func support_ankle(side: int, local: Vector3) -> Vector3:
 	var ball := Vector3(side * 0.18, ANKLE_HEIGHT, -0.16)
 	if crouched:
 		ball = Vector3(side * 0.29, ANKLE_HEIGHT, 0.06)
+	ball.z = lerpf(ball.z, 0.20, brake)
 	var heel := Vector3.BACK.rotated(Vector3.UP, pivot) * TOE_FORWARD
 	return local.lerp(ball + heel + _foot_offset, plant)
 

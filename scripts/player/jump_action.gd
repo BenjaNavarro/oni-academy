@@ -20,8 +20,13 @@ func tick(delta: float) -> void:
 	if cooldown > 0.0:
 		cooldown -= delta
 
-func advance_charge(delta: float) -> void:
-	charge = min(charge + delta * CHARGE_RATE, max_charge)
+## El tramo extra comparte la carga para que cualquier cancelación borre ambos.
+func advance_charge(delta: float, extra_seconds := 0.0) -> void:
+	charge = minf(charge + delta * CHARGE_RATE, max_charge + extra_seconds * CHARGE_RATE)
+
+
+func extra_ratio(seconds: float) -> float:
+	return clampf((charge - max_charge) / (seconds * CHARGE_RATE), 0.0, 1.0)
 
 func release(velocity: Vector3, basis: Basis, move: Vector2, pool: RefCounted, base_cost: float, charged_cost: float, recovery_delay: float, base_force: float, walk_speed: float, profile: CharacterProfile) -> Release:
 	charging = false

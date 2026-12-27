@@ -64,7 +64,7 @@ func update(body: CharacterBody3D, rig: Skeleton3D, toes: Array[int],
 	_was_walking = _walked
 	_walked = motion.take != "ID" and motion.cadence > 0.0 and not -1 in toes
 	if _walked:
-		_align(body, rig, toes, ankles, motion.phase, motion.cadence, motion.stopping, hips, delta)
+		_align(body, rig, toes, ankles, motion, hips, delta)
 	else:
 		_stop_stride()
 	_return_carry(ankles, interrupted, delta)
@@ -158,12 +158,14 @@ func _settle(body: CharacterBody3D, ankles: Array[Vector3], speed: float, delta:
 		_last[i] = ankles[i]
 
 func _align(body: CharacterBody3D, rig: Skeleton3D, toes: Array[int],
-		ankles: Array[Vector3], phase: float, cadence: float, stopping: bool,
-		hips: int, delta: float) -> void:
+		ankles: Array[Vector3], motion: MotionMatching, hips: int, delta: float) -> void:
+	var phase := motion.phase
+	var cadence := motion.cadence
+	var stopping := motion.stopping
 	var scale := body.global_basis.y.length()
 	var v := body.velocity.slide(Vector3.UP)
 	var speed := v.length() / scale
-	var running := smoothstep(2.6, 4.5, speed)
+	var running := smoothstep(1.9, 3.5, speed) if motion.crouched else smoothstep(2.6, 4.5, speed)
 	var k := 1.0 - exp(-18.0 * delta)
 	var goal := smoothstep(0.2, 1.6, speed)
 	# Al frenar, el pie apoyado conserva su ancla hasta que toma el relevo el asentado.
@@ -223,7 +225,7 @@ func _align(body: CharacterBody3D, rig: Skeleton3D, toes: Array[int],
 		var height := (ankles[i].y - body.global_position.y) / scale
 		var ground := maxf(0.084, 0.010 - ball.y / scale)
 		var lift := maxf(0.0, height - ground)
-		var rise := (0.090 + 0.080 * running) * arc * arc
+		var rise := (0.055 + 0.075 * running if motion.crouched else 0.090 + 0.080 * running) * arc * arc
 		ankles[i] += step - raw
 		ankles[i].y = lerpf(ankles[i].y, body.global_position.y + (ground + rise * 0.68 + lift * arc * 0.7) * scale, weight)
 		# Un pie que se traslada va por el aire, también si cambia de destino
@@ -234,8 +236,12 @@ func _align(body: CharacterBody3D, rig: Skeleton3D, toes: Array[int],
 		var up := (ankles[i].y - body.global_position.y) / scale - ground
 		ankles[i].y += _clear[i] * (1.0 - smoothstep(0.0, 2.0 * CLEARANCE, up)) * scale
 	_plant = support
+	# La captura agachada ya tiene la altura y la flexión de rodilla ajustadas.
+	if motion.crouched:
+		lower = 0.0
+		return
 	# La toma conserva su oscilación vertical en un margen de pocos cm.
 	var hip_y := body.to_local(rig.to_global(rig.get_bone_global_pose(hips).origin)).y
 	var target := 0.956 - 0.042 * lateral - 0.006 * running
 	var sway := clampf((hip_y - 1.0) * (0.7 - 0.35 * lateral), -0.03, 0.03)
-	lower = (hip_y - target - sway) * scale * weight
+	lower = (hip_y - target - sway) * scale * weight * smoothstep(0.76, 0.9, hip_y)

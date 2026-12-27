@@ -20,6 +20,7 @@ func _run() -> void:
 func _face(distance: float) -> Node:
 	fixture()
 	await frames(8)
+	player.abilities.set_rank(OffHand.TELEKINESIS, 1)
 	player._off_hand.choose(OffHand.TELEKINESIS)
 	# Justo bajo el punto de mira, que queda a un lado del personaje.
 	var other := _dummy(Vector3(player.player_camera.global_position.x, 0, -distance))

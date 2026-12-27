@@ -10,6 +10,7 @@ const Catalog = preload("res://scripts/tackle_run/wave_catalog.gd")
 const Technique = preload("res://scripts/tackle_run/technique.gd")
 const Brain = preload("res://scripts/tackle_run/tackler_brain.gd")
 const Course = preload("res://scripts/tackle_run/run_course.gd")
+const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 
 ## RUNNING: corriendo. FALLEN: te derribaron. CLEARED: meta. OVER: sin vidas.
 enum State { RUNNING, FALLEN, CLEARED, OVER }
@@ -75,6 +76,8 @@ func _ready() -> void:
 		if not runner.vitality.is_conscious():
 			_on_runner_down())
 	runner.player_camera.make_current()
+	# Aquí no se compra nada: rodar, girar en el aire y correr por la pared puntúan desde el principio.
+	runner.abilities.set_rank(Abilities.ACROBATICS, Abilities.max_rank(Abilities.ACROBATICS))
 	restart()
 
 

@@ -100,7 +100,8 @@ func _lowered() -> void:
 		await frames(8)
 		player.max_concentration = 1000.0
 		player.concentration = 1000.0
-		player._off_hand.choose(preload("res://scripts/player/off_hand.gd").TELEKINESIS)
+		player.abilities.set_rank(player._off_hand.TELEKINESIS, 1)
+		player._off_hand.choose(player._off_hand.TELEKINESIS)
 		var crate := _drop(PushContainer, Vector3(player.player_camera.global_position.x, 0, -4))
 		await frames(8)
 		tap(KEY_F)

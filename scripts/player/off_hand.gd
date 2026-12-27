@@ -12,28 +12,34 @@ const FREE := &"free"
 const TELEKINESIS := &"telekinesis"
 ## Las dos manos en el arma principal. No lleva nada, así que F sigue recogiendo.
 const GRIP := &"grip"
+## Cuerda con gancho: ver swing_hook.gd.
+const ROPE := &"rope"
 ## Armas que se pueden tomar con una mano o con las dos.
 const GRIPPABLE: Array[StringName] = [&"katana"]
 ## Armas cortas que pueden ir en la secundaria, de la preferida a la última.
 const BLADES: Array[StringName] = [&"knife", &"baton"]
+## Las que ahí se empuñan invertidas, con la hoja hacia atrás.
+const REVERSED: Array[StringName] = [&"knife"]
 ## Orden de la rueda hacia arriba.
-const CHOICES: Array[StringName] = [FREE, GRIP, &"knife", &"baton", &"pistol", &"grenade", &"shield", &"medkit", &"bandage", TELEKINESIS,
-	Abilities.LIGHTNING, Abilities.MIND_TRICK, Abilities.INVISIBILITY]
+const CHOICES: Array[StringName] = [FREE, GRIP, &"knife", &"baton", &"pistol", &"grenade", &"shield", ROPE, &"medkit", &"bandage", TELEKINESIS,
+	Abilities.LIGHTNING, Abilities.MIND_TRICK, Abilities.INVISIBILITY, Abilities.HEAL, Abilities.FORCE_SHIELD]
 const NAMES := {
 	FREE: "Mano libre",
 	GRIP: "Agarre a dos manos",
 	&"knife": "Daga",
-	&"baton": "Vara corta",
+	&"baton": "Maza",
 	&"pistol": "Pistola",
 	&"grenade": "Granada",
 	&"shield": "Escudo",
+	ROPE: "Cuerda con gancho",
 	&"medkit": "Botiquín",
 	&"bandage": "Venda",
 	TELEKINESIS: "Telequinesis",
 }
 ## Armas de la mano principal según cuántas manos piden. Las versátiles van con las dos
 ## si la secundaria está libre, y con una si lleva algo.
-const TWO_HANDED: Array[StringName] = [&"rifle", &"staff", &"hammer", &"shotgun", &"smg", &"launcher", &"rail"]
+const TWO_HANDED: Array[StringName] = [&"rifle", &"staff", &"hammer", &"shotgun", &"smg", &"launcher", &"rail",
+	&"redeemer", &"minigun"]
 const VERSATILE: Array[StringName] = [&"pistol"]
 
 ## Uso de consumibles: duración del gesto (s) y efecto.
@@ -50,12 +56,14 @@ const GUN := {"capacity": 10, "interval": 0.23, "reload": 1.05, "damage": 18.0, 
 const AIM_HOLD := 0.9
 
 var item: StringName = FREE
-## Habilidades compradas que se pueden elegir. La telequinesis la tiene cualquiera.
+## Habilidades compradas que se pueden elegir.
 var learned: Array[StringName] = []
 ## Gesto de usar un consumible en curso (s restantes); 0 = ninguno.
 var use_left := 0.0
 ## Gesto de lanzar con telequinesis en curso (s restantes).
 var cast_left := 0.0
+## La palma sobre el pecho mientras dura la curación.
+var channeling := false
 var cooldown := 0.0
 var ammo := int(GUN.capacity)
 var reload_left := 0.0
@@ -64,7 +72,7 @@ var aim_left := 0.0
 
 ## Las habilidades y el agarre a dos manos no ocupan la mano: cuentan como mano libre.
 static func occupies(id: StringName) -> bool:
-	return id != FREE and id != TELEKINESIS and id != GRIP and id not in Abilities.ACTIVE
+	return id != FREE and id != GRIP and id not in Abilities.ACTIVE
 
 
 static func display_name(id: StringName) -> String:
@@ -87,7 +95,7 @@ var busy: bool:
 
 ## Lo que se puede llevar en la mano secundaria con `main` en la principal.
 func available(id: StringName, main: StringName, inventory: Inventory) -> bool:
-	if id == FREE or id == TELEKINESIS:
+	if id == FREE:
 		return true
 	if id in Abilities.ACTIVE:
 		return id in learned
@@ -128,6 +136,7 @@ func choose(id: StringName) -> void:
 		return
 	item = id
 	use_left = 0.0
+	channeling = false
 	# De una habilidad a otra, el gesto se termina: es lo que las separa.
 	if id not in Abilities.ACTIVE:
 		cast_left = 0.0

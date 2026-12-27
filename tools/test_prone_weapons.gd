@@ -150,7 +150,7 @@ func _switching() -> void:
 	check(w.equipped == &"rifle" and w.pose.gripping(), "Cambia de arma tumbado")
 	tap(KEY_Q)
 	await frames(30)
-	check(w.pose.side == -1 and w.pose.model.position.x < 0.0, "Q cambia de mano tumbado")
+	check(player._melee.lead_side == -1 and w.pose.side == 1, "Q cambia la cámara tumbado, no la mano")
 	check(_lowest > 0.0, "Sacar y cambiar no hunde los brazos: %.3f %s" % [_lowest, _lowest_part])
 	tap(KEY_Z)
 	await frames(10)

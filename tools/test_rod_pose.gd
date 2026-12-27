@@ -53,6 +53,8 @@ func _swing(move: Vector2, moving := false) -> void:
 	var weapon = player._weapons.pose
 	var staff: bool = weapon.weapon == &"staff"
 	var low: bool = player.is_crouching
+	# Golpes sueltos: sin la vuelta del segundo lateral encadenado (ver test_spin.gd).
+	player._melee._break_chain()
 	player._weapons.press(&"attack", true, move)
 	var strike: Strike = player._melee.strike
 	var travel := Catalog.travel_sign(strike.cut)
@@ -60,7 +62,8 @@ func _swing(move: Vector2, moving := false) -> void:
 	var first := "Right" if player._melee.staff_step.step_side > 0 else "Left"
 	var push := "Left" if first == "Right" else "Right"
 	var data := {"grip": 0.0, "drift": 0.0, "lift": 0.0, "heel": 0.0, "tip": INF,
-		"wind": 0.0, "finish": 0.0, "load": 0.0, "height": 0.0, "knee_step": 0.0}
+		"wind": 0.0, "finish": 0.0, "load": 0.0, "height": 0.0, "knee_step": 0.0,
+		"free": [0.0, 0.0], "flex": PI}
 	var measure := func() -> void:
 		if not strike.is_busy():
 			return
@@ -70,9 +73,20 @@ func _swing(move: Vector2, moving := false) -> void:
 			var main: bool = side == strike.side
 			if not main and not staff:
 				continue
-			var wrist := _joint("RightHand" if side > 0 else "LeftHand").origin
-			var target: Vector3 = model.to_global(weapon._wrist(main))
-			data.grip = maxf(data.grip, wrist.distance_to(target) / scale)
+			var i := int(side > 0)
+			# La mano que suelta el mango al final de un corte lateral no lo sigue.
+			data.free[i] = maxf(data.free[i], weapon._free[i])
+			if weapon._free[i] > 0.0:
+				continue
+			var hand_name := "RightHand" if side > 0 else "LeftHand"
+			var elbow := _joint(hand_name.replace("Hand", "ForeArm")).origin
+			var bent := _joint(hand_name.replace("Hand", "Arm")).origin.direction_to(elbow).angle_to(elbow.direction_to(_joint(hand_name).origin))
+			if strike.phase != Strike.Phase.WINDUP:
+				data.flex = minf(data.flex, bent)
+			# La mano gira alrededor del mango: se mide el punto de la palma que lo sujeta.
+			var palm: Vector3 = weapon.palm_point(_joint("RightHand" if side > 0 else "LeftHand"), scale)
+			var target: Vector3 = model.to_global(Vector3(0, 0, weapon._wrist(main).z))
+			data.grip = maxf(data.grip, palm.distance_to(target) / scale)
 		var tip: Vector3 = model.transform * (Vector3.FORWARD * model.rod_length)
 		data.tip = minf(data.tip, tip.y)
 		var hips := to_local * _joint("Hips")
@@ -102,6 +116,12 @@ func _swing(move: Vector2, moving := false) -> void:
 	player._melee.release(&"attack")
 	check(data.has(push) and data.has(first), label + "completa el arco")
 	check(data.grip < 0.012, label + "mantiene los agarres (%.3f m)" % data.grip)
+	check(data.flex < deg_to_rad(50.0), label + "estira el brazo al cortar (%.0f°)" % rad_to_deg(data.flex))
+	if staff and travel != 0:
+		var gone := 0 if travel > 0 else 1
+		check(data.free[gone] > 0.9 and data.free[1 - gone] == 0.0, label + "suelta la mano contraria al corte %s" % [data.free])
+	else:
+		check(data.free == [0.0, 0.0], label + "no suelta ninguna mano %s" % [data.free])
 	check(data.knee_step < 0.23, label + "rodilla sin saltos (%.3f m)" % data.knee_step)
 	check(data.tip >= 0.02, label + "punta fuera del suelo (%.3f m)" % data.tip)
 	check(player._melee_pose.rod.weight == 0.0, label + "recupera la guardia")

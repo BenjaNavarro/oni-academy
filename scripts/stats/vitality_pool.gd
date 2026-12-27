@@ -75,6 +75,14 @@ func treat(amount: float) -> void:
 	_clamp_and_evaluate()
 
 
+## La curación gasta primero sus puntos en heridas y el resto en trauma.
+func heal(amount: float) -> void:
+	if not is_conscious() or amount <= 0.0:
+		return
+	trauma = maxf(0.0, trauma - maxf(0.0, amount - wounds))
+	treat(amount)
+
+
 ## Recupera toda la vitalidad, también tras morir (reaparición en una arena).
 func revive() -> void:
 	trauma = 0.0

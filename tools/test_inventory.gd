@@ -8,6 +8,7 @@ const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 
 
 func _run() -> void:
+	await _land_on_items()
 	_rules()
 	await _player()
 	await _throwing()
@@ -59,7 +60,7 @@ func _player() -> void:
 	var inv = player.inventory
 	var w = player._weapons
 	check(inv.items().size() == 6 and inv.has(&"backpack"), "El jugador empieza con las armas de prueba, el escudo y la mochila")
-	check(near(inv.total_weight(), 12.0), "Peso inicial de las armas, el escudo y la mochila")
+	check(near(inv.total_weight(), 13.1), "Peso inicial de las armas, el escudo y la mochila")
 	check(near(inv.total_capacity(), inv.capacity + 15.0), "La mochila suma capacidad")
 	check(near(inv.capacity, player.carry_capacity * player.stats.carry_capacity_multiplier()), "La capacidad sale del Player y la Fuerza")
 
@@ -127,7 +128,8 @@ func _throwing() -> void:
 
 	# Recoger: dejar la vara delante del jugador, quieta en el suelo.
 	dummy.queue_free()
-	item.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
+	item.global_position = player.global_position + (-player.global_basis.z) * 0.65 + Vector3.UP * 0.1
+	item.global_rotation = Vector3.ZERO
 	item.linear_velocity = Vector3.ZERO
 	item.angular_velocity = Vector3.ZERO
 	await frames(40)
@@ -295,17 +297,7 @@ func _bare_start() -> void:
 	var view := Vector2(arm.rotation.x, player.rotation.y)
 	for item in gear:
 		var id: StringName = item.item_id
-		player.global_position = Vector3(item.global_position.x, 0.0, item.global_position.z + 0.8)
-		player.velocity = Vector3.ZERO
-		await frames(5)
-		for i in 4:
-			var aim: Vector3 = player.player_camera.global_position.direction_to(item.global_position)
-			var facing: Vector3 = -player.player_camera.global_basis.z
-			player.rotation.y += wrapf(atan2(-aim.x, -aim.z) - atan2(-facing.x, -facing.z), -PI, PI)
-			arm.rotation.x += asin(aim.y) - asin(facing.y)
-			await frames(2)
-		tap(KEY_F)
-		await frames(45)
+		await _collect_with_f(item)
 		check(player.inventory.has(id), "F recoge del suelo: %s" % id)
 	check(player.inventory.items().size() == ItemCatalog.EQUIPMENT.size(), "Queda con todo el equipo y nada más")
 	player.global_position = start
@@ -313,6 +305,48 @@ func _bare_start() -> void:
 	arm.rotation.x = view.x
 	player.rotation.y = view.y
 	await frames(5)
+
+
+func _collect_with_f(item: RigidBody3D) -> void:
+	var arm: SpringArm3D = player.camera_arm
+	player.global_position = Vector3(item.global_position.x, 0.0, item.global_position.z + 0.8)
+	player.velocity = Vector3.ZERO
+	await frames(5)
+	for i in 4:
+		var aim: Vector3 = player.player_camera.global_position.direction_to(item.global_position)
+		var facing: Vector3 = -player.player_camera.global_basis.z
+		player.rotation.y += wrapf(atan2(-aim.x, -aim.z) - atan2(-facing.x, -facing.z), -PI, PI)
+		arm.rotation.x += asin(aim.y) - asin(facing.y)
+		await frames(2)
+	tap(KEY_F)
+	await frames(45)
+
+
+## El cilindro del personaje no debe hundir objetos en el suelo fino de la escena.
+func _land_on_items() -> void:
+	stage = preload("res://scenes/movement_test.tscn").instantiate()
+	root.add_child(stage)
+	player = stage.get_node("Player")
+	await frames(100)
+	for id in [&"pistol", &"katana", &"knife", &"bandage"]:
+		var item: RigidBody3D = get_tree_items().filter(func(it): return it.item_id == id)[0]
+		var shape: CollisionShape3D = item.get_node("CollisionShape3D")
+		var start := shape.global_position
+		player.global_position = Vector3(start.x, 2.0, start.z)
+		player.velocity = Vector3.ZERO
+		var lowest := start.y
+		for i in 100:
+			await physics_frame
+			lowest = minf(lowest, shape.global_position.y)
+		check(player.is_on_floor() and absf(player.position.y) < 0.02, "Aterriza sobre el suelo al pisar %s" % id)
+		check(lowest > 0.0, "%s no atraviesa el piso (%.3f m)" % [id, lowest])
+		player.global_position += Vector3.RIGHT * 3.0 + Vector3.UP
+		await frames(3)
+		check(item not in player.get_collision_exceptions(), "Se restaura el contacto con %s" % id)
+		await _collect_with_f(item)
+		check(player.inventory.has(id), "F recoge %s tras pisarlo" % id)
+	stage.free()
+	stage = null
 
 
 ## Pisar objetos sueltos no lanza al personaje: no son suelo ni escalón.

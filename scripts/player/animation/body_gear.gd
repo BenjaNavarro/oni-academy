@@ -27,12 +27,18 @@ const MOUNTS := {
 	&"smg": [&"mixamorig_Hips", Vector3(-0.22, -0.02, 0.06), Vector3(0.0, -1.0, 0.15), Vector3.LEFT],
 	&"launcher": [&"mixamorig_Spine2", Vector3(0.1, 0.02, 0.38), Vector3(0.2, 1.0, 0.0), Vector3.BACK],
 	&"rail": [&"mixamorig_Spine2", Vector3(-0.1, 0.0, 0.3), Vector3(-0.15, 1.0, 0.0), Vector3.BACK],
-	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, 1.0, 0.0), Vector3.BACK],
+	# Donde las armas pesadas se pueden guardar (las arenas y los demás mapas).
+	&"redeemer": [&"mixamorig_Spine2", Vector3(0.1, 0.02, 0.38), Vector3(0.2, 1.0, 0.0), Vector3.BACK],
+	&"minigun": [&"mixamorig_Spine2", Vector3(-0.05, 0.0, 0.4), Vector3(-0.25, 1.0, 0.0), Vector3.BACK],
+	# El montante cuelga con la empuñadura sobre el hombro derecho.
+	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, -1.0, 0.0), Vector3.RIGHT],
 	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
 	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
 	&"knife": [&"mixamorig_Hips", Vector3(0.2, -0.08, 0.05), Vector3(0.0, -1.0, 0.12), Vector3.FORWARD],
 	&"katana": [&"mixamorig_Hips", Vector3(-0.25, -0.06, 0.12), Vector3(0.0, -0.62, 1.0), Vector3.UP],
-	&"hammer": [&"mixamorig_Spine2", Vector3(0.0, 0.02, 0.33), Vector3(0.45, 1.0, 0.0), Vector3.BACK],
+	&"hammer": [&"mixamorig_Spine2", Vector3(0.0, 0.02, 0.33), Vector3(-0.35, 1.0, 0.0), Vector3.RIGHT],
+	# El rollo de cuerda, plano contra la cadera por detrás.
+	&"rope": [&"mixamorig_Hips", Vector3(0.13, -0.04, 0.16), Vector3.UP, Vector3(0.5, 0.0, 1.0)],
 	# Por fuera de la mochila y las armas largas.
 	&"shield": [&"mixamorig_Spine2", Vector3(0.0, -0.08, 0.37), Vector3.BACK, Vector3.UP],
 }
@@ -53,7 +59,7 @@ var pack_out_target := false
 var pack_out := 0.0
 ## 1 = el arma larga va vertical, para apoyar un costado en la pared.
 var staff_upright := 0.0
-var _long_vertical := {}  # id -> Transform3D de las varas largas en vertical
+var _long_vertical := {}  # id -> Transform3D de las armas largas en vertical
 var _bounds := {}  # id -> AABB de lo que va a la espalda
 
 
@@ -89,7 +95,7 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 		_rest[id] = rest
 		_placements[id] = Transform3D(facing, origin)
 		if Catalog.is_long(id):
-			var upright := Basis.looking_at(Vector3.UP, mount[3])
+			var upright := Basis.looking_at(Vector3.UP * signf(mount[2].y), mount[3])
 			_long_vertical[id] = Transform3D(upright, rest.origin + mount[1] - upright * center)
 	rig.add_child(self)
 
@@ -139,7 +145,7 @@ func _covers_back() -> bool:
 	var held: StringName = _equipped.call()
 	if _inventory.has(&"backpack") and pack_out <= 0.0:
 		return true
-	return [&"rifle", &"staff", &"hammer", &"shotgun", &"launcher", &"rail"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
+	return [&"rifle", &"staff", &"hammer", &"shotgun", &"launcher", &"rail", &"redeemer", &"minigun"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
 
 
 ## Esquinas de lo que lleva a la espalda, en ejes del personaje.

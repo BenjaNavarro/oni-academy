@@ -1,5 +1,5 @@
 extends RefCounted
-## Dirección del apoyo de ambas varas. Solo la larga y las estocadas
+## Dirección del apoyo de los golpes con arma. Solo las largas y las estocadas
 ## aportan desplazamiento físico además del gesto de las piernas.
 
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
@@ -11,6 +11,8 @@ const LATERAL := 0.20
 const BACKWARD := 0.15
 const THRUST := 0.30
 const LIFT := 0.065
+## Paso lateral que acompaña la vuelta entera.
+const SPIN_STEP := 0.55
 ## El pie llega justo antes de terminar la extensión del brazo.
 const PLANT := Strike.THRUST_REACH - 0.07
 
@@ -40,7 +42,8 @@ func begin(strike: Strike, move: Vector2) -> void:
 	stop()
 	step_side = 0
 	step_direction = Vector3.ZERO
-	if strike.tech.crouched or strike.kind not in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
+	# En el aire no hay dónde pisar.
+	if strike.tech.crouched or strike.tech.aerial or strike.kind not in [Catalog.Kind.BATON, Catalog.Kind.STAFF]:
 		return
 	# Aunque el barrido neutro sale de un hombro, el paso sigue siendo frontal.
 	var cut := Catalog.classify(move, false)
@@ -63,6 +66,8 @@ func begin(strike: Strike, move: Vector2) -> void:
 		_distance = THRUST
 	# Un golpe muy rápido acorta el paso para no convertirlo en un impulso.
 	_distance = minf(_distance, float(strike.tech.active) * 1.2)
+	if strike.tech.get("spin", false):
+		_distance = SPIN_STEP
 
 
 func stop() -> void:
@@ -126,6 +131,11 @@ func advance(strike: Strike, body: CharacterBody3D, delta: float, allowed: bool,
 	var amount := travel - _advanced
 	_advanced = travel
 	var motion := _heading * (amount * _distance * unit * weight / delta)
+	if strike.tech.get("spin", false):
+		# Los apoyos de la vuelta los pone spin_pose.
+		feet.fill(Vector3.ZERO)
+		hips = Vector3.ZERO
+		return motion
 	if thrust and not preparing:
 		# La zancada se resuelve después de mover el cuerpo y resolver colisiones.
 		_run = 1.0 - weight

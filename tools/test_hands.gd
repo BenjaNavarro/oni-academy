@@ -24,6 +24,7 @@ func _run() -> void:
 
 func _setup(items := {}) -> void:
 	fixture()
+	player.abilities.set_rank(OffHand.TELEKINESIS, 1)
 	await frames(8)
 	var inv = player.inventory
 	for id in inv.items():
@@ -240,6 +241,13 @@ func _telekinesis_sight() -> void:
 	root.add_child(stage)
 	player = stage.get_node("Player")
 	await frames(8)
+	for id in OffHand.Abilities.RANKS:
+		check(player.abilities.rank(id) == OffHand.Abilities.max_rank(id), "Poder de práctica al máximo: %s" % id)
+	for id in OffHand.Abilities.ACTIVE:
+		await _wheel(true)
+		check(player._off_hand.item == id, "La rueda permite probar %s" % id)
+	await _wheel(true)
+	check(player._off_hand.item == OffHand.FREE, "El empuje es pasivo y la rueda vuelve a mano libre")
 	var hint = stage.find_children("*", "Control", true, false).filter(func(node: Node) -> bool: return node.has_method(&"telekinesis_sight"))[0]
 	check(not hint.telekinesis_sight(), "Con la mano libre no hay punto de mira")
 	player._off_hand.choose(OffHand.TELEKINESIS)
@@ -271,6 +279,8 @@ func _telekinesis_limits() -> void:
 	await frames(3)
 	check(player._tk.held == null, "No alcanza más allá de %d m" % int(player.Telekinesis.RANGE))
 	far.free()
+	# Fallar cuesta un gesto: la mano tiene que volver antes de probar otra vez.
+	await frames(35)
 	# Con el rifle en la principal, el clic lanza lo que flota en vez de disparar.
 	var crate := _crate_on_sight(5.0)
 	await frames(1)

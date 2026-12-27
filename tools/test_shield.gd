@@ -11,6 +11,8 @@ func _run() -> void:
 	await _parry()
 	await _bash()
 	await _charge()
+	await _from_behind()
+	await _camera()
 	await _shots()
 	await _pistol_and_shield()
 	await _practice_rival()
@@ -155,6 +157,85 @@ func _charge() -> void:
 	await frames(45)
 	check(log == [[Catalog.Kind.BASH, Catalog.Cut.THRUST]], "En carrera es una carga (%s)" % [log])
 	check(start.z - player.position.z > 0.5, "La carga avanza (%.2f m)" % (start.z - player.position.z))
+
+
+## El mismo puñetazo de frente, por la espalda y por la espalda con el escudo levantado.
+func _from_behind() -> void:
+	var trauma: Array[float] = []
+	var posture: Array[float] = []
+	var balance: Array[float] = []
+	var stun: Array[float] = []
+	for trial in [[true, false], [false, false], [false, true]]:
+		fixture()
+		await frames(8)
+		var other := _dummy(player.position + Vector3(0, 0, -1.05), trial[0])
+		await frames(8)
+		if trial[1]:
+			other.toggle_shield()
+			await frames(20)
+			other._melee.press(&"block-aim", Vector2.ZERO, false)
+			await frames(20)
+		var results := _record_hits(player)
+		var before := [other.posture.current, other.balance.current]
+		var seen := [0.0]
+		player._melee.hit_landed.connect(func(_who: Node3D, _result: int) -> void:
+			trauma.append(other.vitality.trauma)
+			posture.append(before[0] - other.posture.current)
+			balance.append(before[1] - other.balance.current)
+			seen[0] = other._melee.stagger_left)
+		player._melee.press(&"attack", Vector2.ZERO, false)
+		await frames(20)
+		check(results == [Guard.Result.HIT], "El golpe entra (%s)" % [results])
+		stun.append(seen[0])
+	for lost in [trauma, posture, balance]:
+		check(lost.size() == 3 and is_equal_approx(lost[1], lost[0] * 1.5) and is_equal_approx(lost[2], lost[0] * 2.0),
+			"Por la espalda ×1,5 y con escudo ×2 (%s)" % [lost])
+	check(stun[0] < stun[1] and stun[1] < stun[2], "Y aturde más tiempo (%s)" % [stun])
+	# De lado no es por la espalda; el escudo colgado no agrava nada.
+	await _setup()
+	var facing: Vector3 = -player.global_basis.z.normalized()
+	check(player._melee.back_damage(facing.rotated(Vector3.UP, deg_to_rad(110.0))) == 1.0, "A 110° no cuenta")
+	check(player._melee.back_damage(facing.rotated(Vector3.UP, deg_to_rad(130.0))) == 2.0, "A 130°, sí")
+	player.toggle_shield()
+	await frames(20)
+	check(player._melee.back_damage(-facing) == 1.5, "Con el escudo colgado vale lo normal")
+
+
+## Cubrirse acerca la cámara lo mismo, y al mismo ritmo, que apuntar con la pistola.
+func _camera() -> void:
+	var tracks := []
+	for slot in [&"pistol", &"unarmed", &"baton", &"staff", &"shield"]:
+		fixture()
+		await frames(8)
+		if slot == &"shield":
+			player.toggle_shield()
+		elif slot != &"unarmed":
+			player.equip(slot)
+		await frames(40)
+		var far: float = player.camera_arm.spring_length
+		_guard_button(true)
+		var track := []
+		for i in 16:
+			await physics_frame
+			track.append(snappedf(player.camera_arm.spring_length, 0.001))
+		tracks.append(track)
+		check(track.back() < far * 0.7, "%s: la cámara se acerca (%.2f → %.2f)" % [slot, far, track.back()])
+		if slot in [&"unarmed", &"shield"]:
+			player._melee.press(&"attack", Vector2.ZERO, false)
+			for i in 40:
+				await physics_frame
+				track.append(snappedf(player.camera_arm.spring_length, 0.001))
+			check(track.max() == track[0] and track.slice(16).max() == track[15], "%s: golpear sin soltar no la mueve" % slot)
+			tracks[-1] = track.slice(0, 16)
+		_guard_button(false)
+		await frames(20)
+		check(is_equal_approx(player.camera_arm.spring_length, far), "%s: al soltar vuelve" % slot)
+	check(tracks.count(tracks[0]) == tracks.size(), "Todas siguen el recorrido de la pistola (%s)" % [tracks])
+	_guard_button(true)
+	await frames(20)
+	player.knock_down(Vector3.UP)
+	check(is_equal_approx(player.camera_arm.spring_length, 1.8), "Caer cubierto devuelve la cámara")
+	_guard_button(false)
 
 
 func _shots() -> void:

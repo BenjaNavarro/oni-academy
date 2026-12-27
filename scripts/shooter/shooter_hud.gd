@@ -7,7 +7,7 @@ const Hint = preload("res://scripts/throw_hint.gd")
 const ARMOR := Color("9fc0ff")
 const KEYS := {&"pistol": "1", &"rifle": "2", &"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8"}
 const NAMES := {&"pistol": "Pistola", &"rifle": "Rifle", &"shotgun": "Escopeta", &"smg": "Subfusil",
-	&"launcher": "Lanzacohetes", &"rail": "Riel"}
+	&"launcher": "Lanzagranadas", &"rail": "Riel"}
 
 var _hit_left := 0.0
 
@@ -41,20 +41,10 @@ func _draw() -> void:
 		_draw_vitals(font)
 		if player._off_hand.item == Hint.OffHand.TELEKINESIS and player._tk.held == null:
 			Hint.draw_lift_mark(self, player, INK, ACCENT)
-	if arena.winner:
-		var brain = arena.brain_of(arena.winner)
-		var text: String = "¡Ganaste!" if brain == null else "Ganó %s" % brain.label
-		_draw_centered(text, size.y * 0.3, 44, font)
-		_draw_centered("Nueva partida en %d" % ceili(arena.restart_left), size.y * 0.3 + 34.0, 20, font)
 
 
 func _has_sight() -> bool:
 	return true
-
-
-## Con la partida decidida, los puntos se borran antes de poder gastarlos.
-func points_ahead() -> int:
-	return 0 if arena.winner else super()
 
 
 func _draw_crosshair(at: Vector2) -> void:

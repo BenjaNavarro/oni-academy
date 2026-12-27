@@ -34,7 +34,7 @@ const FALL_DAMAGE_REDUCTION := 0.5
 ## Fuerza aumenta el daño y el empuje de los golpes: +40 % en el nivel 50.
 const MELEE_POWER_BONUS := 0.72
 ## Fuerza compensa la carga del arma (su peso y su balance). Cuanto más pesada, más se
-## nota: en el nivel 50 el mazo tarda casi un tercio menos; la daga, apenas un 5 %.
+## nota: en el nivel 50 la alabarda tarda casi un tercio menos; la daga, apenas un 5 %.
 const WEAPON_LOAD_RELIEF := 1.5
 ## Resistencia abarata todas las acciones: −30 % en el nivel 50.
 const STAMINA_COST_REDUCTION := 0.54
@@ -72,6 +72,7 @@ const _ACTIONS := [
 	[&"air_flip", &"acrobacias", &""],
 	[&"slide", &"atleticismo", &""],
 	[&"wall_run", &"parkour", &"agilidad"],
+	[&"hook", &"parkour", &"fuerza"],
 	[&"wall_jump", &"parkour", &"fuerza"],
 	[&"climb", &"parkour", &"fuerza"],
 	[&"ledge_hang", &"parkour", &"fuerza"],

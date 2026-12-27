@@ -13,8 +13,9 @@ var other: CharacterBody3D
 var _touching := false
 
 
-## Llamar después de move_and_slide con la velocidad previa a moverse.
-func scan(body: CharacterBody3D, pre_velocity: Vector3, min_speed: float, cap_speed: float, cooldown: float, grace: float) -> void:
+## Llamar después de move_and_slide con la velocidad previa a moverse. Verdadero si empieza
+## un choque nuevo.
+func scan(body: CharacterBody3D, pre_velocity: Vector3, min_speed: float, cap_speed: float, cooldown: float, grace: float) -> bool:
 	var strongest := 0.0
 	var strongest_normal := Vector3.ZERO
 	var strongest_other: CharacterBody3D
@@ -36,13 +37,15 @@ func scan(body: CharacterBody3D, pre_velocity: Vector3, min_speed: float, cap_sp
 			strongest = -relative.dot(normal)
 			strongest_normal = normal
 			strongest_other = collision.get_collider() as CharacterBody3D
-	if touching and not _touching and cooldown_left <= 0.0 and strongest >= min_speed:
+	var started := touching and not _touching and cooldown_left <= 0.0 and strongest >= min_speed
+	if started:
 		pending_speed = minf(strongest, cap_speed)
 		normal_hit = strongest_normal
 		other = strongest_other
 		pending_left = grace
 		cooldown_left = cooldown
 	_touching = touching
+	return started
 
 
 ## Avanza los temporizadores. Devuelve la velocidad del choque confirmado, o 0.

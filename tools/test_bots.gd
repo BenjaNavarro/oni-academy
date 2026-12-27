@@ -84,6 +84,11 @@ func open(count: int, roster: Array[Catalog.Kind] = [], free_for_all := false) -
 	player.movement_input = keys
 	root.add_child(arena)
 	check(await until(func() -> bool: return arena.is_ready, 3.0), "La malla de navegación queda lista")
+	# Las peleas se comprueban sin que la carga frene las trepadas.
+	for body in arena.find_children("*", "CharacterBody3D", true, false):
+		if "climb_time_per_kg" in body:
+			body.equipped_climb_time = 1.0
+			body.climb_time_per_kg = 0.0
 
 
 ## Aparta al jugador de la vista de todos.
@@ -225,7 +230,7 @@ func _kinds() -> void:
 		check(brain.body._weapons.equipped == brain.kind.weapon, label + " lleva su arma")
 		check(brain.body.has_shield() == brain.kind.items.has(&"shield"), label + ": escudo según su tipo")
 		check(await until(func() -> bool: return brain.state == Brain.State.FIGHT, 2.0), label + " ve al jugador de frente")
-		check(await until(func() -> bool: return player.vitality.available() < 100.0, 12.0), label + " le hace daño")
+		check(await until(func() -> bool: return player.vitality.available() < player.vitality.max_vitality, 12.0), label + " le hace daño")
 		if brain.is_gunner():
 			check(player.vitality.wounds > 0.0, "El tirador hiere a distancia")
 			check(arena.attacker_of(player, 0.5) == brain.body, "Y el disparo se le apunta a él")

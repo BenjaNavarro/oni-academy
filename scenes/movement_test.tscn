@@ -11,12 +11,11 @@
 [ext_resource type="PackedScene" path="res://scenes/stairs.tscn" id="8_stairs"]
 [ext_resource type="Script" path="res://scripts/inventory_menu.gd" id="9_inventory_menu"]
 [ext_resource type="Script" path="res://scripts/inventory/item_spawner.gd" id="10_item_spawner"]
-[ext_resource type="Script" path="res://scripts/obstacles/knockdown_course.gd" id="11_knockdown_course"]
 [ext_resource type="Script" path="res://scripts/combat_practice.gd" id="12_practice"]
 [ext_resource type="PackedScene" path="res://scenes/push_container.tscn" id="13_push_container"]
 [ext_resource type="PackedScene" path="res://scenes/hand_ladder.tscn" id="14_hand_ladder"]
 [ext_resource type="Script" path="res://scripts/obstacles/trip_course.gd" id="15_trip_course"]
-[ext_resource type="Script" path="res://scripts/obstacles/wall_corridor.gd" id="16_wall_corridor"]
+[ext_resource type="Script" path="res://scripts/obstacles/hook_course.gd" id="19_hook_course"]
 [ext_resource type="Script" path="res://scripts/status_panel.gd" id="17_status"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
@@ -96,50 +95,58 @@ size = Vector3(34, 0.8, 0.4)
 material_override = SubResource("Mat_boundary")
 use_collision = true
 
-[node name="KnockdownGround" type="CSGBox3D" parent="Map"]
-position = Vector3(-31.5, -0.2, -5)
-size = Vector3(29, 0.4, 48)
+[node name="TripGround" type="CSGBox3D" parent="Map"]
+position = Vector3(-21, -0.2, 2)
+size = Vector3(8, 0.4, 34)
 material_override = SubResource("Mat_ground")
 use_collision = true
 
-[node name="KnockdownSouthBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-31.5, 0.4, 19)
-size = Vector3(29, 0.8, 0.4)
+[node name="TripSouthBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(-21, 0.4, 19)
+size = Vector3(8, 0.8, 0.4)
 material_override = SubResource("Mat_boundary")
 use_collision = true
 
-[node name="KnockdownNorthBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-31.5, 0.4, -29)
-size = Vector3(29, 0.8, 0.4)
+[node name="TripNorthBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(-21, 0.4, -15)
+size = Vector3(8, 0.8, 0.4)
 material_override = SubResource("Mat_boundary")
 use_collision = true
-
-[node name="KnockdownEastBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-17, 0.4, -24)
-size = Vector3(0.4, 0.8, 10)
-material_override = SubResource("Mat_boundary")
-use_collision = true
-
-[node name="KnockdownCourse" type="Node3D" parent="Map"]
-position = Vector3(-31, 0, 1)
-script = ExtResource("11_knockdown_course")
 
 [node name="TripCourse" type="Node3D" parent="Map"]
 position = Vector3(-20.5, 0, 0)
 script = ExtResource("15_trip_course")
 
-[node name="WallCorridor" type="Node3D" parent="Map"]
-position = Vector3(-42, 0, 1)
-script = ExtResource("16_wall_corridor")
-
 [node name="WestBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(-46, 0.4, -5)
-size = Vector3(0.4, 0.8, 48)
+position = Vector3(-25, 0.4, 2)
+size = Vector3(0.4, 0.8, 34)
 material_override = SubResource("Mat_boundary")
 use_collision = true
 
+[node name="HookGround" type="CSGBox3D" parent="Map"]
+position = Vector3(24, -0.2, 2)
+size = Vector3(14, 0.4, 34)
+material_override = SubResource("Mat_ground")
+use_collision = true
+
+[node name="HookSouthBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(24, 0.4, 19)
+size = Vector3(14, 0.8, 0.4)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="HookNorthBoundary" type="CSGBox3D" parent="Map"]
+position = Vector3(24, 0.4, -15)
+size = Vector3(14, 0.8, 0.4)
+material_override = SubResource("Mat_boundary")
+use_collision = true
+
+[node name="HookCourse" type="Node3D" parent="Map"]
+position = Vector3(24, 0, 0)
+script = ExtResource("19_hook_course")
+
 [node name="EastBoundary" type="CSGBox3D" parent="Map"]
-position = Vector3(17, 0.4, 2)
+position = Vector3(31, 0.4, 2)
 size = Vector3(0.4, 0.8, 34)
 material_override = SubResource("Mat_boundary")
 use_collision = true
@@ -522,6 +529,7 @@ material_override = SubResource("Mat_amber")
 [node name="Player" parent="." instance=ExtResource("1_player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 0, 12)
 starting_items = {}
+heavy_in_hands_only = true
 
 [node name="LooseGear" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.1, 0, 10.4)
@@ -532,7 +540,8 @@ items = {
 &"baton": 1,
 &"pistol": 1,
 &"shield": 1,
-&"backpack": 1
+&"backpack": 1,
+&"rope": 1
 }
 spacing = 0.62
 turn = 0.0
@@ -549,7 +558,9 @@ items = {
 &"shotgun": 1,
 &"launcher": 1,
 &"rail": 1,
-&"grenade": 6
+&"grenade": 6,
+&"redeemer": 1,
+&"minigun": 1
 }
 spacing = 0.6
 turn = 0.0
@@ -564,6 +575,13 @@ items = {
 }
 spacing = 0.62
 turn = 0.0
+
+[node name="HookGear" type="Node3D" parent="."]
+position = Vector3(22.6, 0, 11.6)
+script = ExtResource("10_item_spawner")
+items = {
+&"rope": 1
+}
 
 [node name="PushContainer1" parent="." instance=ExtResource("13_push_container")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 0, 14.4)
@@ -596,7 +614,8 @@ theme_override_colors/font_shadow_color = Color(0.05, 0.07, 0.11, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 18
-text = "MAPA DE MOVIMIENTO\n1–4 armas · 0 guardar · Tab inventario · Blancos a la derecha\nF: recoger o usar la mano secundaria · Rueda ↑ mano secundaria · ↓ arma\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nC: agacharse · Z: tumbarse/levantarse\nEsquiva · W/A/D/S ×2 o A/D/S + toque de Espacio\nEsquiva al correr · Shift + W + toque; salta al aterrizar para seguir\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo · Escalera a la derecha · Pista de derribos a la izquierda · Pista de tropiezos antes de ella\nCorre contra algo bajo: tropiezas · C al apoyar para rodar\nAl fondo izquierdo: pasillo de paredes que empujan · Contenedores: camina contra ellos para empujar\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nE subir a caja o saltar valla · Shift + E cruzar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical"
+text = "MAPA DE MOVIMIENTO\n1–4 armas · 0 guardar · Tab inventario · Blancos a la derecha\nR: recargar, o agarrar por la espalda (daga o puños)\nF: recoger o usar la mano secundaria · Rueda ↑ mano secundaria · ↓ arma\nWASD mover · Ratón mirar · Shift correr\nEspacio: mantener y soltar para saltar\nC: agacharse · Z: tumbarse/levantarse\nEsquiva · W/A/D/S ×2 o A/D/S + toque de Espacio\nEsquiva al correr · Shift + W + toque; salta al aterrizar para seguir\nRodar desde reposo · Shift + C + W/A/S/D\nRodada rápida · Corre con Shift + A/D y pulsa C\nSalto en carrera + C: giro según WASD\nCaída alta: pulsa C justo antes de aterrizar\nIzquierda: bunny hop · Centro: altura · Derecha: distancia\nWall run · Shift + W y salto junto al muro turquesa\nEspacio al ritmo de cada paso · F3 para practicar\nA o D hacia fuera + Espacio para despegar\nCircuito alto al fondo · Escalera a la derecha · Pista de tropiezos a la izquierda\nCorre contra algo bajo: tropiezas · C al apoyar para rodar\nContenedores: camina contra ellos para empujar\nE en el aire: trepar o agarrarse\nColgado: A/D lateral · E subir · S soltar\nE subir a caja o saltar valla · Shift + E cruzar\nEspacio junto a una pared en el aire: wall jump\nHacia la pared + Espacio: impulso vertical
+Con la cuerda en la mano secundaria · F: mantener para cargar el gancho y soltar para lanzarlo\nColgado: F subir · C bajar · Espacio soltarse"
 horizontal_alignment = 2
 
 [node name="StatusPanel" type="Control" parent="Instructions"]

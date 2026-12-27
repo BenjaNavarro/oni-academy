@@ -60,6 +60,7 @@ var _land_time := 0.0
 var wall_lean := preload("res://scripts/player/animation/wall_lean_pose.gd").new()
 var _guard_steps := preload("res://scripts/player/animation/guard_steps.gd").new()
 var _toes: Array[int] = []
+var _toe_tips: Array[int] = []
 ## [izquierda, derecha]; cada una [muslo, rodilla, tobillo].
 var _legs: Array = [[], []]
 
@@ -104,6 +105,7 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, beam: BeamBalance, turn: Turn
 	var sides := ["Left", "Right"]
 	for i in 2:
 		_toes.append(rig.find_bone("mixamorig_" + sides[i] + "ToeBase"))
+		_toe_tips.append(rig.find_bone("mixamorig_" + sides[i] + "Toe_End"))
 		_legs[i] = [rig.find_bone("mixamorig_" + sides[i] + "UpLeg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Leg"),
 			rig.find_bone("mixamorig_" + sides[i] + "Foot")]
@@ -289,7 +291,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	if motion:
 		# Antes de las poses de armas y golpes, que mandan sobre los brazos.
 		motion.arms.apply(_rig, motion.take, motion.phase,
-			_enabled and not _beam.active and _combat_weight <= 0.0 and not striking, delta)
+			not motion.crouched and _enabled and not _beam.active and _combat_weight <= 0.0 and not striking, delta)
 	_has_anim = true
 	wall_lean.advance(delta, _body, _rig)
 	var landing := _landing_dip(delta)
@@ -347,7 +349,7 @@ func _process_modification_with_delta(delta: float) -> void:
 				continue
 			var shift := Vector3((1 - 2 * i) * 0.12, 0.0, -kick.hip_advance)
 			if not kick.crouched:
-				shift.y = 0.96 - _body.to_local(hips.origin).y + drop / _body.global_basis.y.length()
+				shift.y = 0.96 - 0.17 * kick.brake - _body.to_local(hips.origin).y + drop / _body.global_basis.y.length()
 			hips.origin += _body.global_basis * shift * kick.plant * w
 			turn += kick.hip_yaw * kick.plant * w
 	if absf(turn) > 0.0001:
@@ -417,6 +419,13 @@ func _process_modification_with_delta(delta: float) -> void:
 			target += ball - rock * ball
 			toe_basis = to_rig.basis * foot * _rig.get_bone_pose(toe).basis
 			foot = rock * foot
+		if motion and motion.active and motion.crouched and supported[i] and toe >= 0 and _toe_tips[i] >= 0:
+			# Al frenar, la punta puede quedar por debajo del metatarso.
+			# Medir ambas contra el plano del apoyo, también en pendiente.
+			var ball := foot * _rig.get_bone_pose_position(toe)
+			var tip := foot * (_rig.get_bone_pose(toe) * _rig.get_bone_pose_position(_toe_tips[i]))
+			var low := minf(ball.dot(ground_up), tip.dot(ground_up)) / ground_up.y
+			target.y += maxf(0.0, _base_y + _offset[i] * w - target.y - low) * w
 		if min_toe > 0.0 and toe >= 0:
 			var low := target.y + (foot * _rig.get_bone_pose_position(toe)).y
 			target.y += maxf(0.0, _base_y + _offset[i] * w + min_toe * _body.global_basis.y.length() - low) * w

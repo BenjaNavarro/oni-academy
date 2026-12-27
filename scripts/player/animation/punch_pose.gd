@@ -66,7 +66,7 @@ func update(delta: float, strike: Strike, lead: int) -> void:
 		yaw *= 0.38
 	_blend_from_previous(carry)
 	step_foot = -1
-	if strike.tech.crouched or strike.cut == Catalog.Cut.THRUST:
+	if strike.tech.crouched or strike.tech.aerial or strike.cut == Catalog.Cut.THRUST:
 		return
 	# El directo adelanta el pie de guardia y empuja con el de atrás.
 	# En los ganchos el pie del puño pivota y el opuesto abre la base.

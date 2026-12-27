@@ -137,6 +137,7 @@ func test_surface(mode: String) -> void:
 	if mode == "oblicuo": p.rotation.y = -0.35
 	world.add_child(p)
 	root.add_child(world)
+	p.abilities.set_rank(&"acrobatics", 4)
 	if mode in ["agotado", "gasto"]:
 		p._spend_stamina(p.stamina if mode == "agotado" else p.stamina - p.wall_run_step_cost - 0.41)
 	if mode != "sin sprint": key(KEY_SHIFT, true)
@@ -191,6 +192,7 @@ func test_stats() -> void:
 	p.profile.attribute_levels = {&"parkour": 60.0, &"agilidad": 50.0}
 	world.add_child(p)
 	root.add_child(world)
+	p.abilities.set_rank(&"acrobatics", 4)
 	key(KEY_SHIFT, true)
 	key(KEY_W, true)
 	await process_frame

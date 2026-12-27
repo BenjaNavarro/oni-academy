@@ -19,7 +19,7 @@ static func contact(body: Node3D, kind: int, result: int, heavy: bool) -> void:
 		sound = Sound.BLOCK
 	elif kind == Catalog.Kind.PUNCH:
 		sound = Sound.PUNCH
-	elif kind in [Catalog.Kind.KICK, Catalog.Kind.BASH]:
+	elif kind in [Catalog.Kind.KICK, Catalog.Kind.BASH, Catalog.Kind.SHOVE]:
 		sound = Sound.KICK
 	_play(body, sound, 0.85 if heavy else 1.0, body.global_position + Vector3.UP)
 
@@ -29,7 +29,7 @@ static func swing(body: Node3D, kind: int, strong := true) -> AudioStreamPlayer3
 		body.global_position + Vector3.UP, -14.0 if strong else -19.0)
 
 
-## Desvío con el clic: un tañido agudo sobre el del desvío normal, para distinguirlos.
+## Parry: un tañido agudo sobre el golpe parado, para distinguirlo del desvío.
 static func clash(body: Node3D) -> void:
 	_play(body, Sound.PARRY, 1.45, body.global_position + Vector3.UP * 1.2, -7.0)
 
@@ -41,6 +41,12 @@ static func shield(body: Node3D) -> void:
 
 static func rebound(body: Node3D, point: Vector3, kind: int) -> void:
 	_play(body, Sound.REBOUND, 0.83 if kind == Catalog.Kind.STAFF else 1.08, point)
+
+
+## La espada clavándose: un golpe sordo y grave con el tañido del acero encima.
+static func slam(body: Node3D, point: Vector3, force: float) -> void:
+	_play(body, Sound.KICK, 0.50, point, -8.0 + 5.0 * force)
+	_play(body, Sound.REBOUND, 0.58, point, -12.0)
 
 
 static func _play(body: Node3D, sound: Sound, pitch: float, point: Vector3, volume := -10.0) -> AudioStreamPlayer3D:

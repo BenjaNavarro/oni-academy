@@ -16,10 +16,9 @@ const Controller = preload("res://scripts/player/abilities/ability_controller.gd
 const Abilities = Controller.Catalog
 const DAZED := Color("d9b8ff")
 const REFUSALS := {
+	Controller.Refusal.FULL_HEALTH: "Vida completa",
 	Controller.Refusal.BUSY: "Ahora no puedes",
 	Controller.Refusal.CONCENTRATION: "Falta concentración",
-	Controller.Refusal.NO_TARGET: "Sin objetivo",
-	Controller.Refusal.TOO_FAR: "Demasiado lejos",
 }
 ## Lo que dura el aviso de que una habilidad no salió (s).
 const REFUSAL_TIME := 0.9
@@ -90,6 +89,11 @@ func _draw() -> void:
 	if arena.player_wait > 0.0:
 		_draw_centered("FUERA DE COMBATE", size.y * 0.42, 34, font)
 		_draw_centered("Vuelves en %d" % ceili(arena.player_wait), size.y * 0.42 + 34.0, 20, font)
+	if arena.winner:
+		var brain = arena.brain_of(arena.winner)
+		var text: String = "¡Ganaste!" if brain == null else "Ganó %s" % brain.label
+		_draw_centered(text, size.y * 0.3, 44, font)
+		_draw_centered("Nueva partida en %d" % ceili(arena.restart_left), size.y * 0.3 + 34.0, 20, font)
 
 
 ## Arriba a la izquierda, del primero al último. Se apaga quien está en el suelo.
@@ -123,7 +127,8 @@ func _draw_score(font: Font) -> void:
 
 ## Con cuántos puntos te quedarías si cayeras ahora.
 func points_ahead() -> int:
-	if not arena.progression:
+	# Con la partida decidida, los puntos se borran antes de poder gastarlos.
+	if not arena.progression or arena.winner:
 		return 0
 	return arena.progress.expected(player, arena.score_of(player) - (0 if arena.player_wait > 0.0 else 1))
 
@@ -154,10 +159,10 @@ func _draw_ability(font: Font) -> void:
 	draw_rect(row, Color(INK, 0.82))
 	draw_rect(Rect2(row.position, Vector2(3, row.size.y)), HEALTH if refused else color)
 	draw_string(font, row.position + Vector2(15, 22), "F", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
-	draw_string(font, row.position + Vector2(36, 22), _refusal if refused else ("Volver a ser visible" if hidden else Abilities.NAMES[id]),
+	draw_string(font, row.position + Vector2(36, 22), _refusal if refused else _ability_label(id, hidden),
 		HORIZONTAL_ALIGNMENT_LEFT, 150, 15, HEALTH if refused else Color(1, 1, 1, 1.0 if ready else 0.5))
 	if not refused and not hidden:
-		draw_string(font, row.position + Vector2(186, 22), "%d" % ceili(abilities.needed(id)), HORIZONTAL_ALIGNMENT_RIGHT, 34, 14,
+		draw_string(font, row.position + Vector2(186, 22), _ability_price(id), HORIZONTAL_ALIGNMENT_RIGHT, 34, 14,
 			StatusPanel.CONCENTRATION if ready else HEALTH)
 	draw_string(font, row.position + Vector2(222, 22), "rueda ↑", HORIZONTAL_ALIGNMENT_RIGHT, 96, 13, Color(1, 1, 1, 0.65))
 	if abilities.is_aimed() and not player.orbit_camera_active:
@@ -166,6 +171,25 @@ func _draw_ability(font: Font) -> void:
 			draw_circle(size * 0.5, 2.0, Color.WHITE, true, -1.0, true)
 		if is_instance_valid(_aimed):
 			_draw_aimed(Color(color, 1.0 if ready else 0.4))
+
+
+func _ability_price(id: StringName) -> String:
+	match id:
+		Abilities.HEAL:
+			return "%d/s" % Abilities.HEAL_DRAIN
+		Abilities.FORCE_SHIELD:
+			return "%d/s" % player.abilities.values(id).drain
+	return "%d" % ceili(player.abilities.needed(id))
+
+
+func _ability_label(id: StringName, hidden: bool) -> String:
+	if hidden:
+		return "Volver a ser visible"
+	if id == Abilities.HEAL:
+		return "Curándote" if player.abilities.healing else "Curación (mantén)"
+	if id == Abilities.FORCE_SHIELD:
+		return "Escudo · clic der."
+	return Abilities.NAMES[id]
 
 
 ## Ya hay una mira en el centro: la de un arma de fuego o la de la telequinesis.

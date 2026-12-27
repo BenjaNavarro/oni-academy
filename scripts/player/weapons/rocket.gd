@@ -32,8 +32,9 @@ func launch(shooter: CharacterBody3D, from: Vector3, to: Vector3, gun: Dictionar
 		look_at(from + _velocity)
 	var body := MeshInstance3D.new()
 	var mesh := CapsuleMesh.new()
-	mesh.radius = 0.07
-	mesh.height = 0.42
+	var size := float(gun.get("rocket_size", 1.0))
+	mesh.radius = 0.07 * size
+	mesh.height = 0.42 * size
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Color("ffb45c")
 	material.emission_enabled = true
@@ -61,12 +62,37 @@ func _physics_process(delta: float) -> void:
 	var query := PhysicsRayQueryParameters3D.create(from, to, _mask, exclude)
 	query.hit_from_inside = true
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and _deflected(hit.collider, hit.position):
+		return
 	if not hit.is_empty():
 		_explode(hit.position - _velocity.normalized() * 0.08, hit.collider)
 	elif _left <= 0.0:
 		_explode(to, null)
 	else:
 		global_position = to
+
+
+## El Superreflejo lo manda de vuelta: desde ahí es de quien lo desvió.
+func _deflected(target: Object, point: Vector3) -> bool:
+	if not target.has_method(&"deflect_projectile"):
+		return false
+	# Lo propio que vuelve de un rebote solo se aparta.
+	var source := _shooter if is_instance_valid(_shooter) and _shooter != target else null
+	var away: Vector3 = target.deflect_projectile(_velocity.normalized(), point, float(_gun.impulse), source)
+	if away == Vector3.ZERO:
+		return false
+	global_position = point + away * 0.1
+	_turn(away, source)
+	_shooter = target
+	_landed = target._weapons.shot_landed.emit
+	return true
+
+
+func _turn(away: Vector3, _source: CharacterBody3D) -> void:
+	_velocity = away * _velocity.length()
+	_left = LIFE
+	if absf(away.y) < 0.99:
+		look_at(global_position + away)
 
 
 func _explode(point: Vector3, direct: Object) -> void:

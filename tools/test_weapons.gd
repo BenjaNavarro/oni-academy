@@ -25,6 +25,7 @@ func _run() -> void:
 	await _guard_bounce()
 	await _solid_objects()
 	await _grips()
+	await _guard_wrists()
 	await _maneuvers()
 	await _compatibility()
 	await _draw_animation()
@@ -100,7 +101,7 @@ func _guns() -> void:
 	check(w.ammo.rifle == 5, "La recarga completa repone el cargador")
 	tap(KEY_Q)
 	await frames(22)
-	check(w.pose.side == -1 and w.pose.model.position.x < 0.0, "Q cambia hombro y mano principal")
+	check(player._melee.lead_side == -1 and w.pose.side == 1, "Q cambia de hombro, no de mano")
 	tap(KEY_0)
 	check(w.equipped == &"unarmed" and not w.pose.model.visible, "0 vuelve a puños")
 
@@ -208,8 +209,9 @@ func _rod_thrust(slot: Key) -> void:
 	fixture()
 	await frames(10)
 	tap(slot)
+	# El montante, con un zurdo.
 	if slot == KEY_4:
-		tap(KEY_Q)
+		player._melee.main_side = -1
 	await frames(12)
 	var strike: Strike = player._melee.strike
 	var rig: Skeleton3D = player._foot_ik.get_parent()
@@ -814,14 +816,20 @@ func _grips() -> void:
 		for i in 2:
 			var main: bool = (i == 1) == (pose.side == 1)
 			var hand := rig.find_bone("mixamorig_RightHand" if i == 1 else "mixamorig_LeftHand")
-			var actual := rig.to_global(rig.get_bone_global_pose(hand).origin)
-			errors[i] = actual.distance_to(pose.model.to_global(pose._wrist(main)))
+			var bone := rig.global_transform * rig.get_bone_global_pose(hand)
+			if pose.Guns.is_gun(pose.weapon):
+				errors[i] = bone.origin.distance_to(pose.model.to_global(pose._wrist(main)))
+			else:
+				# La mano gira alrededor del mango para no doblar la muñeca: lo que no puede
+				# moverse es el punto de la palma que lo sujeta.
+				errors[i] = pose.palm_point(bone).distance_to(pose.model.to_global(Vector3(0, 0, pose._wrist(main).z)))
 	)
 	for slot in [KEY_1, KEY_2, KEY_3, KEY_4]:
 		tap(slot)
 		_button(MOUSE_BUTTON_RIGHT, true)
 		for side in [1, -1]:
-			await frames(18)
+			player._melee.main_side = side
+			await frames(24)
 			var main := 1 if side > 0 else 0
 			check(errors[main] < 0.012, "La muñeca principal sigue el arma %d, lado %d" % [slot, side])
 			# La pistola es versátil: con la mano secundaria libre se toma con las dos.
@@ -829,9 +837,66 @@ func _grips() -> void:
 				check(errors[1 - main] < 0.012, "El apoyo de la segunda mano sigue al arma %d" % slot)
 			else:
 				check(errors[1 - main] > 0.12, "La mano libre conserva su animación con el arma %d" % slot)
-			tap(KEY_Q)
+		player._melee.main_side = 1
 		_button(MOUSE_BUTTON_RIGHT, false)
 		await frames(12)
+
+
+## El eje +Y de la mano va de la muñeca a los nudillos. En guardia debe
+## prolongar la línea del antebrazo sin sacar la palma de la empuñadura.
+func _guard_wrists() -> void:
+	fixture()
+	await frames(10)
+	player.inventory.add(&"katana")
+	player._make_room_for(&"katana")
+	player.equip(&"katana")
+	var pose = player._weapons.pose
+	var rig: Skeleton3D = player.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var bends := [INF, INF]
+	var gaps := [INF, INF]
+	var elbows := [0.0, 0.0]
+	rig.skeleton_updated.connect(func():
+		for i in 2:
+			var hand := rig.find_bone("mixamorig_RightHand" if i else "mixamorig_LeftHand")
+			var wrist := rig.get_bone_global_pose(hand)
+			var elbow := rig.get_bone_global_pose(rig.get_bone_parent(hand)).origin
+			var main: bool = (i == 1) == (pose.side == 1)
+			bends[i] = rad_to_deg(elbow.direction_to(wrist.origin).angle_to(wrist.basis.y))
+			elbows[i] = player.to_local(rig.to_global(elbow)).x * (1 if i else -1)
+			var grip: Vector3 = pose.model.to_global(pose._wrist(main))
+			if not main and pose.both == 0.0:
+				grip = player._off_hand_pose.model.global_transform * (player._off_hand_pose._blade_turn() * pose.off_wrist())
+			gaps[i] = rig.to_global(wrist.origin).distance_to(grip)
+	)
+	await frames(30)
+	for item in [&"free", &"grip", &"knife"]:
+		if item == &"knife":
+			player.inventory.add(item)
+		player._off_hand.choose(item)
+		_button(MOUSE_BUTTON_RIGHT, true)
+		# Diestro, zurdo y diestro con la cámara al otro lado: ahí la muñeca cede algo más.
+		for stance in [[1, 1], [-1, -1], [1, -1]]:
+			var side: int = stance[0]
+			player._melee.main_side = side
+			if player._melee.lead_side != stance[1]:
+				tap(KEY_Q)
+			for low in [false, true]:
+				key(KEY_C, low)
+				await frames(24)
+				var label := "%s, mano %d, hombro %d, baja=%s" % [item, side, stance[1], low]
+				check(player._melee.lead_side == stance[1], "Hombro adelantado en " + label)
+				check(pose.block == 1.0 and pose.side == side and player._melee.guard.low == low and player._off_hand.item == item, "Guardia de katana " + label)
+				for i in 2:
+					if item == &"free" and (i == 1) != (side == 1):
+						continue
+					check(bends[i] < ((10.0 if side == stance[1] else 30.0) if item == &"grip" else 1.0), "Muñeca %d alineada en %s (%.1f°)" % [i, label, bends[i]])
+					check(gaps[i] < 0.012, "Agarre %d en %s (%.3f m)" % [i, label, gaps[i]])
+					check(elbows[i] > 0.10, "Codo %d fuera del torso en %s" % [i, label])
+			key(KEY_C, false)
+		player._melee.main_side = 1
+		tap(KEY_Q)
+		_button(MOUSE_BUTTON_RIGHT, false)
+		await frames(20)
 
 
 ## Mide la muñeca principal contra el arma mientras dura la maniobra.
@@ -863,6 +928,7 @@ func _maneuvers() -> void:
 		tap(slot)
 		await frames(12)
 		var w = player._weapons
+		player.abilities.set_rank(&"acrobatics", 3)
 		# Rodada desde reposo.
 		key(KEY_C, true)
 		await frames(10)

@@ -1,8 +1,11 @@
 extends Node3D
 ## Rival opcional del mapa de prueba. Usa la misma entrada y reglas del jugador.
 
+const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 const Character = preload("res://scenes/player.tscn")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
+const AbilityController = preload("res://scripts/player/abilities/ability_controller.gd")
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const TRAJECTORIES := {
 	Catalog.Cut.STRAIGHT: "Recto", Catalog.Cut.THRUST: "Estocada",
 	Catalog.Cut.UP: "Ascendente", Catalog.Cut.DOWN: "Descendente",
@@ -40,6 +43,12 @@ class PartnerInput extends MovementInput:
 
 ## El rival se cubre tras golpear hasta que falta este tiempo para su siguiente ataque.
 const GUARD_UNTIL := 0.45
+## Dónde intenta ponerse el tirador (m delante), y cada cuánto dispara (s).
+const SHOOTER_DISTANCES := [9.0, 7.0, 5.0]
+const SHOT_INTERVAL := 1.2
+
+## Nivel inicial de todos los poderes del jugador en el mapa de movimiento.
+@export_range(0, Abilities.MAX_RANK) var ability_rank := Abilities.MAX_RANK
 
 @onready var _player = $"../Player"
 var mode := Mode.OFF
@@ -55,9 +64,18 @@ var _feedback_left := 0.0
 var _deflect := ""
 ## Ataques del rival contra una guardia alta, para mezclar los que se pueden desviar.
 var _against_guard := 0
+## B: un tirador a distancia para probar el Superreflejo.
+var shooter
+var _shooter_input: PartnerInput
+var _toggle_shooter := false
+var _shot_left := 0.0
+var _shooter_hint := Label.new()
 
 
 func _ready() -> void:
+	for id: StringName in Abilities.RANKS:
+		_player.abilities.set_rank(id, ability_rank)
+
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	layer.add_child(_feedback)
@@ -67,6 +85,13 @@ func _ready() -> void:
 	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_feedback.add_theme_font_size_override("font_size", 18)
 	_feedback.add_theme_constant_override("outline_size", 6)
+	layer.add_child(_shooter_hint)
+	_shooter_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_shooter_hint.offset_top = 56
+	_shooter_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_shooter_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shooter_hint.add_theme_font_size_override("font_size", 18)
+	_shooter_hint.add_theme_constant_override("outline_size", 6)
 	_player._melee.strike_started.connect(_show_direction)
 	_player._melee.feinted.connect(_show_feint)
 	_player._melee.hit_landed.connect(_report)
@@ -77,6 +102,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and not _player.inventory_open:
 		if event.physical_keycode == KEY_T or event.keycode == KEY_T:
 			_advance = true
+		elif event.physical_keycode == KEY_B or event.keycode == KEY_B:
+			_toggle_shooter = true
 		elif mode != Mode.OFF and (event.physical_keycode == KEY_Y or event.keycode == KEY_Y):
 			set_rival_shield(not rival_shield)
 		elif event.physical_keycode == KEY_U or event.keycode == KEY_U:
@@ -115,6 +142,11 @@ func _physics_process(delta: float) -> void:
 	if _advance:
 		_advance = false
 		_next_mode()
+	if _toggle_shooter:
+		_toggle_shooter = false
+		_switch_shooter()
+	if shooter:
+		_update_shooter(delta)
 	if mode == Mode.OFF:
 		return
 	_feedback_left -= delta
@@ -128,14 +160,14 @@ func _physics_process(delta: float) -> void:
 	if not partner.vitality.is_conscious():
 		_feedback.text = "Fin del asalto    ·    T  Retirar rival"
 		return
-	if partner.is_knocked_down or partner.is_getting_up or partner.is_exposed:
+	if partner.is_knocked_down or partner.is_getting_up or partner.is_exposed or partner.is_in_takedown:
 		_input_source.defend(false)
 		return
 	var toward: Vector3 = _player.global_position - partner.global_position
 	toward.y = 0.0
 	var distance := toward.length()
 	if distance > 0.01 and not partner._melee.is_busy:
-		partner.rotation.y = rotate_toward(partner.rotation.y, atan2(-toward.x, -toward.z), delta * 4.2)
+		partner.rotation.y = rotate_toward(partner.rotation.y, atan2(-toward.x, -toward.z), delta * minf(4.2, partner.turn_limit()))
 	if mode != Mode.DUEL:
 		_input_source.defend(mode == Mode.GUARD)
 		return
@@ -199,16 +231,28 @@ func _clear_hint() -> void:
 
 
 func _spawn() -> bool:
-	if not _player.is_on_floor() or _player.is_knocked_down or _player.is_getting_up:
+	var at: Variant = _free_floor(1.22)
+	if at == null:
 		return false
+	_input_source = PartnerInput.new()
+	partner = _make_rival("Rival", at, _input_source, {})
+	partner.fluid_combat = _player.fluid_combat
+	_equip_rival()
+	return true
+
+
+## Suelo libre a `distance` m delante del jugador, a la vista, o null.
+func _free_floor(distance: float) -> Variant:
+	if not _player.is_on_floor() or _player.is_knocked_down or _player.is_getting_up:
+		return null
 	var space := get_world_3d().direct_space_state
 	var chest: Vector3 = _player.global_position + Vector3.UP
-	var ahead: Vector3 = chest - _player.global_basis.z.normalized() * 1.22
+	var ahead: Vector3 = chest - _player.global_basis.z.normalized() * distance
 	if not space.intersect_ray(PhysicsRayQueryParameters3D.create(chest, ahead, 1, [_player.get_rid()])).is_empty():
-		return false
+		return null
 	var floor_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(ahead, ahead + Vector3.DOWN * 1.3, 1))
 	if floor_hit.is_empty() or floor_hit.normal.y < 0.92:
-		return false
+		return null
 	var space_check := PhysicsShapeQueryParameters3D.new()
 	var shape := CylinderShape3D.new()
 	shape.radius = 0.51
@@ -217,30 +261,81 @@ func _spawn() -> bool:
 	space_check.transform.origin = floor_hit.position + Vector3.UP * 1.03
 	space_check.collision_mask = 1
 	if not space.intersect_shape(space_check, 1).is_empty():
-		return false
-	partner = Character.instantiate()
-	partner.name = "Rival"
-	partner.scale = Vector3.ONE
-	partner.position = to_local(floor_hit.position) + Vector3.UP * 0.01
-	partner.rotation.y = _player.rotation.y + PI
-	partner.starting_items = {}
-	partner.get_node("camera_mount/CameraArm/Camera3D").current = false
-	_input_source = PartnerInput.new()
-	partner.add_child(_input_source)
-	partner.movement_input = _input_source
-	add_child(partner)
-	partner.fluid_combat = _player.fluid_combat
-	partner.set_process_input(false)
-	partner.get_node("BhopDebugger").set_process_input(false)
+		return null
+	return floor_hit.position
+
+
+func _make_rival(rival_name: String, at: Vector3, input: PartnerInput, items: Dictionary) -> CharacterBody3D:
+	var rival := Character.instantiate()
+	rival.name = rival_name
+	rival.scale = Vector3.ONE
+	rival.position = to_local(at) + Vector3.UP * 0.01
+	rival.rotation.y = _player.rotation.y + PI
+	rival.starting_items = items
+	rival.get_node("camera_mount/CameraArm/Camera3D").current = false
+	rival.add_child(input)
+	rival.movement_input = input
+	add_child(rival)
+	rival.set_process_input(false)
+	rival.get_node("BhopDebugger").set_process_input(false)
 	_player.player_camera.make_current()
-	_equip_rival()
-	return true
+	return rival
+
+
+func _switch_shooter() -> void:
+	if shooter:
+		shooter.queue_free()
+		shooter = null
+		_shooter_hint.text = ""
+		return
+	for distance: float in SHOOTER_DISTANCES:
+		var at: Variant = _free_floor(distance)
+		if at == null:
+			continue
+		_shooter_input = PartnerInput.new()
+		shooter = _make_rival("Shooter", at, _shooter_input, {&"pistol": 1})
+		shooter.equip(&"pistol")
+		_shot_left = SHOT_INTERVAL
+		_shooter_hint.text = "Tirador    ·    mantén el clic derecho para desviar (puños o espada)    ·    B  Retirar"
+		return
+	_shooter_hint.text = "Busca un sitio despejado delante y pulsa B"
+	get_tree().create_timer(2.0).timeout.connect(func() -> void:
+		if not shooter:
+			_shooter_hint.text = "")
+
+
+func _update_shooter(delta: float) -> void:
+	# Práctica: las balas duelen, pero no matan a ninguno.
+	for body: CharacterBody3D in [shooter, _player]:
+		var health: RefCounted = body.vitality
+		if health.wounds > (0.0 if body == shooter else health.max_vitality * 0.5):
+			health.treat(health.wounds)
+	var toward: Vector3 = _player.global_position - shooter.global_position
+	toward.y = 0.0
+	if shooter.is_knocked_down or shooter.is_getting_up or shooter.is_exposed or not shooter.vitality.is_conscious():
+		_shooter_input.defend(false)
+		_shot_left = SHOT_INTERVAL
+		return
+	if toward.length() > 0.01:
+		shooter.rotation.y = rotate_toward(shooter.rotation.y, atan2(-toward.x, -toward.z), delta * 4.2)
+	# Con la pistola, el mismo botón de la guardia la encara.
+	_shooter_input.defend(true)
+	var weapons = shooter._weapons
+	_shot_left -= delta
+	if _shot_left > 0.0 or weapons.equipped != &"pistol" or weapons.pose.aim < 0.8 \
+			or _player.inventory_open or not _player.vitality.is_conscious():
+		return
+	_shot_left = SHOT_INTERVAL
+	var muzzle: Vector3 = shooter.to_global(weapons.pose.firearm_grip() * weapons.pose.model.muzzle)
+	weapons.fire_line(muzzle, AbilityController.chest_of(shooter), AbilityController.chest_of(_player), Guns.GUNS[&"pistol"])
 
 
 func _show_direction(kind: int, cut: int) -> void:
 	if mode == Mode.OFF:
 		return
 	_trajectory = TRAJECTORIES[cut]
+	if kind == Catalog.Kind.SHOVE:
+		_trajectory = "Empujón"
 	if kind == Catalog.Kind.BASH:
 		_trajectory = "Carga con escudo" if cut == Catalog.Cut.THRUST else "Golpe de escudo"
 	if kind == Catalog.Kind.KICK and cut == Catalog.Cut.DOWN:
@@ -258,7 +353,7 @@ func _show_feint() -> void:
 func _show_deflect(clicked: bool) -> void:
 	if mode == Mode.OFF:
 		return
-	_deflect = "Desvío con clic" if clicked else "Desvío con guardia"
+	_deflect = "Desvío" if clicked else "Parry"
 	_feedback.text = "%s    ·    %s" % [TITLES[mode], _deflect]
 	_feedback_left = 0.8
 

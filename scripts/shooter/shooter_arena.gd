@@ -1,34 +1,31 @@
 extends "res://scripts/bots/bot_arena.gd"
 ## Arena de armas: todos contra todos a tiros. Cada uno parte solo con la pistola;
-## las armas, los blindajes y la salud están en el suelo. Gana el primero que llega
-## al tope de bajas.
+## las armas, los blindajes y la salud están en el suelo.
 
 const ShooterBrain = preload("res://scripts/shooter/shooter_brain.gd")
-const VITALITY := 100.0
 ## Para que cargar con varias armas no frene.
 const CARRY := 80.0
-## Segundos entre que alguien gana y empieza la siguiente partida.
-const RESTART_TIME := 8.0
 const PLATE_BONE := "mixamorig_Spine2"
 
-@export_range(1, 99) var frag_limit := 20
-
-var winner: CharacterBody3D
-var restart_left := 0.0
 ## Luchador -> blindaje visible sobre el torso.
 var _plates := {}
 ## Luchador -> veces que se voló él solo.
 var _own_kills := {}
 
 
+func _init() -> void:
+	frag_limit = 20
+
+
 func _enter_tree() -> void:
 	scavenging = true
+	_weaken($Player)
 	_prepare_bot($Player)
 
 
 func _ready() -> void:
 	super()
-	$Instructions/Controls.text = "ARENA DE ARMAS  ·  primero a %d bajas\n1 pistola · 2 rifle · 5 escopeta · 6 subfusil · 7 lanzacohetes · 8 riel · rueda abajo cambia\nRueda arriba elige granada (F lanza), escudo (clic derecho bloquea, F golpea) o telequinesis (F levanta)\nClic dispara · clic derecho apunta · R recarga la pistola · Esc pausa" % frag_limit
+	$Instructions/Controls.text = "ARENA DE ARMAS  ·  primero a %d bajas\n1 pistola · 2 rifle · 5 escopeta · 6 subfusil · 7 lanzagranadas · 8 riel · rueda abajo cambia\nRueda arriba elige granada (F lanza), escudo (clic derecho bloquea, F golpea) o telequinesis (F levanta)\nClic dispara · clic derecho apunta · R recarga la pistola · Esc pausa" % frag_limit
 	if progression:
 		$Instructions/Controls.text += "\nAl caer, derribos − caídas = puntos para mejoras · las habilidades se eligen con rueda arriba y F las lanza"
 	for body in fighters:
@@ -36,7 +33,7 @@ func _ready() -> void:
 
 
 func _bot_vitality() -> float:
-	return VITALITY
+	return Progress.Catalog.BASE.max_vitality
 
 
 func _prepare_bot(bot: CharacterBody3D) -> void:
@@ -87,10 +84,6 @@ func _reset_loadout(body: CharacterBody3D) -> void:
 
 func _physics_process(delta: float) -> void:
 	super(delta)
-	if winner:
-		restart_left -= delta
-		if restart_left <= 0.0:
-			restart()
 	for body in fighters:
 		_show_plate(body)
 
@@ -134,12 +127,6 @@ func _credit(body: CharacterBody3D) -> void:
 		score_changed.emit()
 		return
 	super(body)
-	for other in fighters:
-		if knockouts[other] >= frag_limit:
-			winner = other
-			restart_left = RESTART_TIME
-			score_changed.emit()
-			return
 
 
 ## Volarse resta una baja en la clasificación; aquí ya cuenta como caída.
@@ -149,11 +136,6 @@ func score_of(body: CharacterBody3D) -> int:
 
 func _upgrade_order() -> Array[StringName]:
 	return Progress.Catalog.BOT_GUNS
-
-
-## Con la partida decidida ya no hay nada que mejorar.
-func _can_upgrade() -> bool:
-	return winner == null and super()
 
 
 func _lose_items(body: CharacterBody3D) -> void:
@@ -167,19 +149,7 @@ func _revive(body: CharacterBody3D) -> void:
 	_reset_loadout(body)
 
 
-## Marcador a cero, sin mejoras y todos de vuelta.
 func restart() -> void:
-	winner = null
+	# Antes de repartir de nuevo: reaparecer no debe contar las bajas propias de antes.
 	_own_kills.clear()
-	progress.reset()
-	progress.gift(player, test_points)
-	for body in fighters:
-		_revive(body)
-		knockouts[body] = 0
-		falls[body] = 0
-	for pickup: Pickup in get_tree().get_nodes_in_group(Pickup.GROUP):
-		if pickup.dropped_ammo >= 0:
-			pickup.queue_free()
-		else:
-			pickup.restore()
-	score_changed.emit()
+	super()

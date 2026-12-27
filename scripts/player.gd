@@ -19,6 +19,19 @@ var _ladder := preload("res://scripts/player/ladder_climb.gd").new()
 var is_on_ladder: bool:
 	get:
 		return _ladder.is_climbing()
+## Gancho de balanceo, con la cuerda en la mano secundaria: ver swing_hook.gd.
+const SwingHook = preload("res://scripts/player/swing_hook.gd")
+var _hook := SwingHook.new()
+## Colgado de la cuerda del gancho.
+var is_swinging: bool:
+	get:
+		return _hook.swinging
+## Las dos manos van a la escalera o a la cuerda: el arma se guarda.
+var is_hanging_on: bool:
+	get:
+		return is_on_ladder or is_swinging
+## Subió hasta el borde manteniendo F: sigue hasta quedar de pie arriba.
+var _hook_climb := false
 
 var _landing := preload("res://scripts/player/landing.gd").new()
 @onready var _roll_takeoff_y: float = global_position.y
@@ -30,6 +43,8 @@ var _dive := DiveAction.new()
 ## Combate cuerpo a cuerpo: hombro adelantado, golpes, patadas y guardia.
 const MeleeController = preload("res://scripts/player/melee/melee_controller.gd")
 var _melee := MeleeController.new()
+## Paso hacia la espalda del rival tras un desvío con A o D.
+var _deflect_step := preload("res://scripts/player/melee/deflect_step.gd").new()
 var _weapons := preload("res://scripts/player/weapons/weapon_controller.gd").new()
 ## Objetos que lleva el personaje y su peso. Las armas solo se equipan si están aquí.
 const Inventory = preload("res://scripts/inventory/inventory.gd")
@@ -39,7 +54,17 @@ const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const ThrownImpact = preload("res://scripts/inventory/thrown_impact.gd")
 const Grenade = preload("res://scripts/player/weapons/grenade.gd")
 const ItemModels = preload("res://scripts/inventory/item_models.gd")
+const WeaponWheel = preload("res://scripts/weapon_wheel.gd")
 ## Empujar cuerpos pesados, como el contenedor con ruedas (grupo "pushable").
+const Takedown = preload("res://scripts/player/melee/takedown.gd")
+var _takedown := Takedown.new()
+## Agarrando a alguien por la espalda, o agarrado.
+var is_in_takedown: bool:
+	get:
+		return _takedown.active
+const TurnWeight = preload("res://scripts/player/turn_weight.gd")
+## Giro disponible (rad) cuando lo que se lleva en las manos lo limita.
+var _turn_budget := 0.0
 const PushAction = preload("res://scripts/player/push_action.gd")
 var _push := PushAction.new()
 var _push_pose := preload("res://scripts/player/animation/push_pose.gd").new()
@@ -52,6 +77,7 @@ var is_wall_leaning: bool:
 const Stumble = preload("res://scripts/player/stumble.gd")
 var _stumble := Stumble.new()
 var _stumble_pose := preload("res://scripts/player/animation/stumble_pose.gd").new()
+var _break_pose := preload("res://scripts/player/animation/guard_break_pose.gd").new()
 var is_stumbling: bool:
 	get:
 		return _stumble.active
@@ -77,9 +103,19 @@ const Telekinesis = preload("res://scripts/player/telekinesis.gd")
 var _tk := Telekinesis.new()
 ## Habilidades compradas en las arenas: se eligen en la mano secundaria y F las lanza.
 const AbilityController = preload("res://scripts/player/abilities/ability_controller.gd")
+const Powers = AbilityController.Catalog
+const Acrobatics = Powers.Acrobatics
 var abilities := AbilityController.new()
-## En blanco por el truco mental: quieto y sin defensa hasta recuperar la postura.
-var is_dazed := false
+## En blanco por el truco mental, hasta recuperar la postura.
+var _mind_blank := false
+## Sacudido por un relámpago: segundos que le quedan, y los que faltan para que otro lo
+## vuelva a aturdir.
+var _stun_left := 0.0
+var _stun_guard := 0.0
+## Quieto y sin defensa, por el truco mental o por un relámpago.
+var is_dazed: bool:
+	get:
+		return _mind_blank or _stun_left > 0.0
 ## F frente al asa de un cuerpo empujable: agarrarla en el paso de física.
 var _grab_requested := false
 ## Estamina por segundo empujando 100 kg.
@@ -138,6 +174,8 @@ var anim_speed_scale: float:
 const PoseLibrary = preload("res://scripts/player/animation/pose_library.gd")
 
 const JUMP_CHARGE_RATE: float = JumpAction.CHARGE_RATE
+## Carga mínima del salto (0..1) para los ataques de salto: la caída y la voltereta.
+const LEAP_CHARGE := 0.6
 # --- PERFIL DEL PERSONAJE ---
 @export var profile: CharacterProfile
 ## Fuente de entrada de movimiento. Vacía = teclado (PlayerInput).
@@ -174,6 +212,11 @@ var _directional_speed := false
 ## Espacio tumbado: se levanta de un salto, más rápido que con Z. Cuesta lo mismo que un salto.
 @export_range(0.2, 1.5, 0.05, "suffix:s") var prone_spring_up_duration := 0.5
 @export var mouse_sensitivity: float = 0.002
+## Las armas pesadas no se guardan en el cuerpo: solo se llevan en las manos y, al
+## soltarlas, caen al suelo (mapa de movimiento).
+@export var heavy_in_hands_only := false
+## Fracción de la recuperación de estamina que queda con el escudo levantado.
+@export_range(0.0, 1.0, 0.05) var shield_guard_recover_multiplier := 0.35
 ## Parte de la velocidad al andar y correr que se conserva mientras se recarga.
 @export_range(0.3, 1.0, 0.05) var reload_speed_factor := 0.7
 
@@ -236,9 +279,21 @@ var _directional_speed := false
 ## Con Shift, los apoyos se aceleran al subir y las manos frenan en los largueros al bajar.
 @export_range(1.0, 2.5, 0.05) var ladder_sprint_multiplier := 1.6
 @export_range(2.0, 6.0, 0.1, "suffix:m/s") var ladder_slide_speed := 3.6
+## Subir con equipo encima (cornisas, cajas, escaleras y cuerda) tarda más: este factor
+## sobre el tiempo, más `climb_time_per_kg` por cada kg, hasta `climb_time_max`.
+@export_range(1.0, 2.0, 0.05) var equipped_climb_time := 1.2
+@export_range(0.0, 0.1, 0.005) var climb_time_per_kg := 0.03
+@export_range(1.0, 2.5, 0.05) var climb_time_max := 1.8
 ## Velocidad máxima de los pasos en línea sobre superficies estrechas.
 @export_range(0.4, 2.5, 0.05, "suffix:m/s") var beam_speed := 1.15
 @export_range(0.2, 1.5, 0.05, "suffix:m/s") var beam_crouch_speed := 0.75
+@export_group("")
+
+@export_group("Gancho")
+## Estamina de cada lanzamiento.
+@export_range(0.0, 60.0, 0.5) var hook_stamina_cost := 6.0
+## Estamina por segundo al subir por la cuerda.
+@export_range(0.0, 60.0, 0.5) var hook_reel_cost := 8.0
 @export_group("")
 
 @export_group("Wall Jump")
@@ -370,19 +425,25 @@ var _jump_coyote_left := 0.0
 
 # --- COMBATE ---
 @export_group("Combate")
+## Mano que lleva el arma principal. La otra lleva el escudo, la segunda arma y los poderes.
+## Q cambia el hombro adelantado y la cámara, no las manos.
+enum Hand { RIGHT, LEFT }
+@export var dominant_hand: Hand = Hand.RIGHT
 ## Combate enlazado: el clic siempre golpea, nada se pierde al esquivar o recibir un
 ## golpe y la guardia sale de la recuperación. Apagado, las reglas anteriores.
 @export var fluid_combat := true:
 	set(value):
 		fluid_combat = value
 		_melee.fluid = value
-## Prueba: con la guardia mantenida, el clic de ataque justo antes del impacto desvía y ese
-## golpe sigue como réplica. A cambio, el toque de guardia aturde menos y no abre réplica.
-## Solo para quien juega; los bots desvían como siempre. Necesita el combate enlazado.
+## Desvío: mientras se bloquea, el botón de ataque justo antes del impacto quita postura al
+## rival (menos que el parry) y, con A o D, lo rodea hacia su espalda.
+## Solo para quien juega. Necesita el combate enlazado.
 @export var click_deflect := true:
 	set(value):
 		click_deflect = value
 		_apply_click_deflect()
+## A cuántos grados del frente del rival acaba el paso del desvío (180 es su espalda).
+@export_range(60.0, 180.0, 5.0, "suffix:°") var deflect_step_angle := 125.0
 ## Segundos antes del impacto en que vale ese clic.
 @export_range(0.05, 0.30, 0.01) var click_deflect_window := 0.15:
 	set(value):
@@ -406,6 +467,7 @@ var _jump_coyote_left := 0.0
 @export var max_concentration: float = 100.0
 @export var concentration_recover_rate: float = 8.0   # Por segundo
 @export var concentration_recover_delay: float = 1.0  # Segundos tras dejar de usar una habilidad
+@export_range(0.1, 1.0, 0.05) var heal_speed_factor: float = 0.5  # Paso mientras te curas con F
 
 # --- POSTURA ---
 @export_group("Postura")
@@ -440,6 +502,9 @@ var _jump_coyote_left := 0.0
 @export var collision_wounds_per_speed: float = 6.0
 @export_range(0.0, 30.0, 0.5, "suffix:m/s") var collision_posture_min_speed: float = 3.5
 @export var collision_posture_per_speed: float = 10.0
+## Equilibrio que se pierde por cada m/s sobre `collision_posture_min_speed` al chocar en
+## pleno bunny hop: sin un pie firme, el golpe también desequilibra.
+@export var collision_balance_per_speed: float = 10.0
 ## Tiempo mínimo entre dos choques.
 @export_range(0.0, 2.0, 0.05, "suffix:s") var collision_cooldown: float = 0.5
 ## Espera antes de confirmar un choque; un agarre o salto de pared lo anula.
@@ -500,6 +565,8 @@ var _jump_coyote_left := 0.0
 @export var fall_posture_per_speed: float = 12.0
 ## Fracción de las consecuencias que quedan si se amortigua con una rodada.
 @export_range(0.0, 1.0, 0.05) var rolled_landing_factor: float = 0.4
+## Parte del daño de la caída que queda al clavar un arma pesada.
+@export_range(0.0, 1.0, 0.05) var plunge_landing_factor: float = 0.4
 @export_group("")
 
 # --- NODOS ---
@@ -533,6 +600,9 @@ signal inventory_toggled(open: bool)
 const INVENTORY_REACH := 2.5
 var _inventory_weapon: StringName = &"unarmed"
 
+var is_crouch_running: bool:
+	get:
+		return is_crouching and _is_crouch_run_input_active()
 var is_crouching: bool:
 	get:
 		return _stance.crouching
@@ -567,6 +637,10 @@ var is_rolling: bool:
 var is_air_flipping: bool:
 	get:
 		return _air.flipping
+## Dando una voltereta, por acrobacia o con un arma ligera.
+var is_somersaulting: bool:
+	get:
+		return is_air_flipping or _melee.flipping
 # El despegue habilita un solo giro. La dirección se fija al pulsar C.
 var is_diving: bool:
 	get:
@@ -598,6 +672,8 @@ var is_dodging: bool:
 		return _dash.dodging
 
 # Salto Prototype
+## El salto en curso se cargó lo bastante para la caída con el montante.
+var _charged_leap := false
 var jump_charge: float:
 	get:
 		return _jump.charge
@@ -791,20 +867,27 @@ var _get_up_heading := 0.0
 var _get_up_offset := 0.0
 var _knockdown_weapon := &"unarmed"
 var _collision := CollisionImpact.new()
+## El último choque fue en pleno bunny hop.
+var _crashed_hopping := false
 ## Velocidad contra la pared del último choque confirmado (m/s).
 var last_collision_speed := 0.0
 ## Un choque confirmado: velocidad contra la superficie (m/s).
 signal collided(speed: float)
 ## El cuerpo de `other` salió despedido contra él y le hace daño.
 signal struck_by(other: CharacterBody3D)
+## Llega un golpe con dirección: `toward`, hacia dónde empuja, y el daño que hizo (0 si
+## lo pararon la guardia o el escudo). Las caídas y el sangrado no la tienen.
+signal struck_from(toward: Vector3, damage: float)
+var _blow := Vector3.ZERO
+var _last_blow := Vector3.ZERO
 var _base_max_posture := 100.0
 var _base_max_balance := 100.0
 ## Velocidad de impacto de la última caída con aterrizaje fuerte (m/s).
 var last_fall_speed := 0.0
-## Postura rota: sigue en pie, pero no ataca, no se cubre ni esquiva.
+## Con la postura rota o aturdido sigue en pie, pero no ataca, no se cubre ni esquiva.
 var is_exposed: bool:
 	get:
-		return posture.is_broken
+		return posture.is_broken or _stun_left > 0.0
 var stamina: float:
 	get:
 		return _stamina_pool.current
@@ -853,9 +936,51 @@ func held_weight() -> float:
 	return held_object.mass if is_instance_valid(held_object) else 0.0
 
 
-## Peso que lleva encima: el inventario más lo que tiene en brazos (kg).
+## Peso que lleva encima: el inventario más lo que tiene en brazos y, con el inventario
+## realista, el blindaje y la munición (kg).
 func carried_weight() -> float:
-	return (inventory.total_weight() if inventory else 0.0) + held_weight()
+	var total := (inventory.total_weight() if inventory else 0.0) + held_weight()
+	return total + worn_weight() + _ammo_weight() if realistic_inventory else total
+
+
+## Reglas de la arena con inventario realista: el blindaje y la munición también pesan y el
+## botiquín se guarda para usarlo después.
+var realistic_inventory := false
+## Lo que pesa el blindaje puesto (kg).
+var armor_weight := 0.0
+## Callable() -> bool: algo que F recoge antes que nada. Lo pone el mapa.
+var pickup_offer := Callable()
+
+
+func worn_weight() -> float:
+	return armor_weight if armor > 0.0 else 0.0
+
+
+func _ammo_weight() -> float:
+	var total := 0.0
+	for gun: StringName in _weapons.GUNS:
+		if inventory.has(gun):
+			total += _weapons.rounds(gun) * float(_weapons.GUNS[gun].get("round", 0.0))
+	return total
+
+
+## Con la munición por reservas, la que queda se va con el arma.
+func _pass_rounds(item: Node, id: StringName) -> void:
+	if _weapons.pooled and id in _weapons.GUNS and id != &"pistol":
+		item.rounds = _weapons.rounds(id)
+		item.loaded = _weapons.ammo[id]
+		_weapons.set_rounds(id, 0)
+
+
+## Peso desde el que cuenta como equipado (kg): unas vendas o una daga no estorban.
+const EQUIPPED_WEIGHT := 0.5
+
+## Cuánto más tarda en trepar con lo que lleva (1 = sin equipo).
+func climb_time_factor() -> float:
+	var kg := carried_weight()
+	if kg < EQUIPPED_WEIGHT:
+		return 1.0
+	return minf(equipped_climb_time + climb_time_per_kg * kg, climb_time_max)
 
 
 ## Fracción de la capacidad ocupada por todo lo que lleva; supera 1 con sobrecarga.
@@ -871,13 +996,18 @@ func _can_bunny_hop() -> bool:
 		and not is_crouching and not is_prone and stamina >= action_cost(bhop_stamina_cost, &"bunny_hop"))
 
 
+## En una cadena de bunny hop: en el aire, o en el apoyo entre dos saltos.
+func is_bunny_hopping() -> bool:
+	return bhop_chain_count > 0 and _bhop._jedi_bound_started and (not is_on_floor() or time_since_landed <= bhop_window_good)
+
+
 ## Con sobrecarga no se puede esprintar.
 func is_overloaded() -> bool:
 	return inventory != null and ItemCatalog.load_level(load_ratio()) == ItemCatalog.Load.OVERLOADED
 
 func _spend_stamina(cost: float, action: StringName = &"") -> bool:
 	# Un personaje inconsciente o muerto no ejecuta acciones.
-	if not vitality.is_conscious() or posture.is_broken:
+	if not vitality.is_conscious() or is_exposed:
 		return false
 	var delay := stamina_recover_delay
 	if fluid_combat and action in [&"melee_punch", &"melee_kick", &"melee_weapon", &"melee_block"]:
@@ -886,7 +1016,7 @@ func _spend_stamina(cost: float, action: StringName = &"") -> bool:
 
 ## Gasto de las habilidades. Sin conciencia o sin postura tampoco se puede concentrar.
 func _spend_concentration(cost: float) -> bool:
-	if not vitality.is_conscious() or posture.is_broken:
+	if not vitality.is_conscious() or is_exposed:
 		return false
 	return _concentration_pool.try_spend(cost, concentration_recover_delay)
 
@@ -901,11 +1031,14 @@ func _setup_melee() -> void:
 	context.spend_stamina = _spend_stamina
 	context.refund_stamina = func(amount: float, action: StringName) -> void:
 		stamina = minf(stamina + action_cost(amount, action), max_stamina)
+	context.spend_force = abilities.pay_block
 	context.take_damage = func(trauma: float) -> void: take_damage(trauma)
+	context.time_to_land = func(window: float) -> float: return _time_until_landing(window)
 	context.is_evading = func() -> bool: return is_dashing or has_queued_dodge()
 	context.set_camera_side = _camera_controller.set_shoulder_side
 	context.rod_grip = _weapons.pose.rod_grip
 	_melee.setup(context)
+	_melee.main_side = -1 if dominant_hand == Hand.LEFT else 1
 	_melee.fluid = fluid_combat
 
 func _apply_click_deflect() -> void:
@@ -918,6 +1051,7 @@ func _throw_weapon(weapon: StringName, from: Transform3D, power: float) -> void:
 		return
 	abilities.reveal()
 	var item := ItemPickup.create(weapon)
+	_pass_rounds(item, weapon)
 	var cost := (5.0 + 0.7 * item.mass) * power
 	# Con la estamina agotada aún se puede soltar el arma con un tiro corto.
 	if cost > 0.0 and not _spend_stamina(cost, &"throw_object"):
@@ -933,7 +1067,7 @@ func _throw_weapon(weapon: StringName, from: Transform3D, power: float) -> void:
 	if not hit.is_empty() and (hit.position - from.origin).dot(view) > 0.5:
 		end = hit.position
 	var aim := from.origin.direction_to(end)
-	# Las varas giran de punta a punta; las armas de fuego, más despacio.
+	# Las armas de mano giran de punta a punta; las armas de fuego, más despacio.
 	var spin := global_basis.x.normalized() * (-11.0 if MeleeCatalog.is_weapon(weapon) else -6.0)
 	item.launch(self, aim * speed + velocity, spin)
 
@@ -950,10 +1084,80 @@ func _stow_item(body: RigidBody3D) -> bool:
 func pick_up(item: Node) -> int:
 	if not item is ItemPickup or not is_instance_valid(item) or item.is_queued_for_deletion():
 		return 0
+	if must_hold(item.item_id):
+		return _take_in_hands(item)
 	var added := inventory.add(item.item_id, item.count)
+	if added > 0 and item.rounds >= 0:
+		_weapons.set_rounds(item.item_id, item.rounds, item.loaded)
 	if added > 0:
 		item.take(added)
 	return added
+
+
+func _rig() -> Skeleton3D:
+	return $visuals/mixamo_base/Armature/Skeleton3D
+
+
+## Corta lo que estaba haciendo para un agarre, sea quien agarra o el agarrado.
+func hold_still() -> void:
+	set_inventory_open(false)
+	_melee.cancel()
+	_weapons.cancel()
+	_weapons.pose.block = 0.0
+	_off_hand.cancel_use()
+	_carry.drop()
+	_tk.release()
+	_push.release()
+	_wall_lean.stop()
+	is_charging = false
+	jump_charge = 0.0
+	is_dashing = false
+	velocity = Vector3.ZERO
+	if is_crouching and can_uncrouch():
+		is_crouching = false
+		wants_uncrouch = false
+		apply_crouch(false)
+
+
+## Arma que este personaje no puede guardar: solo en las manos.
+func must_hold(id: StringName) -> bool:
+	return heavy_in_hands_only and ItemCatalog.is_heavy(id)
+
+
+## Recoger un arma pesada es empuñarla. La que ya llevara en las manos cae.
+func _take_in_hands(item: Node) -> int:
+	var id: StringName = item.item_id
+	if inventory.has(id):
+		return 0
+	set_inventory_open(false)
+	var added := inventory.add(id, 1)
+	if added > 0:
+		item.take(added)
+		_make_room_for(id)
+		_weapons.select(id)
+	return added
+
+
+## El arma pesada salió de las manos sin sitio donde ir: queda en el suelo.
+func _drop_from_hands(weapon: StringName, from: Transform3D) -> void:
+	if inventory.remove(weapon) == 0:
+		return
+	var item: RigidBody3D = ItemPickup.create(weapon)
+	var chest := global_position + Vector3.UP * 1.1
+	var forward := -global_basis.z.normalized()
+	# Donde estaba el arma, salvo que sea detrás de una pared o no estuviera a la vista.
+	var at := from.origin
+	var blocked := not get_world_3d().direct_space_state.intersect_ray(
+		PhysicsRayQueryParameters3D.create(chest, at, collision_mask, [get_rid()])).is_empty()
+	if blocked or at.distance_to(chest) > 1.5:
+		at = chest
+	get_parent().add_child(item)
+	item.global_transform = Transform3D(from.basis.orthonormalized(), at)
+	item.add_collision_exception_with(self)
+	item.linear_velocity = velocity * 0.5 + forward * 0.8
+	get_tree().create_timer(0.5, false, true).timeout.connect(func() -> void:
+		if is_instance_valid(item):
+			item.remove_collision_exception_with(self))
 
 
 ## Suelta unidades de un objeto delante del personaje. Devuelve el objeto creado.
@@ -964,6 +1168,7 @@ func drop_item(id: StringName, amount := 1) -> RigidBody3D:
 	if _inventory_weapon == id:
 		_inventory_weapon = &"unarmed"
 	var item: RigidBody3D = ItemPickup.create(id, removed)
+	_pass_rounds(item, id)
 	var forward := -global_basis.z.normalized()
 	var side := global_basis.x.normalized() * randf_range(-0.3, 0.3)
 	get_parent().add_child(item)
@@ -1022,10 +1227,11 @@ func set_inventory_open(open: bool) -> bool:
 # --- MANOS ---
 ## La mano principal lleva el arma (0–4 o rueda hacia abajo). La secundaria, lo que se
 ## elige con la rueda hacia arriba: mano libre, pistola, botiquín, venda o una habilidad.
-## La katana se toma con una o con las dos, y las armas cortas (daga y vara corta) pueden
-## acompañar a otra de una mano. Rifle y vara larga ocupan las dos manos; la pistola usa las dos si la otra está libre.
+## La katana se toma con una o con las dos, y las armas cortas (daga y maza) pueden
+## acompañar a otra de una mano. Rifle, montante y alabarda ocupan las dos manos; la pistola usa las dos si la otra está libre.
 
-## F: con la mano libre recoge e interactúa; con algo en ella, lo usa.
+## F: recoge o interactúa si hay algo al alcance. Si no, con la mano libre da un puñetazo,
+## con las dos manos en el arma empuja con ella y con algo en la secundaria lo usa.
 func _press_function() -> void:
 	if is_ledge_hanging or is_ledge_climbing:
 		return
@@ -1041,15 +1247,30 @@ func _press_function() -> void:
 	if _push.grabbing:
 		_push.release()
 		return
+	if not _melee.blocking and pickup_offer.is_valid() and pickup_offer.call():
+		return
+	# En guardia y sin nada en la otra mano, F empuja: antes que recoger o que el rayo.
+	if _melee.blocking and (_off_hand.hand_free or _off_hand.item == OffHand.GRIP) \
+			and abilities.selected in [&"", AbilityController.Catalog.LIGHTNING]:
+		_press_guard_shove()
+		return
+	if _melee.blocking and abilities.selected == Powers.FORCE_SHIELD:
+		_press_force_bash()
+		return
 	if _off_hand.hand_free and is_on_floor() and not PushAction.find_handle(self).is_empty():
 		_grab_requested = true
 		return
 	# Con una habilidad, F recoge si hay algo al alcance; si no, la lanza. Pedida al
 	# final del gesto de la anterior, sale cuando acaba.
 	if abilities.selected != &"" and _carry.find(collision_shape.shape.height, stats.efficiency(&"fuerza")) == null:
-		abilities.press()
+		if abilities.selected == Powers.FORCE_SHIELD:
+			_press_force_bash()
+			return
+		# Bloqueando no se ataca, tampoco con el rayo.
+		if not (_melee.blocking and abilities.selected == AbilityController.Catalog.LIGHTNING):
+			abilities.press()
 		return
-	if _off_hand.busy:
+	if _off_hand.busy or (_melee.blocking and _off_hand.item in [&"pistol", &"grenade", OffHand.ROPE]):
 		return
 	match _off_hand.item:
 		&"shield":
@@ -1060,6 +1281,10 @@ func _press_function() -> void:
 			_off_hand_shot = true
 		&"grenade":
 			_grenade_requested = true
+		OffHand.ROPE:
+			# Mantener F carga la fuerza y soltarla lanza.
+			if _can_hook():
+				_hook.begin_aim()
 		&"medkit", &"bandage":
 			if _off_hand_usable():
 				_off_hand.start_use()
@@ -1068,8 +1293,27 @@ func _press_function() -> void:
 			if (_off_hand_usable() or _melee.must_wait()) and not _weapons.switching:
 				_melee.press(&"offhand_strike", movement_input.get_move_vector(), _melee_running())
 		_:
-			_carry.use_requested = true
-			_cast_requested = _off_hand.item == OffHand.TELEKINESIS
+			if _off_hand.item == OffHand.TELEKINESIS or _carry.find(collision_shape.shape.height, stats.efficiency(&"fuerza")) != null:
+				_carry.use_requested = true
+				_cast_requested = _off_hand.item == OffHand.TELEKINESIS
+			else:
+				_press_alternate_strike()
+
+
+## Sin nada que usar en la secundaria, F golpea: puño con la mano libre, o empujón si el
+## arma ocupa las dos.
+func _press_alternate_strike() -> void:
+	_sync_combat_stance()
+	if not (_off_hand_usable() or _melee.must_wait()) or _weapons.switching:
+		return
+	var two_handed := _off_hand.item == OffHand.GRIP or OffHand.two_handed(_weapons.equipped)
+	_melee.press(&"weapon_shove" if two_handed else &"free_punch", movement_input.get_move_vector(), _melee_running())
+
+
+func _press_guard_shove() -> void:
+	_sync_combat_stance()
+	if (_off_hand_usable() or _melee.must_wait()) and not _weapons.switching:
+		_melee.press(&"weapon_shove", movement_input.get_move_vector(), false)
 
 
 ## Lo que hay en la mano principal, o lo que sacará al terminar el cambio.
@@ -1132,23 +1376,99 @@ func _cycle_main_hand() -> void:
 		return
 
 
+## Por qué no se puede pasar ahora `slot` a la mano principal; "" si se puede.
+func main_hand_blocker(slot: StringName) -> String:
+	if slot == _main_hand():
+		return ""
+	if held_object:
+		return "Tienes algo en brazos"
+	if _melee.is_busy:
+		return "A mitad de un golpe"
+	if slot != &"unarmed" and not _can_handle_weapons():
+		return "Ahora no puedes sacar un arma"
+	return ""
+
+
+## Lo mismo para la mano secundaria.
+func off_hand_blocker(id: StringName) -> String:
+	if id == _off_hand.item or id == OffHand.FREE:
+		return ""
+	if held_object:
+		return "Tienes algo en brazos"
+	var main := _main_hand()
+	if _off_hand.available(id, main, inventory):
+		return ""
+	if id == OffHand.GRIP:
+		return "Solo con un arma de agarre a dos manos en la principal"
+	if id == main:
+		return "Ya está en la mano principal"
+	return "Acompaña a un arma de una mano en la principal"
+
+
+## Pone `slot` en la mano principal (rueda de inventario). Devuelve si lo hizo.
+func choose_main_hand(slot: StringName) -> bool:
+	if inventory_open or not _weapons.owns(slot) or main_hand_blocker(slot) != "":
+		return false
+	if slot != _main_hand():
+		_make_room_for(slot)
+		_weapons.select(slot, true)
+	return true
+
+
+## Pone `id` en la mano secundaria. Ocuparla guarda un arma de dos manos.
+func choose_off_hand(id: StringName) -> bool:
+	if inventory_open or held_object or off_hand_blocker(id) != "":
+		return false
+	_off_hand.choose(id)
+	if OffHand.occupies(id) and OffHand.two_handed(_main_hand()):
+		_weapons.select(&"unarmed", true)
+	return true
+
+
 func has_shield() -> bool:
 	return _off_hand.item == &"shield"
 
 
-## Toma o guarda el escudo desde el menú de inventario.
+## Con qué se cubre: el escudo de acero en la mano, o el de energía si es el poder elegido.
+func _sync_shield() -> void:
+	var force: bool = not has_shield() and abilities.shields
+	_melee.ethereal = force
+	_melee.shield = has_shield() or force
+	_melee.hand_spare = not OffHand.two_handed(_weapons.equipped)
+	_off_hand_pose.projecting = force
+	_off_hand_pose.arm_spare = _melee.hand_spare and _weapons.equipped not in _weapons.GUNS
+
+
+## F con el escudo de energía elegido: golpea con él.
+func _press_force_bash() -> void:
+	_sync_combat_stance()
+	if not _melee.shield:
+		abilities.refused.emit(AbilityController.Refusal.CONCENTRATION)
+	elif (_off_hand_usable() or _melee.must_wait()) and not _weapons.switching:
+		_melee.press(&"shield_bash", movement_input.get_move_vector(), _melee_running())
+
+
+func has_rope() -> bool:
+	return _off_hand.item == OffHand.ROPE
+
+
 func toggle_shield() -> void:
-	if has_shield():
+	toggle_off_hand(&"shield")
+
+
+## Toma o guarda el escudo o la cuerda desde el menú de inventario.
+func toggle_off_hand(id: StringName) -> void:
+	if _off_hand.item == id:
 		_off_hand.choose(OffHand.FREE)
 		return
-	if not inventory.has(&"shield"):
+	if not inventory.has(id):
 		return
 	if inventory_open:
 		if OffHand.two_handed(_inventory_weapon):
 			_inventory_weapon = &"unarmed"
 	elif OffHand.two_handed(_main_hand()):
 		_weapons.select(&"unarmed", true)
-	_off_hand.choose(&"shield")
+	_off_hand.choose(id)
 
 
 func _off_hand_usable() -> bool:
@@ -1175,22 +1495,32 @@ func _update_off_hand(delta: float) -> void:
 		aim = to_local(_weapons.sight_point())
 	_off_hand_pose.aim_point = aim
 	_off_hand_pose.gun_beside = _weapons.equipped in _weapons.GUNS
-	_off_hand_pose.side = -_melee.lead_side
+	_off_hand_pose.side = -_melee.main_side
 	_off_hand_pose.allowed = usable or _off_hand.cast_left > 0.0 or _tk.held != null
-	_melee.shield = has_shield()
+	_sync_shield()
 	var paired: bool = _off_hand.item in OffHand.BLADES
 	_melee.off_weapon = _off_hand.item if paired and _weapons.equipped == main else &""
 	_melee.both_hands = _off_hand.item == OffHand.GRIP and _weapons.equipped in OffHand.GRIPPABLE and not held_object
-	_weapons.pose.both_target = _melee.both_hands
+	# Para empujar, la mano libre se suma al arma de una mano.
+	var shoving: bool = _melee.strike.is_busy() and _melee.strike.kind == MeleeCatalog.Kind.SHOVE
+	_weapons.pose.both_target = _melee.both_hands or (shoving and _off_hand.hand_free and MeleeCatalog.is_weapon(_weapons.equipped))
+	_weapons.pose.flipping = _melee.flipping
 	_weapons.pose.off_model = _off_hand_pose.model if paired else null
+	_weapons.pose.off_reversed = _off_hand.item in OffHand.REVERSED
+	# Con dos armas, la segunda tampoco se suelta al esquivar en carrera.
+	if paired and _sprint_dodging() and not inventory_open:
+		_off_hand_pose.allowed = true
 	# El escudo sigue cubriendo durante el paso defensivo.
 	if _melee.shield and not inventory_open and _hands_free(true):
 		_off_hand_pose.allowed = true
 	# Arrastrándose, el brazo avanza con el cuerpo salvo mientras se usa.
 	if _is_crawling() and not (_off_hand.busy or _off_hand.aim_left > 0.0 or _tk.held):
 		_off_hand_pose.allowed = false
-	_off_hand_pose.show_item = not inventory_open and not held_object and not is_on_ladder
-	_weapons.pose.support_free = _off_hand.hand_free and not held_object
+	_off_hand_pose.show_item = not inventory_open and not held_object and not is_hanging_on \
+		and not _hook.aiming and not _hook.active
+	# Mientras golpea, la mano libre suelta la pistola.
+	var punching_free: bool = _melee.strike.is_busy() and _melee.strike.tech.get("free_hand", false)
+	_weapons.pose.support_free = _off_hand.hand_free and not held_object and not punching_free
 	_grenade_wait = maxf(0.0, _grenade_wait - delta)
 	if _grenade_requested:
 		_grenade_requested = false
@@ -1214,7 +1544,7 @@ func throw_grenade() -> bool:
 	_grenade_wait = GRENADE_INTERVAL
 	abilities.reveal()
 	var chest := to_global(_weapons.pose.chest())
-	var side := -_melee.lead_side
+	var side := -_melee.main_side
 	var from := chest - global_basis.z.normalized() * 0.45 + global_basis.x.normalized() * 0.25 * side
 	var mask: int = (collision_mask & ~preload("res://scripts/stairs.gd").RAMP_LAYER) | 2
 	# Pegado a una pared, sale desde el pecho.
@@ -1232,14 +1562,16 @@ func receive_thrown(direction: Vector3, mass: float, speed: float) -> void:
 	if vitality.is_dead():
 		return
 	var momentum := mass * speed
-	take_damage(clampf(6.0 + momentum * 1.3, 0.0, 45.0))
+	var back := 1.0 if is_knocked_down else _melee.back_shot(direction)
+	_blow_toward(direction)
+	take_damage(clampf(6.0 + momentum * 1.3, 0.0, 45.0) * back)
 	if vitality.is_dead() or is_knocked_down:
 		return
 	_melee.react(direction, momentum * 0.1, 1)
-	posture.lose(momentum * 2.0, posture_recovery_delay)
+	posture.lose(momentum * 2.0 * back, posture_recovery_delay)
 	# Lo pesado ya empuja por sí solo (loose_impact.gd).
 	if mass < 5.0:
-		lose_balance(momentum * 2.5)
+		lose_balance(momentum * 2.5 * back)
 		if balance.is_broken:
 			knock_down(direction * minf(momentum * 0.3, 5.0))
 
@@ -1249,16 +1581,24 @@ func _consume(id: StringName) -> void:
 		return
 	vitality.bandage()
 	if id == &"medkit":
-		vitality.treat(OffHand.MEDKIT_HEAL)
+		if realistic_inventory:
+			vitality.heal(OffHand.MEDKIT_HEAL)
+		else:
+			vitality.treat(OffHand.MEDKIT_HEAL)
 	_off_hand.validate(_main_hand(), inventory)
 
 
 ## Telequinesis: levanta el objeto bajo la mira y lo sostiene flotando.
 func _start_telekinesis() -> bool:
+	if abilities.rank(OffHand.TELEKINESIS) == 0 or concentration <= 0.0:
+		return false
 	if _off_hand.cooldown > 0.0 or not _off_hand_usable() or held_object:
 		return false
 	var target := Telekinesis.find(self, player_camera)
 	if target == null:
+		# Sin nada en la mira, la mano se estira al vacío.
+		if _spend_concentration(minf(Telekinesis.MISS_COST, concentration)):
+			_off_hand.start_cast()
 		return false
 	if target is CharacterBody3D:
 		abilities.reveal()
@@ -1295,7 +1635,7 @@ func _update_telekinesis(delta: float, usable: bool) -> void:
 		_off_hand_pose.reach_point = Vector3.ZERO
 		_off_hand_pose.reaching = false
 		return
-	var keep := usable and _off_hand.item == OffHand.TELEKINESIS and not held_object
+	var keep := usable and _off_hand.item == OffHand.TELEKINESIS and abilities.rank(OffHand.TELEKINESIS) > 0 and not held_object
 	if keep:
 		keep = _spend_concentration(_tk.hold_cost() * delta)
 	if keep:
@@ -1318,7 +1658,7 @@ func equip(slot: StringName) -> void:
 		_weapons.select(slot)
 
 
-## Daga y escopeta, katana y subfusil, y mazo y lanzacohetes comparten tecla. Llevando
+## Daga y escopeta, katana y subfusil, y alabarda y lanzacohetes comparten tecla. Llevando
 ## las dos, cada pulsación pasa a la otra; con una sola, siempre sale esa.
 func _pick_shared_weapon(actions: Array[StringName]) -> Array[StringName]:
 	var owned: Array[StringName] = actions.filter(func(action: StringName) -> bool:
@@ -1343,7 +1683,7 @@ func _hands_free(keep_defense := false, lying_down := false, sliding := false) -
 	if is_dashing and not (keep_defense and _dash.stepping):
 		return false
 	return not ((is_prone and not lying_down) or is_rising_from_prone or is_diving or (is_sliding and not sliding) or is_rolling or is_air_flipping
-		or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running or is_on_ladder)
+		or is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_wall_running or is_hanging_on)
 
 ## Tumbado se usan las armas a distancia y la mano secundaria, no los golpes.
 func _can_use_lying() -> bool:
@@ -1365,8 +1705,9 @@ func _is_crawling() -> bool:
 	return is_prone and get_horizontal_speed() > 0.1
 
 func _sync_combat_stance() -> void:
-	_melee.shield = has_shield()
+	_sync_shield()
 	var combat_ready := not inventory_open and _hands_free(true)
+	_melee.leaping = _charged_leap and not is_on_floor()
 	_melee.set_stance(combat_ready and is_on_floor(), combat_ready and not is_on_floor(), is_crouching)
 
 
@@ -1391,7 +1732,7 @@ func _start_wall_lean() -> bool:
 	return true
 
 
-## La cámara y la mano del arma quedan del lado libre.
+## La cámara y el hombro adelantado quedan del lado libre. El arma no cambia de mano.
 func _lead_away_from_wall() -> void:
 	if _wall_lean.side(self) == _melee.lead_side:
 		_melee.press(&"bow", Vector2.ZERO, false)
@@ -1403,35 +1744,65 @@ func _update_wall_lean() -> void:
 		_lead_away_from_wall()
 
 
-## El bloqueo de pie comparte el arrastre con puños y ambas varas.
+## El bloqueo de pie comparte el arrastre con puños y armas.
 func _standing_guard() -> bool:
-	return _melee.guard.active and is_on_floor() \
+	return _melee.guard.active and not _melee.strike.is_busy() and is_on_floor() \
 		and not (is_crouching or is_charging or _beam.active or _push.active or is_dashing)
 
 func _sprint_requested() -> bool:
 	return movement_input.is_held(&"sprint") and not is_overloaded()
 
+## Un rival prepara un golpe que puede alcanzarte: la guardia se mueve hacia él.
+func receive_threat(attacker: Node3D, strike: RefCounted) -> void:
+	_melee.threaten(attacker, strike)
+
+## Tras un desvío, con A o D pulsada se rodea al atacante hacia ese lado.
+func _step_behind(attacker: Node3D) -> void:
+	var side := movement_input.get_move_vector().x
+	if absf(side) < MeleeCatalog.MOVE_DEADZONE or not is_on_floor() or is_crouching or is_dashing \
+			or _beam.active or _push.active or _melee.is_shoved:
+		return
+	_deflect_step.start(self, attacker, side, deg_to_rad(deflect_step_angle))
+
 ## Un atacante te golpea. Devuelve el resultado de la guardia (MeleeGuard.Result).
 ## Sin equilibrio se cae; con la postura recién rota, trastabilla y queda expuesto.
 func receive_melee_hit(hit) -> int:
-	var was_exposed := is_exposed
+	var was_broken: bool = posture.is_broken
+	_last_blow = hit.direction
+	var before := vitality.available()
 	var result := _melee.receive(hit)
+	# En guardia algo de daño pasa igual, pero el golpe se dio por parado.
+	struck_from.emit(hit.direction, maxf(before - vitality.available(), 0.01) if result == MeleeController.Guard.Result.HIT else 0.0)
 	if balance.is_broken or (result == MeleeController.Guard.Result.HIT and not vitality.is_conscious()):
 		# El empuje horizontal ya está en velocity. Se entrega una sola vez al ragdoll.
 		# Lo que arrolla, además, levanta del suelo.
 		knock_down(Vector3.UP * minf(lerpf(1.8, 4.0, hit.trample), hit.knockback * 0.35))
-	elif is_exposed and not was_exposed:
+	elif posture.is_broken and not was_broken:
 		_reel(hit.direction, hit.knockback)
 	return result
 
 
 func _posture_recovery() -> float:
-	return posture_recovery_rate * stats.posture_recovery_multiplier() * (exposed_recovery_multiplier if is_exposed else 1.0)
+	return posture_recovery_rate * stats.posture_recovery_multiplier() * (exposed_recovery_multiplier if posture.is_broken else 1.0)
 
 
 ## Resta equilibrio; expuesto, bastante más. Quien llama derriba si `balance` se rompe.
 func lose_balance(amount: float) -> void:
-	balance.lose(amount * (exposed_balance_multiplier if is_exposed else 1.0), balance_recovery_delay)
+	balance.lose(amount * (exposed_balance_multiplier if posture.is_broken else 1.0), balance_recovery_delay)
+
+
+## Con la postura rota el cuerpo se abre y se desploma. Aturdido por un rayo se sacude aparte.
+func _update_break_pose() -> void:
+	_break_pose.allowed = _can_lose_balance() and is_on_floor() and not (_takedown.active or is_crouching or is_hard_landing)
+	_break_pose.blank = _mind_blank
+	_break_pose.toward = _last_blow
+	_break_pose.stumbling = _stumble_pose.weight
+	_stumble_pose.yielded = _break_pose.torso_share()
+	var main := 1 if _melee.main_side > 0 else 0
+	_break_pose.free[main] = _weapons.equipped == &"unarmed"
+	_break_pose.free[1 - main] = _off_hand.item == &""
+	_break_pose.droop[main] = 0.0 if _break_pose.free[main] else (0.35 if MeleeCatalog.is_long(_weapons.equipped) else 0.6)
+	_break_pose.droop[1 - main] = 0.0 if _break_pose.free[1 - main] or has_shield() else 0.6
 
 
 ## Se le rompe la postura en combate: se tambalea hacia `toward`, sin control, y se
@@ -1441,6 +1812,7 @@ func _reel(toward: Vector3, speed: float) -> void:
 	if flat.length_squared() < 0.01 or not is_on_floor() or not _can_lose_balance():
 		return
 	is_dashing = false
+	_last_blow = flat.normalized()
 	var time := posture.recovery_left + posture.recover_ratio * posture.max_posture / maxf(_posture_recovery(), 1.0)
 	_stumble.start(flat, clampf(speed * 0.6, 0.8, 1.6), 0.1, 0.8, time, Stumble.Kind.PUSH, 0.15)
 	_interrupt_for_stumble(true)
@@ -1458,27 +1830,49 @@ const HEAD_MULTIPLIER := 2.0
 ## Si la última bala recibida dio en la cabeza.
 var last_headshot := false
 
-## Devuelve el punto donde el escudo detuvo la bala, o null si llegó al cuerpo.
-func receive_shot(direction: Vector3, point: Vector3, wound: float, impulse: float) -> Variant:
+## Devuelve el punto donde el escudo o el Superreflejo detuvieron la bala, o null si llegó
+## al cuerpo. `shooter`: a quién se le puede devolver.
+func receive_shot(direction: Vector3, point: Vector3, wound: float, impulse: float, shooter: CharacterBody3D = null) -> Variant:
 	last_headshot = false
+	_last_blow = direction
+	if abilities.deflect_shot(direction, point, wound, impulse, shooter):
+		return point
+	if abilities.shield_raised:
+		var spark: Variant = _facing_shot(_off_hand_pose.force.crossing(point - direction * SHOT_BEFORE, point + direction * SHOT_AFTER), direction)
+		if spark != null and _melee.stop_shot(direction, impulse):
+			_blow_stopped(direction)
+			return spark
 	var cover: Variant = _shield_cover(direction, point)
-	if cover != null and _melee.stop_shot(direction, impulse):
+	# Con el de energía levantado, el de acero va a la espalda y para la bala sin más.
+	if cover != null and (_melee.ethereal or _melee.stop_shot(direction, impulse)):
 		MeleeAudio.shield(self)
+		_blow_stopped(direction)
 		return cover
 	last_headshot = _hits_head(direction, point)
-	if last_headshot:
-		wound *= HEAD_MULTIPLIER
+	# En el suelo no hay espalda que cubrir. En la cabeza cuenta lo que más duela.
+	var back := 1.0 if is_knocked_down else _melee.back_shot(direction)
+	wound *= maxf(back, HEAD_MULTIPLIER) if last_headshot else back
+	_blow_toward(direction)
 	take_damage(0.0, absorb_damage(wound))
 	if vitality.is_dead() or is_knocked_down:
 		return null
 	var side := 1 if to_local(point).x > 0.0 else -1
 	_melee.react(direction, impulse * 0.19, side)
 	# Antes que la postura: la bala que la rompe todavía no cuenta como remate.
-	lose_balance(impulse * SHOT_BALANCE)
-	posture.lose(impulse * SHOT_POSTURE, posture_recovery_delay)
+	lose_balance(impulse * SHOT_BALANCE * back)
+	posture.lose(impulse * SHOT_POSTURE * back, posture_recovery_delay)
 	if balance.is_broken:
 		knock_down(direction * impulse)
 	return null
+
+## Un cohete, una granada o algo lanzado va a dar aquí. Devuelve hacia dónde sale si el
+## Superreflejo lo desvía, o Vector3.ZERO. `source`: quién lo lanzó.
+func deflect_projectile(direction: Vector3, point: Vector3, impulse: float, source: CharacterBody3D) -> Vector3:
+	return abilities.deflect(direction, point, impulse, source)
+
+## Tramo de la trayectoria que se mira alrededor del impacto (m).
+const SHOT_BEFORE := 1.2
+const SHOT_AFTER := 0.4
 
 ## Punto donde el escudo, en la mano o a la espalda, se cruza en la trayectoria antes
 ## que el cuerpo; null si la bala lo libra.
@@ -1492,9 +1886,11 @@ func _shield_cover(direction: Vector3, point: Vector3) -> Variant:
 		shield = _gear.pieces[&"shield"]
 	if shield == null:
 		return null
-	var hit: Variant = ItemModels.shield_crossing(shield.global_transform,
-		point - direction * 1.2, point + direction * 0.4)
-	# Solo si está del lado por el que llega: si no, la bala ya atravesó el cuerpo.
+	return _facing_shot(ItemModels.shield_crossing(shield.global_transform, point - direction * SHOT_BEFORE, point + direction * SHOT_AFTER), direction)
+
+
+## `hit`, solo si está del lado por el que llega: si no, la bala ya atravesó el cuerpo.
+func _facing_shot(hit: Variant, direction: Vector3) -> Variant:
 	if hit == null or ((hit as Vector3) - global_position).slide(Vector3.UP).dot(direction) > 0.0:
 		return null
 	return hit
@@ -1530,6 +1926,7 @@ func receive_blast(direction: Vector3, damage: float, impulse: float) -> void:
 	last_headshot = false
 	if vitality.is_dead():
 		return
+	_blow_toward(direction)
 	take_damage(0.0, absorb_damage(damage))
 	if vitality.is_dead() or is_knocked_down:
 		return
@@ -1538,27 +1935,65 @@ func receive_blast(direction: Vector3, damage: float, impulse: float) -> void:
 	if impulse > 4.0 or balance.is_broken:
 		knock_down(direction * impulse)
 
-## Una habilidad ajena te alcanza: ni la guardia ni el escudo la paran.
-func receive_spell(direction: Vector3, damage: float, posture_loss: float) -> void:
+## Una habilidad ajena te alcanza: ni la guardia ni el escudo la paran. `stun`: segundos
+## que además deja aturdido.
+func receive_spell(direction: Vector3, damage: float, posture_loss: float, stun := 0.0) -> void:
 	last_headshot = false
 	if vitality.is_dead():
 		return
+	_blow_toward(direction)
 	take_damage(absorb_damage(damage))
 	if vitality.is_dead() or is_knocked_down:
 		return
 	if not vitality.is_conscious():
 		knock_down(direction * 2.0)
 		return
-	var was_exposed := is_exposed
+	var was_broken: bool = posture.is_broken
 	posture.lose(posture_loss, posture_recovery_delay)
-	_melee.react(direction, damage * 0.04, 1)
-	if is_exposed and not was_exposed:
+	if posture.is_broken and not was_broken:
 		_reel(direction, 1.6)
+	if stun > 0.0:
+		_stun(stun)
+	_melee.react(direction, damage * 0.04, 1)
+
+
+## Descanso (s) entre un aturdimiento y el siguiente: encadenar rayos no inmoviliza.
+const STUN_REST := 2.5
+## Cada cuánto se sacude aturdido (s), y con qué fuerza.
+const STUN_TWITCH := 0.11
+const STUN_SHAKE := 0.28
+
+## Lo corta en seco: suelta el golpe, la guardia y el disparo, y queda expuesto.
+func _stun(seconds: float) -> void:
+	if _stun_guard > 0.0:
+		return
+	_stun_left = seconds
+	_stun_guard = seconds + STUN_REST
+	_dive.cancel_tackle()
+	_melee.cancel()
+	_weapons.cancel()
+
+
+## Los músculos se le contraen a tirones mientras dura.
+func _tick_stun(delta: float) -> void:
+	_stun_guard = maxf(0.0, _stun_guard - delta)
+	if _stun_left <= 0.0:
+		return
+	if fmod(_stun_left, STUN_TWITCH) < delta:
+		var way := Vector3.FORWARD.rotated(Vector3.UP, Engine.get_physics_frames() * 2.4)
+		_melee.react(way, STUN_SHAKE, 1 if Engine.get_physics_frames() % 2 == 0 else -1)
+	_stun_left = maxf(0.0, _stun_left - delta)
+
+
+func _end_daze() -> void:
+	_mind_blank = false
+	_stun_left = 0.0
+	_stun_guard = 0.0
 
 
 ## El truco mental le afecta: de pie, atento y con la postura entera o a medias.
 func can_be_dazed() -> bool:
-	return _can_lose_balance() and not is_exposed
+	return _can_lose_balance() and not posture.is_broken
 
 
 ## Deja en blanco `seconds` segundos: quieto y expuesto. Recibir un golpe no lo despierta.
@@ -1569,7 +2004,7 @@ func receive_daze(seconds: float) -> void:
 	posture.lose(posture.max_posture, 0.0)
 	# Rota, la postura tarda en volver a la mitad: la espera cubre lo que falte.
 	posture.recovery_left = maxf(0.0, seconds - posture.recover_ratio * posture.max_posture / maxf(_posture_recovery(), 1.0))
-	is_dazed = true
+	_mind_blank = true
 
 
 ## Alguien te aparta a la carrera (Empuje). Como un empujón, pero sin su tope de velocidad
@@ -1594,6 +2029,20 @@ func is_hidden_from(observer: Node3D) -> bool:
 ## Daño recibido: trauma (golpes), heridas persistentes y sangrado por segundo.
 func take_damage(trauma_amount: float, wound_amount := 0.0, bleed_rate := 0.0) -> void:
 	vitality.take_damage(trauma_amount, wound_amount, bleed_rate)
+	if _blow != Vector3.ZERO and trauma_amount + wound_amount > 0.0:
+		struck_from.emit(_blow, trauma_amount + wound_amount)
+	_blow = Vector3.ZERO
+
+
+## Lo que se reciba a continuación llega hacia `toward` (ver damage_indicator.gd).
+func _blow_toward(toward: Vector3) -> void:
+	_blow = toward
+	_last_blow = toward
+
+
+## Lo paró el escudo: también se avisa de dónde vino.
+func _blow_stopped(toward: Vector3) -> void:
+	struck_from.emit(toward, 0.0)
 
 ## Los máximos parten del perfil y crecen con los atributos.
 func _apply_stats() -> void:
@@ -1624,6 +2073,9 @@ func _ready():
 		add_child(movement_input)
 	if movement_input is PlayerInput:
 		movement_input.pick_shared = _pick_shared_weapon
+	if movement_input.uses_device_input:
+		# Va después de la entrada: recibe los eventos antes y puede quedárselos.
+		add_child(WeaponWheel.new(self))
 	_apply_click_deflect()
 	movement_input.action_pressed.connect(_on_action_pressed)
 	movement_input.action_released.connect(_on_action_released)
@@ -1641,6 +2093,7 @@ func _ready():
 	_foot_ik.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _beam, _turn_in_place)
 	# Antes de las poses de armas y del equipo, que siguen al torso inclinado.
 	_stumble_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _stumble)
+	_break_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, posture)
 	_edge_slip.setup(self, collision_shape)
 	_tackle_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
 	_melee_pose.setup(visuals, $visuals/mixamo_base/Armature/Skeleton3D)
@@ -1651,8 +2104,11 @@ func _ready():
 	posture.posture_broken.connect(_carry.drop)
 	_weapons.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, player_camera, camera_arm, _melee, inventory)
 	_weapons.thrown.connect(_throw_weapon)
+	_weapons.hands_only = must_hold
+	_takedown.body = self
+	_weapons.let_go.connect(_drop_from_hands)
 	# Después de las armas: lo que no está en la mano se ve sobre el cuerpo.
-	_gear.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, inventory, func() -> StringName: return &"" if is_on_ladder else _weapons.equipped)
+	_gear.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, inventory, func() -> StringName: return &"" if is_hanging_on else _weapons.equipped)
 	_weapons.pose.mount_of = _gear.mount_transform
 	_weapons.pose.rod_pose = _melee_pose.rod
 	_foot_ik.wall_lean.lean = _wall_lean
@@ -1661,6 +2117,14 @@ func _ready():
 	_off_hand_pose.setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _off_hand)
 	_off_hand_pose.melee = _melee
 	_off_hand_pose.weapon_pose = _weapons.pose
+	preload("res://scripts/player/animation/takedown_pose.gd").new().setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _takedown)
+	# Después de las armas y la mano secundaria: colgado, manda la cuerda.
+	preload("res://scripts/player/animation/hook_pose.gd").new().setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _hook)
+	# La vuelta de un golpe gira lo ya posado, con lo que se lleva en las manos.
+	preload("res://scripts/player/animation/spin_pose.gd").new().setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _melee, _melee_pose,
+		func() -> Array: return [_weapons.pose.model, _weapons.pose.off_model, _off_hand_pose.model])
+	# El equipo se coloca al final, cuando la cuerda ya inclinó la cadera.
+	_rig().move_child(_gear, -1)
 	_weapons.pose.shield_of = func() -> Variant:
 		if not has_shield() or not _off_hand_pose.model.visible or _off_hand_pose.shield_raise <= 0.0:
 			return null
@@ -1669,14 +2133,18 @@ func _ready():
 	_carry.stow = _stow_item
 	posture.posture_broken.connect(_dive.cancel_tackle)
 	posture.posture_broken.connect(_melee.cancel)
+	_melee.redirected.connect(_step_behind)
 	_melee.parried.connect(func() -> void:
-		if is_exposed:
+		if posture.is_broken:
 			_reel(global_basis.z, 1.6))
 	posture.posture_broken.connect(_weapons.cancel)
-	posture.posture_recovered.connect(func() -> void: is_dazed = false)
+	posture.posture_recovered.connect(func() -> void: _mind_blank = false)
 	abilities.setup(self)
 	# Atacar te devuelve a la vista.
-	_melee.strike_started.connect(func(_kind: int, _cut: int) -> void: abilities.reveal())
+	_melee.strike_started.connect(func(kind: int, _cut: int) -> void:
+		abilities.reveal()
+		if kind == MeleeCatalog.Kind.BASH and _melee.ethereal:
+			abilities.pay_bash())
 	_weapons.fired.connect(abilities.reveal)
 	_carry.thrown.connect(abilities.reveal)
 	abilities.shove.pushed.connect(func(other: CharacterBody3D) -> void:
@@ -1684,13 +2152,21 @@ func _ready():
 		MeleeAudio.contact(other, MeleeCatalog.Kind.KICK, MeleeController.Guard.Result.HIT, true))
 	if DisplayServer.get_name() != "headless":
 		preload("res://scripts/player/animation/strike_trail.gd").new().setup(self, $visuals/mixamo_base/Armature/Skeleton3D, _melee, _weapons.pose.rod_grip)
+		_melee.slammed.connect(func(point: Vector3, force: float) -> void:
+			var slam := preload("res://scripts/player/melee/slam_effect.gd").new()
+			add_child(slam)
+			slam.play(point, force))
+		preload("res://scripts/player/abilities/hand_aura.gd").new().setup(self, $visuals/mixamo_base/Armature/Skeleton3D)
 	if movement_input.uses_device_input:
+		_melee.slammed.connect(func(_point: Vector3, force: float) -> void:
+			if hit_fov_pulse > 0.0:
+				_camera_controller.pulse(hit_fov_pulse * 2.5 * force, 0.28))
 		_melee.hit_landed.connect(func(target: Node3D, result: int) -> void:
 			if fluid_combat and hit_fov_pulse > 0.0 and target is CharacterBody3D and result == MeleeController.Guard.Result.HIT:
 				_camera_controller.pulse(hit_fov_pulse))
-		_melee.deflected.connect(func(_clicked: bool) -> void:
+		_melee.deflected.connect(func(clicked: bool) -> void:
 			if fluid_combat and hit_fov_pulse > 0.0:
-				_camera_controller.pulse(hit_fov_pulse * 2.0))
+				_camera_controller.pulse(hit_fov_pulse * (1.0 if clicked else 2.0)))
 
 	# DEBUG: Ver qué valores tiene REALMENTE al iniciar
 	print("=== VALORES INICIALES ===")
@@ -1730,15 +2206,36 @@ func _ready():
 	_ragdoll.setup($visuals/mixamo_base/Armature/Skeleton3D, animation_player)
 	vitality.state_changed.connect(_on_vitality_state_changed)
 
+## Lo que se acerca la cámara al cubrirse (0..1), al mismo ritmo que al apuntar.
+var _guard_zoom := 0.0
+## Lo mismo al apuntar el gancho.
+var _hook_zoom := 0.0
+
+## La cámara se acerca con la guardia puesta, y sigue cerca si golpeas o te aturden sin
+## haberla soltado. En la órbita libre no, igual que al apuntar.
+func _update_zoom(delta: float) -> void:
+	var carrying := _carry.update_aim(delta)
+	var covering := _melee.guard.held and (_melee.guard.active or _melee.is_busy) and not orbit_camera_active
+	var before := maxf(_guard_zoom, _hook_zoom)
+	_hook_zoom = move_toward(_hook_zoom, 1.0 if _hook.aiming and not orbit_camera_active else 0.0, delta * 6.0)
+	_guard_zoom = move_toward(_guard_zoom, 1.0 if covering else 0.0, delta * 6.0)
+	var close := maxf(_guard_zoom, _hook_zoom)
+	if carrying or before > 0.0 or close > 0.0:
+		_weapons.zoom(maxf(_weapons.aim_zoom(), maxf(_carry.aim_blend, close)))
+
 ## Derribado o inconsciente ya no se actualiza la mira: la cámara vuelve de inmediato.
 func _reset_carry_aim() -> void:
+	_guard_zoom = 0.0
+	_hook_zoom = 0.0
 	_carry.reset_aim()
 	_weapons.zoom(0.0)
 
 ## Al morir, el cuerpo pasa a ragdoll y el jugador deja de controlar al personaje.
 func _on_vitality_state_changed(new_state: int) -> void:
 	if new_state != VitalityPool.State.CONSCIOUS:
+		_takedown.cancel()
 		_ladder.detach()
+		_hook.release()
 		_climb_requested = false
 		_dive.cancel_tackle()
 		_tackle_pose.reset_pose()
@@ -1746,13 +2243,14 @@ func _on_vitality_state_changed(new_state: int) -> void:
 		_melee_pose.reset_pose()
 		_stumble.stop()
 		_stumble_pose.reset_pose()
+		_break_pose.reset_pose()
 		_weapons.select(&"unarmed")
 		_foot_ik.reset_pose()
 		_carry.drop()
 		_reset_carry_aim()
 		_tk.release()
 		abilities.cancel()
-		is_dazed = false
+		_end_daze()
 	if new_state != VitalityPool.State.DEAD:
 		return
 	_carry.finish_release()
@@ -1806,7 +2304,9 @@ func knock_down(hit_velocity: Vector3, at: Variant = null, own_tackle := false) 
 
 ## Corta la maniobra en curso, los golpes y lo que lleve en las manos.
 func _clear_actions() -> void:
+	_takedown.cancel()
 	_ladder.detach()
+	_hook.release()
 	_climb_requested = false
 	_dive.cancel_tackle()
 	_tackle_pose.reset_pose()
@@ -1815,6 +2315,7 @@ func _clear_actions() -> void:
 	_foot_ik.reset_pose()
 	_stumble.stop()
 	_stumble_pose.reset_pose()
+	_break_pose.reset_pose()
 	# El choque que lo tiró ya está cobrado: si no, volvería a caer al levantarse.
 	_collision.cancel()
 	_carry.drop()
@@ -1866,10 +2367,11 @@ func respawn(at: Vector3, yaw: float) -> void:
 	vitality.revive()
 	posture.restore()
 	balance.restore()
+	_end_daze()
 	stamina = max_stamina
 	concentration = max_concentration
 	for gun in _weapons.GUNS:
-		_weapons.ammo[gun] = _weapons.magazine(gun)
+		_weapons.set_rounds(gun, _weapons.magazine(gun))
 	armor = 0.0
 	armor_absorb = 0.0
 	if _weapons.owns(_knockdown_weapon):
@@ -2009,6 +2511,8 @@ func _crush(impulse: float) -> void:
 		struck_by.emit(other)
 	# Cuesta más levantarse de debajo de algo pesado.
 	_knockdown_least = minf(_knockdown_least + impulse * CRUSH_DAZE, knockdown_max_time - 1.0)
+	if is_instance_valid(_loose.body):
+		_blow_toward(_loose.body.global_position.direction_to(global_position))
 	take_damage((impulse - crush_min_impulse) * crush_trauma_per_impulse)
 
 
@@ -2168,23 +2672,52 @@ func _input(event):
 		return
 	if inventory_open and event is InputEventMouseMotion:
 		return
-	var yaw := _camera_controller.handle_input(event, movement_input.uses_device_input, mouse_sensitivity, not (is_ledge_hanging or is_ledge_climbing or is_on_ladder))
+	var yaw := _camera_controller.handle_input(event, movement_input.uses_device_input, mouse_sensitivity, not (is_ledge_hanging or is_ledge_climbing or is_on_ladder or is_in_takedown))
+	yaw = _limit_turn(yaw)
 	if yaw != 0.0:
 		rotate_y(yaw)
 		_turn_in_place.add_yaw(yaw)
 
+## Velocidad máxima de giro (rad/s) con lo que lleva en las manos; INF sin límite.
+func turn_limit() -> float:
+	var strike = _melee.strike
+	var busy: bool = strike.is_busy()
+	var charging: bool = busy and strike.kind == MeleeCatalog.Kind.BASH and strike.cut == MeleeCatalog.Cut.THRUST
+	return TurnWeight.limit(_weapons.equipped, has_shield(), _melee.guard.active, busy, charging)
+
+## El ratón no gira más deprisa de lo que permite el arma: lo que sobra se pierde, para
+## que la cámara no siga girando al parar la mano.
+func _limit_turn(yaw: float) -> float:
+	if is_inf(turn_limit()):
+		return yaw
+	var allowed := clampf(yaw, -_turn_budget, _turn_budget)
+	_turn_budget -= absf(allowed)
+	return allowed
+
 func _on_action_pressed(action: StringName) -> void:
 	if is_hard_landing or is_rising_from_prone or inventory_open or is_knocked_down or is_getting_up or not vitality.is_conscious():
+		return
+	if is_in_takedown:
 		return
 	if action == &"use":
 		_climb_requested = not is_ledge_climbing and not is_stumbling
 		return
 	# Tropezando no hay control: solo queda pedir la rodada de recuperación.
 	if is_stumbling:
-		if action == &"crouch":
+		if action == &"crouch" and abilities.can_perform(Acrobatics.ROLL):
 			_stumble.roll_requested = true
 		return
 	if is_on_ladder:
+		return
+	if _hook.active and action == &"function":
+		# Con el gancho fuera, F se lee mantenida: sube por la cuerda.
+		return
+	if _hook.aiming and action == &"block-aim":
+		_hook.aiming = false
+		return
+	if is_swinging:
+		# En la cuerda, C y WASD se leen mantenidos; Espacio la suelta.
+		_air_jump_requested = _air_jump_requested or action == &"jump"
 		return
 	if action == &"function":
 		_press_function()
@@ -2196,6 +2729,12 @@ func _on_action_pressed(action: StringName) -> void:
 		_cycle_main_hand()
 		return
 	if action == &"reload-grab":
+		# Cuerpo a cuerpo, R agarra por la espalda; si no, recarga.
+		if _can_melee() and not is_stumbling and _takedown.try_start():
+			return
+		# En guardia y de frente, agarra y lanza.
+		if _melee.blocking and _can_melee() and not is_stumbling and _takedown.try_grab():
+			return
 		_off_hand.reload()
 	if action in _weapons.SLOTS and _weapons.owns(action):
 		_make_room_for(action)
@@ -2221,13 +2760,13 @@ func _on_action_pressed(action: StringName) -> void:
 	if action == &"block-aim" and _carry.holding_ball():
 		_carry.press(action)
 		return
-	# La vara lee Shift al pulsar, incluso al arrancar o retomar un amague.
+	# El arma lee Shift al pulsar, incluso al arrancar o retomar un amague.
 	# La velocidad de marcha todavía puede estar limitada por el golpe anterior.
 	var sprint_attack := action == &"attack" and not is_crouching and not is_charging and _sprint_requested()
 	var weapon_ready := _can_handle_weapons(action == &"block-aim") \
 		or (_weapons.equipped in _weapons.GUNS and _can_shoot_sliding())
 	# Con arma de fuego y escudo, el clic derecho apunta y cubre a la vez.
-	if action == &"block-aim" and has_shield() and _weapons.equipped in _weapons.GUNS:
+	if action == &"block-aim" and (has_shield() or abilities.shields) and _weapons.equipped in _weapons.GUNS:
 		_melee.press(action, movement_input.get_move_vector(), false)
 	if _weapons.press(action, weapon_ready, movement_input.get_move_vector(), sprint_attack):
 		return
@@ -2248,6 +2787,8 @@ func _on_action_pressed(action: StringName) -> void:
 		return
 	if action in [&"jump", &"prone", &"crouch"]:
 		_dash.input.cancel()
+		if _melee.committed:
+			return
 		if action == &"jump":
 			if is_dodging and _dash.sprint and dash_timer <= bhop_prelanding_window and _can_bunny_hop():
 				# Pulsado justo antes de tocar el suelo: enlaza con el bunny hop.
@@ -2304,7 +2845,7 @@ func _on_action_pressed(action: StringName) -> void:
 		is_crouching = true
 		apply_crouch(true)
 		if not is_on_floor():
-			if velocity.y < 0.0:
+			if velocity.y < 0.0 and abilities.can_perform(Acrobatics.ROLL):
 				_landing.roll_time_left = landing_roll_window
 			if _air.flip_takeoff != Vector2.ZERO:
 				_air.flip_request = input_dir if input_dir.length() > 0.3 else _air.flip_takeoff
@@ -2324,12 +2865,15 @@ func _on_action_pressed(action: StringName) -> void:
 			_air_jump_requested = true
 
 func _on_action_released(action: StringName) -> void:
+	if action == &"function" and _hook.aiming:
+		_throw_hook()
+		return
 	if inventory_open and action == &"crouch":
 		return
 	_weapons.release(action)
 	_carry.release(action)
 	_melee.release(action)
-	if is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_on_ladder:
+	if is_hard_landing or is_ledge_hanging or is_ledge_climbing or is_hanging_on:
 		return
 	if action == &"jump":
 		_finish_jump_tap()
@@ -2361,14 +2905,14 @@ func _finish_jump_tap() -> void:
 ## con W y es el paso corto. A tiempo tras aterrizar es un bunny hop, y junto a un
 ## muro es el salto que inicia la carrera por la pared.
 func _forward_tap_dodges() -> bool:
-	if _jump.sprint_pending or not _find_run_wall().is_empty():
+	if _jump.sprint_pending or (abilities.can_perform(Acrobatics.WALL_JUMP) and not _find_run_wall().is_empty()):
 		return false
 	if _defending():
 		return true
 	return _sprint_requested() and not _beam.active and not (is_dodging and _dash.sprint)
 
 func _can_dodge() -> bool:
-	return not (is_crouching or is_prone or is_diving or is_rolling or is_sliding or is_charging
+	return not (_melee.committed or is_crouching or is_prone or is_diving or is_rolling or is_sliding or is_charging
 		or is_stumbling or is_air_flipping or is_ledge_hanging or is_ledge_climbing or is_on_ladder or is_hard_landing or is_rising_from_prone)
 
 func has_queued_dodge() -> bool:
@@ -2401,9 +2945,13 @@ func _start_dodge(action: StringName, delta: float, queued_step := false, move :
 			boost = clampf(maxf(bhop_speed_bonus, sprint_dodge_boost), 0.0, maxf(bhop_max_speed - sprint_speed(), 0.0))
 			# En pleno sprint, la esquiva no puede ser más lenta que la carrera.
 			distance = maxf(distance, get_horizontal_speed() * dodge_duration * 1.1)
+		# Medir la carrera antes de que el impulso reemplace la velocidad.
+		var running: bool = _gait_speed() > speed_base * 1.3
 		velocity = _dash.start_dodge(action, global_basis, get_gravity(), distance, dodge_duration, delta, move)
 		_dash.sprint = boost > 0.0
-		if animation_player and active_model_animation == "runtime/dodge_" + _dash.action.trim_prefix("move_"):
+		_dash.running = running
+		if animation_player and active_model_animation.begins_with("runtime/dodge_") \
+				and active_model_animation.ends_with(_dash.action.trim_prefix("move_")):
 			# Si se configura recuperación cero puede repetirse el mismo clip sin pasar por idle.
 			animation_player.seek(0.0, false)
 	_ground.recent_sprint_time = 0.0
@@ -2523,6 +3071,9 @@ func _physics_process(delta):
 	if movement_input.just_released(&"jump"):
 		_finish_jump_tap()
 	# Timers
+	var top_turn := turn_limit()
+	if not is_inf(top_turn):
+		_turn_budget = minf(_turn_budget + top_turn * delta, top_turn * TurnWeight.BURST)
 	_carry.advance_release(delta)
 	_update_dash(delta)
 	_dive.tick_cooldown(delta)
@@ -2532,14 +3083,23 @@ func _physics_process(delta):
 	var rate := (stamina_recover_rate if fluid_combat else 8.0) * stats.stamina_recovery_multiplier() * load_effect(ItemCatalog.Effect.STAMINA_RECOVERY)
 	if stamina_recover_timer <= 0.0 and _is_running_for_stamina_recovery():
 		rate *= running_stamina_recover_multiplier
+	# Sostener el escudo en alto cansa: casi no se recupera el aliento.
+	if has_shield() and _melee.guard.active:
+		rate *= shield_guard_recover_multiplier
 	_stamina_pool.tick(delta, rate, max_stamina)
 	_concentration_pool.tick(delta, concentration_recover_rate, max_concentration)
+	_tick_stun(delta)
 	abilities.tick(delta)
 	if inventory_open and not can_open_inventory():
 		set_inventory_open(false)
 	vitality.tick(delta, trauma_recovery_rate * stats.trauma_recovery_multiplier())
 	posture.tick(delta, _posture_recovery())
 	balance.tick(delta, balance_recovery_rate * stats.posture_recovery_multiplier())
+	if _takedown.active and not is_knocked_down:
+		_melee.tick(delta)
+		_takedown.tick(delta)
+		update_animation_parameters(delta)
+		return
 	if is_knocked_down:
 		_update_knockdown(delta)
 		return
@@ -2553,6 +3113,10 @@ func _physics_process(delta):
 	_melee.tick(delta)
 	var collision_speed := _collision.advance(delta)
 	if collision_speed > 0.0:
+		if _crashed_hopping:
+			_unbalance_crash(collision_speed)
+			if is_knocked_down:
+				return
 		_apply_collision_impact(collision_speed)
 		_recoil(collision_speed)
 		if is_knocked_down:
@@ -2574,8 +3138,12 @@ func _physics_process(delta):
 	if _update_ladder(delta, use):
 		update_animation_parameters(delta)
 		return
-	if _update_ledge_grab(delta, use):
+	if _update_ledge_grab(delta, use or _hook_reaches_ledge()):
+		_hook.release()
 		_carry.drop(0.65)
+		update_animation_parameters(delta)
+		return
+	if _update_hook(delta, air_jump_requested):
 		update_animation_parameters(delta)
 		return
 	if air_jump_requested and is_wall_running and _wants_wall_step():
@@ -2590,7 +3158,7 @@ func _physics_process(delta):
 		_skip_low_roll = false
 	# El contacto puede borrar la cadena o terminar el slide antes de decidir la rodada.
 	var hopping := _bhop_landing_queued or bhop_chain_count > 0 or _bhop._jedi_bound_started
-	if hopping or is_sliding or is_air_flipping:
+	if hopping or is_sliding or is_somersaulting:
 		_skip_low_roll = true
 
 	if _air.flip_request != Vector2.ZERO:
@@ -2619,6 +3187,9 @@ func _physics_process(delta):
 
 	# Estados y movimiento
 	handle_jump_charge(delta)
+	if _deflect_step.active and (not is_on_floor() or is_dashing or is_stumbling or is_knocked_down or is_exposed
+			or _melee.stagger_left > 0.0 or not vitality.is_conscious()):
+		_deflect_step.cancel()
 	if _melee.stagger_left > 0.0 and is_on_floor() and not (is_rolling or is_dashing or is_sliding):
 		# El frenado normal depende de la velocidad de marcha. En un impacto
 		# el empuje se disipa igual con y sin una tecla de movimiento pulsada.
@@ -2632,16 +3203,32 @@ func _physics_process(delta):
 			+ global_basis.orthonormalized() * Vector3(move.x, 0.0, move.y) * speed_base * _stumble.control
 		velocity.x = carried.x
 		velocity.z = carried.z
+	elif _melee.committed and not is_dashing:
+		velocity = _melee.leap_motion(velocity, delta)
+	elif _deflect_step.active:
+		var around := _deflect_step.advance(self, delta)
+		velocity.x = around.x
+		velocity.z = around.z
 	elif _melee.is_shoved and is_on_floor() and not is_dashing:
 		# Arrollado en guardia: los pies resbalan hacia atrás hasta frenar.
 		velocity.x = _melee.shove.x
 		velocity.z = _melee.shove.z
+	elif _melee.braking and is_on_floor() and not is_dashing:
+		# Patada en carrera: el pie plantado derrapa hasta parar.
+		velocity = _melee.brake_motion(velocity, delta)
+		if _beam.active:
+			velocity = _beam.constrain(self, velocity)
+	elif _melee.flying_kick and not (is_on_floor() or is_dashing or is_diving or is_wall_running):
+		# Patada aérea: el impulso no se corrige en el aire.
+		pass
 	elif _melee.is_lunging and is_on_floor():
 		# El puñetazo y la patada con carrera empujan hacia adelante.
 		velocity.x = _melee.lunge_velocity.x
 		velocity.z = _melee.lunge_velocity.z
 		if _beam.active:
 			velocity = _beam.constrain(self, velocity)
+	elif _hook.gliding and not (is_dashing or is_diving or is_wall_running or _wall._wall_jump_control_remaining > 0.0):
+		velocity = _hook.glide(velocity, _hook_steer(), sprint_speed(), delta)
 	elif not is_dashing and not is_diving and not is_wall_running and _wall._wall_jump_control_remaining <= 0.0:
 		handle_movement_logic(delta)
 	if _dash.stepping:
@@ -2664,15 +3251,18 @@ func _physics_process(delta):
 	# move_and_slide borra la velocidad vertical al tocar el suelo.
 	var falling_speed := -velocity.dot(up_direction) if not is_on_floor() else 0.0
 	var pre_move_velocity := velocity
-	# El paso de la vara mueve la cápsula en la misma pasada que la marcha.
+	# El paso del golpe mueve la cápsula en la misma pasada que la marcha.
 	# No se hereda como velocidad para el siguiente cuadro, salto o esquiva.
 	var can_step := _melee.staff_step.first_side != 0 and _can_melee() and velocity.y <= 0.0 \
 		and not (is_crouching or is_charging or _beam.active or _push.active)
 	var staff_velocity := _melee.staff_step.advance(_melee.strike, self, delta, can_step, speed_base)
 	velocity += staff_velocity
 	_update_slide_under()
+	if _melee.flipping:
+		abilities.shove.glide_over(self)
 	abilities.shove.update(self, abilities.rank(AbilityController.Catalog.SHOVE), delta)
 	var was_on_floor := is_on_floor()
+	var was_hopping := is_bunny_hopping()
 	move_and_slide()
 	if not staff_velocity.is_zero_approx():
 		velocity = _melee.staff_step.gait_after_slide(self, pre_move_velocity)
@@ -2684,7 +3274,8 @@ func _physics_process(delta):
 		step.place_thrust(_melee.strike, self, delta, lead)
 	_remember_momentum(pre_move_velocity)
 	# Correr más rápido no vuelve choque lo que antes era un roce.
-	_collision.scan(self, pre_move_velocity, collision_min_speed * stats.sprint_speed_multiplier(), collision_cap_speed, collision_cooldown, collision_grace)
+	if _collision.scan(self, pre_move_velocity, collision_min_speed * stats.sprint_speed_multiplier(), collision_cap_speed, collision_cooldown, collision_grace):
+		_crashed_hopping = was_hopping
 	if was_on_floor and _check_trip(pre_move_velocity) and is_knocked_down:
 		return
 	# Al terminar el arco puede quedar el margen de colisión entre los pies y el suelo.
@@ -2697,6 +3288,7 @@ func _physics_process(delta):
 		_ledge._ledge_reach_remaining = 0.0
 		_wall_run.landed()
 		_wall.landed()
+		_hook.gliding = false
 	if is_tackling:
 		var other := _dive.tackle_contact(self)
 		if other:
@@ -2717,7 +3309,9 @@ func _physics_process(delta):
 		_finish_dodge()
 		is_dashing = false
 	_bhop.advance_bound(delta, is_on_floor())
-	if is_on_floor() and not was_on_floor and falling_speed < hard_landing_min_speed:
+	if is_on_floor() and velocity.y <= 0.0:
+		_charged_leap = false
+	if is_on_floor() and not was_on_floor and (falling_speed < hard_landing_min_speed or _melee.plunging):
 		_foot_ik.land(falling_speed)
 	_air.advance_step(delta, is_on_floor())
 	# Se usa el contacto de este mismo paso físico, no el del paso anterior.
@@ -2746,8 +3340,8 @@ func _physics_process(delta):
 			if _carry.find(collision_shape.shape.height, stats.efficiency(&"fuerza")) == null:
 				_carry.use_requested = false
 				_start_telekinesis()
-		# Recoge con la mano libre: la derecha sin arma, si no la contraria al arma.
-		_carry.reach_side = 1 if _weapons.equipped == &"unarmed" else -_melee.lead_side
+		# Recoge con la mano libre: la dominante sin arma, si no la contraria.
+		_carry.reach_side = _melee.main_side if _weapons.equipped == &"unarmed" else -_melee.main_side
 		_carry.tick(delta, collision_shape.shape.height, stats.efficiency(&"fuerza"),
 			_spend_stamina, movement_input.uses_device_input, is_air_flipping, is_rolling)
 		if held_object:
@@ -2755,7 +3349,8 @@ func _physics_process(delta):
 				_dive.cancel_tackle()
 				_tackle_pose.reset_pose()
 			_ledge._ledge_reach_remaining = 0.0
-	_foot_ik.pickup_dip = maxf(_carry.gesture_dip(), _stumble_pose.crouch_dip())
+	_update_break_pose()
+	_foot_ik.pickup_dip = maxf(_carry.gesture_dip(), maxf(_stumble_pose.crouch_dip(), _break_pose.crouch_dip()))
 	update_animation_parameters(delta)
 
 # =============================================================================
@@ -2916,6 +3511,17 @@ func _ram_through(toward: Vector3, from: CharacterBody3D) -> void:
 		from._ragdoll.strike((aside * 0.8 - toward * 0.6) * RAM_THROW + up_direction * 2.0, from._ragdoll.tip_of("mixamorig_Spine2"), 0.6)
 	tackle_resisted.emit(from)
 
+## Chocar en pleno bunny hop quita equilibrio además de postura; sin él, se cae. Va antes
+## que la postura: el choque que la rompe todavía no lo pilla expuesto.
+func _unbalance_crash(speed: float) -> void:
+	if not _can_lose_balance() or _wall._wall_jump_control_remaining > 0.0 or _wall._wall_jump_animation_remaining > 0.0:
+		return
+	lose_balance(maxf(0.0, speed - collision_posture_min_speed) * collision_balance_per_speed)
+	if balance.is_broken:
+		_apply_collision_impact(speed)
+		velocity = _collision.normal_hit.slide(up_direction).normalized() * 3.0
+		knock_down(Vector3.UP * 1.5)
+
 ## Rebote tras chocar corriendo: se sale despedido hacia atrás, o se cae.
 func _recoil(speed: float) -> void:
 	var other := _collision.other
@@ -2943,7 +3549,7 @@ func _recoil(speed: float) -> void:
 
 func _can_lose_balance() -> bool:
 	return not (is_knocked_down or is_getting_up or is_prone or is_diving or is_rolling or is_sliding
-		or is_air_flipping or is_wall_running or is_on_ladder or is_ledge_hanging or is_ledge_climbing) \
+		or is_air_flipping or is_wall_running or is_hanging_on or is_ledge_hanging or is_ledge_climbing) \
 		and vitality.is_conscious()
 
 ## En guardia y mirando hacia lo que empuja.
@@ -3026,7 +3632,7 @@ func _wants_wall_step() -> bool:
 	return movement_input.is_held(&"sprint") and move.y < -0.3 and move.x * _wall_run.side >= -0.3
 
 func _update_wall_run(delta: float) -> void:
-	if is_exposed or not vitality.is_conscious():
+	if not abilities.can_perform(Acrobatics.WALL_RUN) or is_exposed or not vitality.is_conscious():
 		_wall_run.stop()
 		return
 	if not _can_attempt_traversal() or is_rolling or is_sliding or _wall._wall_jump_control_remaining > 0.0:
@@ -3053,7 +3659,9 @@ func _update_wall_run(delta: float) -> void:
 	velocity = _wall_run.advance(hit.gap, wall_run_step_time, get_gravity().y * wall_run_gravity_scale, delta)
 
 func _try_wall_jump() -> bool:
-	if is_on_floor() or is_diving or is_prone or is_crouching or is_dashing or is_air_flipping:
+	if not abilities.can_perform(Acrobatics.WALL_JUMP):
+		return false
+	if is_on_floor() or is_diving or is_prone or is_crouching or is_dashing or is_somersaulting:
 		return false
 	if _wall._wall_jump_control_remaining > 0.0 or (_stance.tween and _stance.tween.is_running()):
 		return false
@@ -3103,6 +3711,7 @@ func _update_ladder(delta: float, use: bool) -> bool:
 		var axis := -movement_input.get_move_vector().y
 		var fast := movement_input.is_held(&"sprint")
 		var speed := ladder_climb_speed * ladder_sprint_multiplier if fast and axis > 0.05 else ladder_climb_speed
+		speed /= climb_time_factor()
 		_ladder.update(self, delta, axis, speed, ladder_slide_speed if fast else 0.0)
 	if not is_on_ladder:
 		# Al soltar en el aire, la caída comienza en el último apoyo.
@@ -3114,8 +3723,112 @@ func _update_ladder(delta: float, use: bool) -> bool:
 			_wall.landed()
 	return true
 
+# --- GANCHO ---
+
+## Las maniobras que ya ocupan el cuerpo no dejan usar la cuerda.
+func _can_hook() -> bool:
+	if not has_rope() or not vitality.is_conscious() or inventory_open or is_dazed:
+		return false
+	return not (is_exposed or is_knocked_down or is_getting_up or is_stumbling or is_hard_landing or is_rising_from_prone
+		or is_prone or is_diving or is_crouching or is_rolling or is_sliding or is_air_flipping or is_on_ladder
+		or is_ledge_hanging or is_ledge_climbing or _push.active)
+
+func _throw_hook() -> void:
+	_hook.aiming = false
+	if not _can_hook() or not _spend_stamina(hook_stamina_cost, &"hook"):
+		return
+	_hook_climb = false
+	abilities.reveal()
+	_hook.throw(self, player_camera)
+	MeleeAudio.swing(self, MeleeCatalog.Kind.BATON)
+
+func _hook_steer() -> Vector3:
+	var move := movement_input.get_move_vector()
+	return (global_basis.orthonormalized() * Vector3(move.x, 0.0, move.y)).limit_length(1.0)
+
+## Al llegar al borde manteniendo F se agarra solo, y después sube.
+func _hook_reaches_ledge() -> bool:
+	if not movement_input.is_held(&"function"):
+		_hook_climb = false
+		return false
+	if is_ledge_hanging:
+		if not _hook_climb or is_ledge_climbing or _ledge.grab_remaining > 0.0:
+			return false
+		_hook_climb = false
+		return true
+	_hook_climb = _hook.has_lip and _hook.at_top()
+	if _hook_climb:
+		global_rotation.y = atan2(_hook.normal.x, _hook.normal.z)
+	return _hook_climb
+
+func _start_swing() -> void:
+	var incoming := velocity
+	_reset_air_movement()
+	velocity = incoming
+	_dash.input.cancel()
+	_ledge._ledge_reach_remaining = 0.0
+	_wall_lean.stop()
+	_melee.cancel()
+	_tk.release()
+	_carry.drop(0.65)
+	_grab_requested = false
+	_foot_ik.reset_pose()
+	visuals.rotation.y = 0.0
+	_hook.begin_swing(self)
+
+## Verdadero mientras la cuerda manda. Con los pies en el suelo corre libre: se puede
+## caminar, tomar carrera y saltar con el gancho ya puesto.
+func _update_hook(delta: float, jump: bool) -> bool:
+	if _hook.aiming and not _can_hook():
+		_hook.aiming = false
+	if _hook.aiming:
+		_hook.build_charge(delta)
+	if not _hook.active:
+		return false
+	if not _can_hook():
+		_hook.release()
+		return false
+	if _hook.advance(self, delta):
+		MeleeAudio.rebound(self, _hook.tip, MeleeCatalog.Kind.BATON)
+	if not _hook.latched or is_dashing:
+		return false
+	var reel := 0.0
+	if movement_input.is_held(&"function"):
+		if _hook.at_top() or _spend_stamina(hook_reel_cost * delta, &"hook"):
+			reel = 1.0
+	elif is_swinging and movement_input.is_held(&"crouch"):
+		reel = -1.0
+	if not is_swinging:
+		if is_on_floor() and reel <= 0.0:
+			if _hook.distance(self) > SwingHook.RANGE:
+				_hook.release()
+			return false
+		_start_swing()
+	elif jump:
+		_hook.fling(self)
+		_roll_takeoff_y = global_position.y
+		velocity += get_gravity() * delta
+		move_and_slide()
+		return true
+	if is_swinging and _hook.has_lip and reel > 0.0:
+		# Cerca del borde el cuerpo se va poniendo de cara a él.
+		var near := 1.0 - smoothstep(0.6, 2.5, _hook.length)
+		global_rotation.y = lerp_angle(global_rotation.y, atan2(_hook.normal.x, _hook.normal.z), 1.0 - exp(-10.0 * near * delta))
+	# Recogerse por la cuerda también cuesta más con peso; soltar cuerda, no.
+	var falling := _hook.swing(self, delta, _hook_steer(), reel / climb_time_factor() if reel > 0.0 else reel)
+	_collision.cancel()
+	was_in_air = true
+	if is_on_floor() and reel <= 0.0:
+		_hook.release()
+		_wall_run.landed()
+		_wall.landed()
+		_apply_fall_impact(falling)
+		_try_hard_landing(falling)
+	return true
+
 func _update_ledge_grab(delta: float, use: bool) -> bool:
-	var lateral_speed := movement_input.get_move_vector().x * ledge_shimmy_speed if is_ledge_hanging else 0.0
+	var lateral_speed := movement_input.get_move_vector().x * ledge_shimmy_speed / climb_time_factor() if is_ledge_hanging else 0.0
+	_ledge.time_scale = climb_time_factor()
 	var attempt := _can_attempt_traversal()
 	_ledge._ledge_use_requested = use and (is_ledge_hanging or not is_on_floor())
 	# En suelo, E sube a cajas y salta vallas. Recoger es con F.
@@ -3126,7 +3839,7 @@ func _update_ledge_grab(delta: float, use: bool) -> bool:
 	return _ledge.update(delta, attempt, ledge_grab_reach, lateral_speed, movement_input.is_held(&"sprint"))
 
 func _can_attempt_traversal() -> bool:
-	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_air_flipping or is_stumbling:
+	if is_on_floor() or is_dashing or is_diving or is_crouching or is_prone or is_somersaulting or is_stumbling:
 		return false
 	return not (_stance.tween and _stance.tween.is_running())
 
@@ -3263,7 +3976,7 @@ func handle_jump_charge(delta):
 		return
 
 	if is_on_floor() and movement_input.is_held(&"jump"):
-		_jump.advance_charge(delta)
+		_jump.advance_charge(delta, Powers.SUPER_CHARGE_TIME if abilities.rank(Powers.SUPER_JUMP) > 0 else 0.0)
 		# Pasado el toque, es un salto cargado: se pierde el impulso del bunny hop.
 		if _jump.sprint_pending and jump_charge / JUMP_CHARGE_RATE > sprint_jump_tap_max_time:
 			_jump.sprint_pending = false
@@ -3290,13 +4003,32 @@ func handle_jump_charge(delta):
 		_jump.sprint_pending = false
 		jump_charge = 0.0
 
+## El impulso se limita al saldo disponible y solo se paga al despegar.
+func super_jump_ratio() -> float:
+	if abilities.rank(Powers.SUPER_JUMP) == 0 or is_exposed or not vitality.is_conscious():
+		return 0.0
+	if jump_charge <= max_jump_charge or is_equal_approx(jump_charge, max_jump_charge):
+		return 0.0
+	if stamina < action_cost(charged_jump_stamina_cost, &"charged_jump"):
+		return 0.0
+	var cost: float = Powers.COSTS[Powers.SUPER_JUMP]
+	return minf(_jump.extra_ratio(Powers.SUPER_CHARGE_TIME), concentration / cost)
+
+
 func release_jump_charge():
+	var extra := super_jump_ratio()
 	var released := _jump.release(velocity, transform.basis, movement_input.get_move_vector(), _stamina_pool, action_cost(jump_stamina_cost, &"jump"), action_cost(charged_jump_stamina_cost, &"charged_jump"), stamina_recover_delay, jump_base_force, speed_base, profile)
 	if not released.accepted:
 		return
 	velocity = released.velocity
+	if extra > 0.0 and is_equal_approx(released.charge_ratio, 1.0):
+		var cost := minf(concentration, extra * float(Powers.COSTS[Powers.SUPER_JUMP]))
+		if _spend_concentration(cost):
+			velocity.y += extra * float(abilities.values(Powers.SUPER_JUMP).boost)
+			abilities.reveal()
 	velocity.y *= load_effect(ItemCatalog.Effect.JUMP)
 	var charge_ratio := released.charge_ratio
+	_charged_leap = charge_ratio >= LEAP_CHARGE
 	var used_long_jump := released.used_long_jump
 
 	_air.flip_takeoff = _ground.recent_sprint_input if _ground.recent_sprint_input_time > 0.0 else Vector2.ZERO
@@ -3357,7 +4089,9 @@ func handle_movement_logic(delta):
 	current_speed *= load_effect(ItemCatalog.Effect.SPEED)
 	if is_reloading():
 		current_speed *= reload_speed_factor
-	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * maxf(_weapons.pose.aim, _carry.aim_blend))
+	if abilities.healing:
+		current_speed *= heal_speed_factor
+	current_speed *= _melee.speed_factor() * (1.0 - 0.40 * maxf(_hook_zoom, maxf(_weapons.pose.aim, _carry.aim_blend)))
 	if not is_on_floor() and _sprint_requested() and not (is_crouching or is_prone or guarding):
 		# Saltar corriendo conserva la carrera. En el aire no se gana velocidad.
 		current_speed = maxf(current_speed, minf(get_horizontal_speed(), top_speed))
@@ -3459,6 +4193,8 @@ func _update_roll_state(delta: float) -> void:
 
 # Solo al pulsar C con velocidad lateral real. Desde reposo se conserva la rodada normal.
 func _try_sprint_roll(input_dir: Vector2) -> bool:
+	if not abilities.can_perform(Acrobatics.ROLL):
+		return false
 	if not is_on_floor() or is_dashing or not _can_dodge() or velocity.y > 0.0:
 		return false
 	if not movement_input.is_held(&"sprint") or absf(input_dir.x) <= 0.6 or absf(input_dir.y) >= 0.3:
@@ -3474,6 +4210,8 @@ func _try_sprint_roll(input_dir: Vector2) -> bool:
 	return true
 
 func _check_roll_start(delta: float) -> void:
+	if not abilities.can_perform(Acrobatics.ROLL):
+		return
 	var eligible := is_on_floor() and not is_prone and not is_dashing and not is_sliding and not is_charging and velocity.y <= 0.0
 	var crouch_sprint: bool = is_crouching and movement_input.is_held(&"crouch") and movement_input.is_held(&"sprint")
 	if _ground.should_start_roll(delta, eligible, movement_input.get_move_vector(), get_horizontal_speed(), speed_base, crouch_sprint):
@@ -3489,7 +4227,9 @@ func _stop_roll() -> void:
 	_ground.stop_roll()
 
 func _start_air_flip(direction: Vector2) -> void:
-	if is_air_flipping or is_on_floor() or is_prone or is_diving or is_dashing or _air.flip_takeoff == Vector2.ZERO:
+	if not abilities.can_perform(Acrobatics.AIR_FLIP):
+		return
+	if is_somersaulting or is_on_floor() or is_prone or is_diving or is_dashing or _air.flip_takeoff == Vector2.ZERO:
 		return
 	# Reservar C para la rodada si estamos por aterrizar en un nivel inferior.
 	if _anticipates_landing_roll(_landing.roll_time_left):
@@ -3760,24 +4500,33 @@ func _apply_collision_impact(speed: float) -> void:
 ## Daño y pérdida de postura al aterrizar. Debe evaluarse antes de _try_hard_landing,
 ## porque la rodada reinicia la ventana de amortiguación.
 func _apply_fall_impact(falling_speed: float) -> void:
-	if not is_on_floor() or falling_speed < hard_landing_min_speed:
+	# El daño depende de la velocidad al tocar tierra, incluso tras un supersalto.
+	# El umbral de la animación solo condiciona la pérdida de postura.
+	if not is_on_floor() or falling_speed <= 0.0:
+		return
+	var hard := falling_speed >= hard_landing_min_speed
+	if not hard and falling_speed <= minf(fall_trauma_min_speed, fall_wound_min_speed):
 		return
 	last_fall_speed = falling_speed
 	var factor := stats.fall_damage_factor()
-	if not is_zero_approx(_landing.roll_time_left):
+	if abilities.can_perform(Acrobatics.ROLL) and not is_zero_approx(_landing.roll_time_left):
 		factor *= rolled_landing_factor
+	elif _melee.plunging:
+		factor *= plunge_landing_factor
 	var impact := FallImpact.evaluate(falling_speed, fall_trauma_min_speed, fall_trauma_per_speed, fall_wound_min_speed, fall_wounds_per_speed, fall_posture_min_speed, fall_posture_per_speed, factor)
 	if impact.trauma > 0.0 or impact.wounds > 0.0:
 		take_damage(impact.trauma, impact.wounds)
-	posture.lose(impact.posture, posture_recovery_delay)
+	if hard:
+		posture.lose(impact.posture, posture_recovery_delay)
 
 func _try_hard_landing(falling_speed: float) -> void:
-	if not is_on_floor() or falling_speed <= 0.0 or is_diving or is_prone:
+	# La caída con un arma pesada ya trae su propio aterrizaje.
+	if not is_on_floor() or falling_speed <= 0.0 or is_diving or is_prone or _melee.plunging:
 		return
 
-	var roll_requested := not is_zero_approx(_landing.roll_time_left)
+	var roll_requested := abilities.can_perform(Acrobatics.ROLL) and not is_zero_approx(_landing.roll_time_left)
 	if falling_speed < hard_landing_min_speed:
-		roll_requested = roll_requested or movement_input.is_held(&"crouch")
+		roll_requested = roll_requested or (abilities.can_perform(Acrobatics.ROLL) and movement_input.is_held(&"crouch"))
 		if not roll_requested or not _can_roll_from_drop(global_position.y):
 			return
 
@@ -3850,7 +4599,7 @@ func update_animation_parameters(delta: float):
 
 	# Condición para Jedi Sprint:
 	# Requiere cadena mínima de bhop y haber superado la velocidad de carrera estándar
-	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (sprint_speed() + 0.2) and (not is_on_floor() or time_since_landed <= JEDI_CONTACT_TIME or velocity.y > 0.0) and not is_crouching and not is_prone and not _charge_pose_visible() and not is_dashing and not is_air_flipping and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0
+	var should_jedi_sprint = bhop_chain_count >= bhop_min_chain_for_boost and h_speed > (sprint_speed() + 0.2) and (not is_on_floor() or time_since_landed <= JEDI_CONTACT_TIME or velocity.y > 0.0) and not is_crouching and not is_prone and not _charge_pose_visible() and not is_dashing and not is_somersaulting and not _model_animation._moving_backwards and _model_animation._strafe_direction == 0
 	is_jedi_sprinting = should_jedi_sprint
 	# Evitar un parpadeo de carrera normal durante el breve contacto entre bhops.
 	# Esta tolerancia solo afecta a la pose; no altera velocidad, stamina ni timing.
@@ -3877,7 +4626,7 @@ func update_animation_parameters(delta: float):
 		_camera_controller.update_shoulder(delta, _wall_run.side)
 	_update_slope_lean(h_speed, delta)
 	# Elegir el clip después de calcular el estado y la cadencia de este frame.
-	var guarding := (_standing_guard() and h_speed <= speed_base) or (_dash.stepping and is_on_floor())
+	var guarding := (_standing_guard() and (h_speed <= speed_base or _deflect_step.active)) or (_dash.stepping and is_on_floor())
 	_update_model_animation(h_speed, delta, guarding)
 	_place_model(delta)
 	if is_tackling or _tackle_pose.active:
@@ -3889,20 +4638,27 @@ func update_animation_parameters(delta: float):
 	_weapons.pose.set_lying(lying, delta)
 	_off_hand_pose.lying = lying
 	_weapons.crawling = _is_crawling()
+	# En una escalera o en la cuerda las dos manos están ocupadas, y no hay dónde colgarla.
+	if is_hanging_on and must_hold(_weapons.equipped):
+		_weapons.select(&"unarmed")
+	_update_run_carry()
 	_weapons.tick(delta, _can_handle_weapons(true) or (_weapons.equipped in _weapons.GUNS and _can_shoot_sliding()),
-		orbit_camera_active, is_on_ladder)
-	if _carry.update_aim(delta):
-		_weapons.zoom(maxf(_weapons.pose.aim, _carry.aim_blend))
+		orbit_camera_active, is_hanging_on)
+	_update_zoom(delta)
 	_update_off_hand(delta)
 	var staff_guard := _weapons.pose.staff_guard
 	_melee_pose.update_pose(delta, _melee, staff_guard)
 	_foot_ik.footwork = _melee_pose.footwork
-	# Con dos manos la vara adelanta el hombro de apoyo. Con una mano
+	# Con dos manos el arma adelanta el hombro de apoyo. Con una mano
 	# o a puño limpio se adelanta el hombro principal y su mismo pie.
 	var two_handed := MeleeCatalog.is_long(_weapons.equipped)
 	var guard_weight := staff_guard if two_handed else _melee_pose.standing_guard
-	# También el escudo adelanta el lado contrario a la mano principal.
-	var guard_lead := -_melee.lead_blend if two_handed or _melee.shield else _melee.lead_blend
+	# El escudo adelanta siempre su lado, el contrario a la mano dominante.
+	var guard_lead := _melee.lead_blend
+	if _melee.shield:
+		guard_lead = -float(_melee.main_side)
+	elif two_handed:
+		guard_lead = -_melee.lead_blend
 	var guard_walk := guarding and (active_model_animation == "runtime/idle" and h_speed > 0.05 or _dash.stepping)
 	var stepping := _melee.staff_step.first_side != 0 or guard_walk
 	# El giro en guardia usa los mismos apoyos que el arrastre, incluso
@@ -3986,6 +4742,36 @@ func _sprint_stride_visible(h_speed: float) -> bool:
 	return false
 
 
+## Esquiva hacia delante esprintando: parte de la carrera, el arma no cambia de sitio.
+func _sprint_dodging() -> bool:
+	return is_dodging and _dash.sprint
+
+
+## Corriendo o encadenando bunny hops, sin golpear ni cubrirse: el arma de una mano se
+## lleva al costado.
+func _running_with_weapon() -> bool:
+	if _melee.strike.is_busy() or _melee.guard.active or _melee.stagger_left > 0.0 or held_object \
+			or is_crouching or is_prone or is_diving or is_sliding or is_rolling or is_air_flipping or is_hard_landing \
+			or is_wall_running or is_hanging_on or is_ledge_hanging or is_ledge_climbing or is_stumbling or is_knocked_down:
+		return false
+	# Disparando, recargando o armando un lanzamiento, el arma vuelve al frente.
+	if _weapons.cooldown > 0.0 or is_reloading() or _weapons.throw_charge >= 0.0:
+		return false
+	if _sprint_dodging():
+		return true
+	if is_dashing:
+		return false
+	if _model_animation.sprint.active or is_bunny_hopping():
+		return true
+	return _sprint_requested() and get_horizontal_speed() > speed_base * 1.3
+
+
+func _update_run_carry() -> void:
+	_weapons.pose.running = _running_with_weapon()
+	_weapons.pose.upright = not (is_crouching or is_prone or is_sliding or is_diving or is_ledge_hanging or is_hanging_on)
+	_weapons.keeps_grip = _sprint_dodging()
+
+
 ## Altura del modelo respecto del cuerpo físico, y cuánto la acompaña la cámara.
 func _place_model(delta: float) -> void:
 	var sprint := _model_animation.sprint
@@ -4029,6 +4815,11 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame._roll_clip = _ground.roll_clip
 	frame.is_air_flipping = is_air_flipping
 	frame._air_flip_clip = _air.flip_clip
+	if _melee.flipping:
+		# La voltereta del ataque dura lo que el golpe.
+		frame.is_air_flipping = true
+		frame._air_flip_clip = "front_flip"
+		frame.air_flip_duration = float(_melee.strike.tech.windup) + float(_melee.strike.tech.active)
 	frame._is_running_step_jump = _air.running_step
 	frame._running_step_clip = _air.step_clip
 	frame._running_step_duration = _air.step_duration
@@ -4039,13 +4830,15 @@ func _update_model_animation(h_speed: float, delta: float, guarding: bool) -> vo
 	frame._dive_lying_clip = _dive._dive_lying_clip
 	frame.is_dashing = is_dashing and not _dash.stepping
 	frame._dodge_action = _dash.action
+	frame._dodge_running = _dash.running
 	frame.is_dodging = is_dodging
-	frame.jump_charge = jump_charge
+	frame.jump_charge = minf(jump_charge, max_jump_charge)
 	frame.max_jump_charge = max_jump_charge
 	frame.is_charging = _charge_pose_visible()
 	frame.is_ledge_hanging = is_ledge_hanging
 	frame.ladder_time = _ladder.time if is_on_ladder else -1.0
 	frame.ladder_sliding = _ladder.sliding
+	frame.is_swinging = is_swinging
 	frame._ledge_reach_remaining = _ledge._ledge_reach_remaining
 	frame.ledge_grabbing = _ledge.grab_remaining > 0.0
 	frame.shimmy_rate = _ledge.shimmy_rate

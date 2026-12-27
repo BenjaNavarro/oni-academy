@@ -62,6 +62,7 @@ class Frame extends RefCounted:
 	var _dive_lying_clip: String
 	var is_dashing: bool
 	var _dodge_action: StringName
+	var _dodge_running: bool
 	var is_dodging: bool
 	var jump_charge: float
 	var max_jump_charge: float
@@ -69,6 +70,7 @@ class Frame extends RefCounted:
 	var is_ledge_hanging: bool
 	var ladder_time := -1.0
 	var ladder_sliding := false
+	var is_swinging := false
 	var _ledge_reach_remaining: float
 	var ledge_grabbing: bool
 	var shimmy_rate: float
@@ -156,10 +158,16 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 	if _diagonal_direction != 0 and clip_name in ["walking", "walking_backwards", "running", "running_backwards"]:
 		animation_name += "_diagonal_left" if _diagonal_direction < 0 else "_diagonal_right"
 	var previous_clip := _active_base_clip()
-	if f.motion_settings and clip_name in MotionMatching.BASE_CLIPS:
-		var entering := not motion.active
+	var crouch_gait := clip_name in MotionMatching.CROUCH_CLIPS
+	if f.motion_settings and (clip_name in MotionMatching.BASE_CLIPS or crouch_gait):
+		var entering := not motion.active or motion.crouched != crouch_gait
 		var blend := _animation_blend_time(f, previous_clip, clip_name) if entering else 0.0
-		if motion.update(delta, _local_velocity, f.motion_direction, f.motion_speed, f.motion_settings, blend):
+		# Las rodadas enlazan exactamente con los clips antiguos, pero la captura
+		# puede empezar en cualquier punto de la zancada.
+		if entering and crouch_gait and previous_clip.begins_with("roll_"):
+			blend = 0.12
+		if motion.update(delta, _local_velocity, f.motion_direction, f.motion_speed, f.motion_settings, blend,
+				f.crouch_speed if crouch_gait else 0.0, f.crouch_run):
 			if entering:
 				_prone_turn.begin(previous_clip, clip_name)
 				kneel_blend_left = blend if previous_clip == "crouch_kneel" else 0.0
@@ -182,6 +190,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		clip_name = "hard_landing"
 	elif f.ladder_time >= 0.0:
 		clip_name = "ladder_slide" if f.ladder_sliding else "ladder_climb"
+	elif f.is_swinging:
+		clip_name = "ledge_hang"
 	elif not f.prone_transition_clip.is_empty() and animation_player.has_animation("runtime/" + f.prone_transition_clip):
 		clip_name = f.prone_transition_clip
 	elif not f.vault_clip.is_empty():
@@ -200,6 +210,8 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		clip_name = f._dive_flight_clip if f._dive_elapsed <= f.dive_duration else f._dive_lying_clip
 	elif f.is_dashing:
 		clip_name = "dodge_" + f._dodge_action.trim_prefix("move_") if f.is_dodging else "dash"
+		if f.is_dodging and f._dodge_running and f._dodge_action in [&"move_left", &"move_right"]:
+			clip_name = clip_name.replace("dodge_", "dodge_run_")
 	elif f.is_sliding:
 		clip_name = "slide"
 	elif f.is_rolling:
@@ -234,10 +246,12 @@ func _select_clip(f: Frame, h_speed: float) -> String:
 		elif f._is_running_step_jump:
 			clip_name = f._running_step_clip
 	elif f.is_crouching:
-		if _strafe_direction == 0 and f.crouch_run:
-			clip_name = "crouch_run_backwards" if _moving_backwards else "crouch_run"
-		elif h_speed > 0.1:
-			if _strafe_direction != 0:
+		# Una inversión puede pasar un cuadro por cero sin llegar a arrodillarse.
+		if h_speed > 0.1 or (motion.active and motion.crouched and not f.motion_direction.is_zero_approx()
+				and motion.moving_through_stop()):
+			if _strafe_direction == 0 and f.crouch_run:
+				clip_name = "crouch_run_backwards" if _moving_backwards else "crouch_run"
+			elif _strafe_direction != 0:
 				clip_name = "crouch_strafe_left" if _strafe_direction < 0 else "crouch_strafe_right"
 			else:
 				clip_name = "crouch_walk_backwards" if _moving_backwards else "crouch_walk"
@@ -392,6 +406,12 @@ func _update_playback(f: Frame, clip_name: String, animation_name: String, previ
 			var playback_time := clampf(landing_time - delta, f.air_flip_min_time, f.air_flip_duration)
 			anim_speed_scale = animation_player.get_animation(animation_name).length / playback_time
 			animation_player.speed_scale = anim_speed_scale
+		_stride_cycles_per_second = 0.0
+		return
+	if f.is_ledge_climbing and (clip_name == "ledge_climb" or clip_name.begins_with("vault_")):
+		# La animación dura lo mismo que la subida, más lenta si va cargado.
+		anim_speed_scale = animation_player.get_animation(animation_name).length / maxf(f._ledge_climb_duration, 0.01)
+		animation_player.speed_scale = anim_speed_scale
 		_stride_cycles_per_second = 0.0
 		return
 	if clip_name.begins_with("running_jump_"):

@@ -45,6 +45,7 @@ func _trial(height: float, mode: String, expect_roll: bool) -> void:
 	player.position = Vector3.UP * height
 	stage.add_child(player)
 	root.add_child(stage)
+	player.abilities.set_rank(&"acrobatics", 1)
 	for i in 10:
 		await physics_frame
 	_check(player.is_on_floor(), mode + " · sin apoyo inicial")

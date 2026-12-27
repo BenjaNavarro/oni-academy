@@ -30,6 +30,8 @@ const NAVIGATION_STEPS := 180
 const DROP_TIME := 15.0
 ## Lo que tarda en salir el menú de mejoras desde que caes (s): antes se te ve caer.
 const UPGRADE_DELAY := 1.2
+## Segundos entre que alguien gana y empieza la siguiente partida.
+const RESTART_TIME := 8.0
 
 signal score_changed
 signal player_defeated
@@ -40,6 +42,8 @@ signal picked_up(text: String, color: Color)
 @export var difficulty: Catalog.Level = Catalog.Level.NORMAL
 ## Cada uno pelea contra todos los demás. Sin marcar, todos los bots van a por ti.
 @export var free_for_all := true
+## Gana el primero que llega a estos derribos y empieza otra partida.
+@export_range(1, 99) var frag_limit := 30
 ## Armas cuerpo a cuerpo en el suelo (los nodos de Pickups). Sin marcar, solo puños y
 ## patadas. No cuenta con `armed`.
 @export var floor_weapons := true
@@ -71,8 +75,12 @@ var knockouts := {}
 var falls := {}
 ## Puntos y mejoras de cada luchador.
 var progress := Progress.new()
+var winner: CharacterBody3D
+var restart_left := 0.0
 ## Menú para gastarlos; sin `progression` no hay.
 var upgrades: UpgradePanel
+## Lo que se puede mejorar en este modo.
+var offered: Array[StringName] = Progress.Catalog.ALL
 ## Todavía no se le ha ofrecido el menú por esta caída.
 var _offer := false
 var player_wait := 0.0
@@ -86,12 +94,15 @@ var _last_hits := {}
 var _clock := 0.0
 ## Se recogen cosas del suelo y se pierden al caer.
 var scavenging := false
+## Las cosas del suelo están tiradas, en vez de flotar sobre una base.
+var litter := false
 ## Luchador -> arma que llevaba antes de caer.
 var _held := {}
 
 
 func _enter_tree() -> void:
 	# Antes de que el jugador y los suministros se preparen con lo que traen.
+	_weaken($Player)
 	scavenging = floor_weapons and not armed
 	if not armed:
 		$Player.starting_items = {}
@@ -110,7 +121,7 @@ func _ready() -> void:
 		progress.gift(player, test_points)
 		upgrades = UpgradePanel.new()
 		upgrades.name = "Upgrades"
-		upgrades.setup(progress, player, $Instructions)
+		upgrades.setup(progress, player, $Instructions, offered)
 		add_child(upgrades)
 	# Las líneas más largas crecen hacia la izquierda, sin salirse de la ventana.
 	$Instructions/Controls.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -122,7 +133,8 @@ func _ready() -> void:
 		var controls: Label = $Instructions/Controls
 		controls.text += "\n\nArmas en el suelo: pasa por encima\n3–7 armas · 0 puños · rueda abajo cambia\nRueda arriba: escudo, otra arma, agarre doble o telequinesis"
 	if progression:
-		$Instructions/Controls.text += "\n\nAl caer, derribos − caídas = puntos para mejoras\nHabilidades: rueda arriba elige, F lanza"
+		$Instructions/Controls.text += "\n\nAl caer, derribos − caídas = puntos para mejoras\nHabilidades: rueda arriba elige, F usa"
+	$Instructions/Controls.text += "\n\nPrimero a %d derribos" % frag_limit
 	_prepare_navigation()
 
 
@@ -201,6 +213,7 @@ func _add_bot(index: int) -> void:
 	bot.name = "Bot%d" % (index + 1)
 	bot.scale = Vector3.ONE
 	bot.starting_items = data.items
+	_weaken(bot)
 	bot.max_vitality = _bot_vitality()
 	bot.get_node("camera_mount/CameraArm/Camera3D").current = false
 	var keys := BotKeys.new()
@@ -228,7 +241,12 @@ func _add_bot(index: int) -> void:
 	brain.reset()
 
 
-# Lo que otros modos cambian de sus bots.
+# Lo que otros modos cambian de sus luchadores.
+## Con qué valores parte. Antes de entrar en el árbol.
+func _weaken(body: CharacterBody3D) -> void:
+	Progress.Catalog.weaken(body)
+
+
 func _bot_vitality() -> float:
 	return Catalog.LEVELS[difficulty].vitality
 
@@ -273,9 +291,10 @@ func _physics_process(delta: float) -> void:
 	for body in fighters:
 		if body.global_position.y < VOID_HEIGHT and not _waiting.has(body):
 			_leave_map(body)
-		# Solo el jugador usa telequinesis: lo que pase al soltarlo es cosa suya.
-		if body.is_lifted and body != player:
-			_note_hit(body, player)
+		# Lo que le pase a quien levanta con telequinesis, también al soltarlo, es cosa suya.
+		var lifted: CharacterBody3D = body._tk.character if body._tk.held else null
+		if lifted:
+			_note_hit(lifted, body)
 	for body: CharacterBody3D in _waiting.keys():
 		# Levantado con telequinesis: esperar a que lo suelten.
 		if not body.is_lifted:
@@ -290,6 +309,10 @@ func _physics_process(delta: float) -> void:
 	if scavenging:
 		_collect_pickups()
 	player_wait = maxf(0.0, _waiting.get(player, 0.0))
+	if winner:
+		restart_left -= delta
+		if restart_left <= 0.0:
+			restart()
 
 
 ## Se salió del mapa. Si otro lo echó, muere ahí y cuenta como cualquier caída, con su
@@ -340,7 +363,7 @@ func _drop_weapon(body: CharacterBody3D) -> void:
 	var id: StringName = _held.get(body, &"unarmed")
 	if not FloorItems.ITEMS.has(id) or not body.inventory.has(id):
 		return
-	var rounds: int = body._weapons.ammo.get(id, 0)
+	var rounds: int = body._weapons.rounds(id) if Guns.is_gun(id) else 0
 	if Guns.is_gun(id) and rounds <= 0:
 		return
 	var query := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP, body.global_position + Vector3.DOWN * 20.0, WORLD, _bodies)
@@ -350,6 +373,7 @@ func _drop_weapon(body: CharacterBody3D) -> void:
 	var pickup := Pickup.new()
 	pickup.item = String(id)
 	pickup.dropped_ammo = rounds
+	pickup.lying = litter
 	pickup.position = to_local(floor_hit.position)
 	add_child(pickup)
 	pickup.expires = DROP_TIME
@@ -371,12 +395,20 @@ func _note_hit(target: Node3D, by: CharacterBody3D) -> void:
 
 ## Quién lo tumbó no se olvida hasta que reaparece: su cuerpo aún puede tumbar a otro.
 func _credit(body: CharacterBody3D) -> void:
+	# Con la partida decidida, el marcador queda como está.
+	if winner:
+		return
 	var by := attacker_of(body, CREDIT_TIME)
 	if by:
 		knockouts[by] += 1
 		# Su granada estalló cuando ya se le había ofrecido el menú: si le da algo, otra vez.
 		if by == player and _waiting.has(player) and progress.expected(player, score_of(player)) > progress.available(player):
 			_offer = progression
+	for other in fighters:
+		if knockouts[other] >= frag_limit:
+			winner = other
+			restart_left = RESTART_TIME
+			break
 	score_changed.emit()
 
 
@@ -403,7 +435,7 @@ func _upgrade_order() -> Array[StringName]:
 
 ## Los bots se reparten por cuál empiezan; cada uno, siempre por la misma.
 func _bot_upgrades(index: int) -> Array[StringName]:
-	var order := _upgrade_order()
+	var order: Array[StringName] = _upgrade_order().filter(func(id: StringName) -> bool: return id in offered)
 	var first := posmod(index, order.size())
 	return order.slice(first) + order.slice(0, first)
 
@@ -414,13 +446,14 @@ func _offer_upgrades() -> void:
 		_offer = true
 		return
 	_settle(player)
-	if _can_upgrade() and progress.can_buy_any(player, Progress.Catalog.ALL):
+	if _can_upgrade() and progress.can_buy_any(player, offered):
 		upgrades.open(score_of(player) + falls[player], falls[player])
 
 
 ## Sigue en el suelo y hay alguien al teclado que pueda elegir.
 func _can_upgrade() -> bool:
-	return _waiting.has(player) and player.movement_input.uses_device_input
+	# Con la partida decidida ya no hay nada que mejorar.
+	return winner == null and _waiting.has(player) and player.movement_input.uses_device_input
 
 
 ## Luchadores del primero al último: más derribos y, a igualdad, menos caídas.
@@ -457,6 +490,23 @@ func _revive(body: CharacterBody3D) -> void:
 	var brain := brain_of(body)
 	if brain:
 		brain.reset()
+	score_changed.emit()
+
+
+## Marcador a cero, sin mejoras y todos de vuelta.
+func restart() -> void:
+	winner = null
+	progress.reset()
+	progress.gift(player, test_points)
+	for body in fighters:
+		_revive(body)
+		knockouts[body] = 0
+		falls[body] = 0
+	for pickup: Pickup in get_tree().get_nodes_in_group(Pickup.GROUP):
+		if pickup.dropped_ammo >= 0:
+			pickup.queue_free()
+		else:
+			pickup.restore()
 	score_changed.emit()
 
 

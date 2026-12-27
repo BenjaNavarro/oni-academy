@@ -1,15 +1,14 @@
-extends "res://scripts/bots/scavenger_brain.gd"
+extends "res://scripts/bots/melee_brain.gd"
 ## Bot de la arena de armas: parte con pistola, va a por lo que le falta, elige arma
 ## según la distancia y dispara como corresponde a cada una.
-
-const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 
 ## Distancia (m) que intenta mantener con cada arma.
 const RANGES := {
 	&"pistol": Vector2(6.0, 13.0), &"smg": Vector2(5.0, 11.0), &"shotgun": Vector2(3.0, 7.0),
 	&"rifle": Vector2(9.0, 18.0), &"launcher": Vector2(8.0, 15.0), &"rail": Vector2(12.0, 22.0),
+	&"redeemer": Vector2(14.0, 24.0), &"minigun": Vector2(5.0, 13.0),
 }
-## Más cerca, el cohete le estallaría encima.
+## Más cerca, la granada le estallaría encima.
 const ROCKET_MIN := 4.5
 
 var _burst_left := 0.0
@@ -18,8 +17,18 @@ var _grenade_left := 3.0
 const GRENADE_RANGE := Vector2(6.0, 17.0)
 
 
+func setup(owner_body: CharacterBody3D, owner_input: BotKeys, owner_arena: Node, bot_kind: int, bot_level: int) -> void:
+	super(owner_body, owner_input, owner_arena, bot_kind, bot_level)
+	_min_worth = 0.0
+
+
 func is_gunner() -> bool:
 	return true
+
+
+## Mientras dispara recoge de camino, sin dejar de apuntar.
+func _should_fetch() -> bool:
+	return false
 
 
 func reset() -> void:
@@ -36,15 +45,20 @@ func _physics_process(delta: float) -> void:
 
 
 func _choose_weapon() -> void:
-	var gun = body._weapons
-	if not body.vitality.is_conscious() or body.is_dazed or gun.switching or body._melee.strike.is_busy():
+	if not body.vitality.is_conscious() or body.is_dazed or body._weapons.switching or body._melee.strike.is_busy() or powers.casting:
 		return
-	var distance := body.global_position.distance_to(target.global_position) if is_instance_valid(target) else 10.0
+	_draw_gun(_best_gun())
+
+
+## La que mejor va a esta distancia de las que tienen munición.
+func _best_gun() -> StringName:
+	var gun = body._weapons
+	var distance := _target_distance()
 	var best: StringName = &"pistol"
 	var best_score := 0.0
 	for i in Guns.PRIORITY.size():
 		var id: StringName = Guns.PRIORITY[i]
-		if not gun.owns(id) or (id != &"pistol" and gun.ammo[id] == 0) or (id == &"launcher" and distance < ROCKET_MIN):
+		if not gun.owns(id) or (id != &"pistol" and gun.rounds(id) == 0) or (id == &"launcher" and distance < ROCKET_MIN):
 			continue
 		var ideal: Vector2 = RANGES[id]
 		var score := float(Guns.PRIORITY.size() - i)
@@ -53,10 +67,18 @@ func _choose_weapon() -> void:
 		if score > best_score:
 			best = id
 			best_score = score
-	if best != gun.equipped:
+	return best
+
+
+func _target_distance() -> float:
+	return body.global_position.distance_to(target.global_position) if is_instance_valid(target) else 10.0
+
+
+func _draw_gun(best: StringName) -> void:
+	if best != body._weapons.equipped:
 		input.set_held(&"attack", false)
 		body._make_room_for(best)
-		gun.select(best, true)
+		body._weapons.select(best, true)
 
 
 func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
@@ -69,6 +91,9 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		input.set_held(&"block-aim", false)
 		input.set_held(&"attack", false)
 		_aim_time = 0.0
+		# Sin nadie a la vista, aprovecha para rellenar el cargador.
+		if gun.magazines and gun.reload_left <= 0.0 and gun.can_reload(gun.equipped) and gun.ammo[gun.equipped] <= gun.magazine(gun.equipped) / 2:
+			input.tap(&"reload-grab")
 		_level_view(delta)
 		_go_to(_wanted.global_position if _has_goal() else _last_seen, true, delta)
 		return
@@ -86,7 +111,7 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		_turn_to(atan2(-gap.x, -gap.z), delta)
 		return
 	var data: Dictionary = Guns.GUNS[id]
-	if id == &"pistol" and gun.ammo[id] == 0 and gun.reload_left <= 0.0:
+	if gun.ammo[id] == 0 and gun.can_reload(id) and gun.reload_left <= 0.0:
 		input.tap(&"reload-grab")
 	var reloading: bool = gun.reload_left > 0.0
 	if input.is_held(&"block-aim") and not gun._aim_held and not reloading:

@@ -49,7 +49,7 @@ func setup(body: CharacterBody3D, rig: Skeleton3D, melee: RefCounted, rod_grip: 
 
 func _process(delta: float) -> void:
 	var strike: Strike = _melee.shown
-	if not strike.is_busy() or strike.feint or strike.kind == Catalog.Kind.BASH or not _melee.fluid:
+	if not strike.is_busy() or strike.feint or strike.kind in [Catalog.Kind.BASH, Catalog.Kind.SHOVE] or not _melee.fluid:
 		_left = 0.0
 		return
 	if strike.phase == Strike.Phase.ACTIVE:
@@ -95,7 +95,7 @@ func _draw_ribbon(strike: Strike, tail: float, fade: float) -> void:
 func _edge(strike: Strike, rod: bool, sweep: float) -> Array[Vector3]:
 	var unit := _body.global_basis.y.length()
 	if rod:
-		var grip: Transform3D = _rod_grip.call(strike, sweep)
+		var grip: Transform3D = strike.spin_around(_body, sweep) * (_rod_grip.call(strike, sweep) as Transform3D)
 		var axis := -grip.basis.z.normalized() * float(strike.tech.reach) * unit
 		if strike.is_rod_thrust():
 			# La punta avanza a lo largo del arma: la cinta se abre a los lados.
@@ -108,4 +108,5 @@ func _edge(strike: Strike, rod: bool, sweep: float) -> Array[Vector3]:
 	if Catalog.travel_sign(strike.cut) == 0 and Catalog.vertical_sign(strike.cut) != 0:
 		width = Vector3.RIGHT * LIMB_WIDTH
 	var local := Vector3(center.x, center.y, -center.z)
-	return [_body.to_global(local - width), _body.to_global(local + width)]
+	var spin := strike.spin_around(_body, sweep)
+	return [spin * _body.to_global(local - width), spin * _body.to_global(local + width)]

@@ -12,6 +12,11 @@ extends Node
 const Catalog = preload("res://scripts/bots/bot_catalog.gd")
 const BotKeys = preload("res://scripts/bots/bot_input.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
+const Powers = preload("res://scripts/bots/bot_powers.gd")
+const Abilities = Powers.Abilities
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
+const Guard = preload("res://scripts/player/melee/melee_guard.gd")
 
 enum State { PATROL, SEARCH, FIGHT }
 
@@ -39,10 +44,29 @@ const RESERVE := 0.35
 const LONG_DODGE := 0.6
 ## Lo que se acercan ambos mientras se prepara el golpe (m).
 const REACH_MARGIN := 0.3
+## Lo que todavía avanza quien cae con el montante (m).
+const LEAP_REACH := 1.4
 ## Lo que puede quedar más lejos de la distancia que busca sin corregirla (m).
 const HOLD_SLACK := 0.12
 ## A esta distancia (m) más allá del alcance del rival ya conviene ir cubierto.
 const WARY_MARGIN := 0.6
+## Ataque de salto: lo que mantiene Espacio (s) y desde qué distancias llega (m), según caiga
+## con un arma pesada, dé una voltereta por encima o patee en el aire.
+const LEAP_CHARGE := 0.48
+const LEAP_LIMIT := 2.4
+const LEAP_PLUNGE := Vector2(2.4, 4.0)
+const LEAP_FLIP := Vector2(1.7, 2.9)
+const LEAP_KICK := Vector2(1.6, 2.5)
+## A esta distancia (m) agarra o empuja desde la guardia, y lo que espera antes de repetirlo (s).
+const CLINCH := 1.08
+const CLINCH_LIMIT := 0.8
+const CLINCH_FOLLOW := 2.0
+const CLINCH_REST := Vector2(3.0, 6.0)
+## Acercarse por la espalda: desde dónde se agacha (m) y cuánto insiste (s).
+const SNEAK_FROM := 5.0
+const SNEAK_TIME := 9.0
+## Con el rival dentro de su arma, cuántas veces prefiere apartarlo de una patada.
+const MAKE_ROOM := 0.6
 
 var body: CharacterBody3D
 var input: BotKeys
@@ -102,6 +126,28 @@ var _aim_time := 0.0
 var _aim_error := Vector3.ZERO
 var _shot_left := 0.0
 
+## Lo que hace con sus poderes.
+var powers := Powers.new()
+## Va a saltar sobre su rival en este acercamiento.
+var _leaping := false
+## Segundos desde que empezó el salto; negativo si no está en ninguno.
+var _leap_time := -1.0
+var _leap_released := false
+## Lado con el que encadena los golpes; así salen las vueltas. Cero, cualquiera.
+var _flow := Vector2.ZERO
+var _last_action: StringName = &""
+## Lo que hará en cuanto la guardia esté arriba: agarrar o empujar.
+var _clinch: StringName = &""
+var _clinch_time := 0.0
+var _clinch_sent := false
+var _clinch_left := 0.0
+## Se acerca por la espalda, agachado.
+var _sneak_left := 0.0
+var _sneaks := false
+## Avanza cubierto contra quien le dispara.
+var _covers_fire := false
+var _stumbled := false
+
 
 func setup(owner_body: CharacterBody3D, owner_input: BotKeys, owner_arena: Node, bot_kind: int, bot_level: int) -> void:
 	body = owner_body
@@ -112,6 +158,7 @@ func setup(owner_body: CharacterBody3D, owner_input: BotKeys, owner_arena: Node,
 	# Decidir antes de que el cuerpo lea la entrada en el mismo paso de física.
 	process_physics_priority = -1
 	_sense_left = randf() * SENSE_STEP
+	powers.setup(self)
 
 
 ## Vuelve a empezar tras reaparecer.
@@ -140,6 +187,8 @@ func reset() -> void:
 	_tired = false
 	_was_far = true
 	_stuck_count = 0
+	_calm()
+	powers.reset()
 	body.camera_mount.rotation.x = 0.0
 	body.equip(kind.weapon)
 	if kind.items.has(&"shield") and not body.has_shield():
@@ -155,17 +204,22 @@ func _physics_process(delta: float) -> void:
 		return
 	# Sin control: soltar todo y ceder el turno.
 	if not body.vitality.is_conscious() or body.is_knocked_down or body.is_getting_up \
-			or body.is_stumbling or body.is_exposed:
+			or body.is_stumbling or body.is_exposed or body.is_in_takedown:
+		powers.interrupt()
 		input.release_all()
 		_strike_action = &""
 		_combo_left = 0
 		_dodge_left = 0.0
+		_calm()
 		arena.end_turn(self)
+		_recover_step()
 		return
+	_stumbled = false
 	_state_time += delta
 	_pause_left -= delta
 	_guard_left -= delta
 	_shot_left -= delta
+	_clinch_left -= delta
 	input.move = Vector2.ZERO
 	_sense_left -= delta
 	var vanished := _target_vanished()
@@ -179,9 +233,11 @@ func _physics_process(delta: float) -> void:
 		_awareness = 0.0
 		_glimpse = null
 		_enter(State.SEARCH)
-	if _advance_dodge(delta):
+	if _advance_dodge(delta) or _advance_leap(delta) or _advance_clinch(delta):
 		return
 	_advance_strike()
+	if powers.think(delta):
+		return
 	match state:
 		State.PATROL: _patrol(delta)
 		State.SEARCH: _search(delta)
@@ -253,8 +309,10 @@ func _sees(other: CharacterBody3D, distance: float) -> bool:
 		return false
 	var toward := other.global_position - body.global_position
 	toward.y = 0.0
-	# Peleando sigue al rival con la mirada; el ángulo solo importa para descubrirlo.
-	if distance > NEAR_SENSE and other != target and toward.normalized().dot(_forward()) < SIGHT_COS:
+	# Peleando sigue al rival con la mirada; el ángulo solo importa para descubrirlo. A quien
+	# se acerca agachado y despacio no lo nota por la espalda ni estando encima.
+	var sneaking: bool = other.is_crouching and not other.is_crouch_running
+	if (distance > NEAR_SENSE or sneaking) and other != target and toward.normalized().dot(_forward()) < SIGHT_COS:
 		return false
 	var eyes := body.global_position + Vector3.UP * 1.6
 	for height in [0.62, 0.92]:
@@ -277,6 +335,9 @@ func _engage(other: CharacterBody3D) -> void:
 	_aim_error = _miss()
 	_aim_time = 0.0
 	_was_far = true
+	_covers_fire = randf() < float(level.guard) + 0.2
+	_sneaks = randf() < float(level.sneak)
+	_sneak_left = SNEAK_TIME
 	_enter(State.FIGHT)
 	arena.raise_alarm(self, other.global_position)
 
@@ -294,6 +355,7 @@ func _enter(next: State) -> void:
 	_state_time = 0.0
 	_stuck_count = 0
 	if next != State.FIGHT:
+		_calm()
 		target = null
 		can_see_target = false
 		arena.end_turn(self)
@@ -383,10 +445,14 @@ func _fight(delta: float) -> void:
 		_duel(gap, distance, delta)
 	else:
 		_was_far = true
-		_set_guard(false)
 		_level_view(delta)
 		arena.end_turn(self)
-		_go_to(_last_seen, distance > 4.0 and not _tired, delta)
+		if _stalk(distance, delta):
+			return
+		# Contra quien dispara avanza cubierto, si lo que lleva para balas.
+		var covered := _covers_fire and _under_fire(distance)
+		_set_guard(covered)
+		_go_to(_last_seen, distance > 4.0 and not _tired and not covered, delta)
 
 
 func _duel(gap: Vector3, distance: float, delta: float) -> void:
@@ -395,11 +461,15 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 	if _was_far:
 		_was_far = false
 		_charging = randf() < float(level.charge) and not _tired
+		_leaping = not _charging and randf() < float(level.leap) and not _tired
 		_wary = randf() < float(level.guard)
 	_watch_opening()
+	if _sneak_left > 0.0 and _stalk(distance, delta):
+		return
 	var strike: Strike = body._melee.strike
 	if strike.is_busy() or _strike_action != &"":
-		_set_guard(false)
+		if not _covers_while_striking():
+			_set_guard(false)
 		# Acompañar el golpe hasta quedar a una distancia cómoda.
 		if distance > float(kind.reach) * 0.85:
 			input.move = Vector2.UP
@@ -419,15 +489,21 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 			_charging = false
 			_combo_left = 0
 			# El escudero carga detrás del escudo: eso arrolla una guardia.
-			_begin_strike(&"function" if body.has_shield() else &"attack", Vector2.UP)
+			_begin_strike(&"function" if _shielded() else &"attack", Vector2.UP)
 			return
 		input.set_held(&"sprint", true)
 		input.move = Vector2.UP
 		return
 	_charging = false
 	input.set_held(&"sprint", false)
+	if _leaping and my_turn and _begin_leap(distance, gap):
+		return
+	if not my_turn and not down and distance < CLINCH + 0.15 and _facing(gap) > 0.9 and _begin_clinch(&"function", level.shove):
+		return
 	if my_turn and distance <= float(kind.reach) and _facing(gap) > 0.96:
 		_combo_left = randi_range(0, int(level.combo) - 1)
+		_flow = [Vector2.LEFT, Vector2.RIGHT].pick_random() if randf() < float(level.flow) else Vector2.ZERO
+		_last_action = &""
 		_attack(distance)
 		return
 	_set_guard(_guard_left > 0.0 or _tired or (_wary and not _punishing and _in_danger()))
@@ -438,7 +514,7 @@ func _duel(gap: Vector3, distance: float, delta: float) -> void:
 
 ## Al rival se le rompe la postura: durante un par de segundos no puede defenderse.
 func _watch_opening() -> void:
-	var open: bool = target.is_exposed and not target.is_knocked_down
+	var open: bool = (target.is_exposed or target.is_dazed) and not target.is_knocked_down
 	if open and not _saw_exposed:
 		_punishing = randf() < float(level.punish)
 	elif not open:
@@ -450,26 +526,44 @@ func _watch_opening() -> void:
 func _attack(distance: float) -> void:
 	var guarding: bool = target._melee.guard.active
 	var low_guard: bool = target._melee.guard.low
+	if guarding and distance < CLINCH + 0.35 and _begin_clinch(&"reload-grab", level.grab):
+		# La guardia no para un agarre.
+		return
+	if _flow != Vector2.ZERO and _last_action != &"" and _chain(distance):
+		return
 	if _punishing and distance < Catalog.KICK_REACH and (target.balance.ratio() < 0.65 or randf() < 0.5):
 		# Abierto: los puños hieren más, pero una patada o el escudo lo tiran.
-		_begin_strike(&"function" if body.has_shield() and distance < 1.3 else &"kick", Vector2.ZERO)
-	elif guarding and body.has_shield() and distance < 1.3 and randf() < 0.5:
+		_begin_strike(&"function" if _shielded() and distance < 1.3 else &"kick", Vector2.ZERO)
+	elif guarding and _shielded() and distance < 1.3 and randf() < 0.5:
 		_begin_strike(&"function", Vector2.ZERO)
 	elif guarding and not low_guard and distance < Catalog.KICK_REACH and randf() < 0.55:
 		# Una patada baja pasa por debajo de la guardia de pie.
 		_begin_strike(&"kick", Vector2.UP)
+	elif distance < Catalog.near_reach(kind.weapon) and distance < Catalog.KICK_REACH and randf() < MAKE_ROOM:
+		# Demasiado cerca para su arma: lo aparta de una patada.
+		_begin_strike(&"kick", Vector2.ZERO)
 	elif kind.weapon == &"unarmed" and (distance > 1.3 or randf() < 0.3) and distance < Catalog.KICK_REACH:
 		_begin_strike(&"kick", [Vector2.ZERO, Vector2.LEFT, Vector2.RIGHT].pick_random())
 	else:
-		_begin_strike(&"attack", [Vector2.ZERO, Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN].pick_random())
+		var off_hand: bool = body._melee.off_weapon != &"" and randf() < 0.4
+		var way: Vector2 = _flow if _flow != Vector2.ZERO and Strikes.is_long(kind.weapon) \
+			else [Vector2.ZERO, Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN].pick_random()
+		_begin_strike(&"function" if off_hand else &"attack", way)
+
+
+## Con escudo o dos armas, quien va prevenido golpea sin bajar la guardia.
+func _covers_while_striking() -> bool:
+	return _wary and body._melee.guards_while_striking()
 
 
 ## La dirección pulsada en ese instante decide la trayectoria.
 func _begin_strike(action: StringName, direction: Vector2) -> void:
-	_set_guard(false)
+	if not (_covers_while_striking() and action != &"kick"):
+		_set_guard(false)
 	input.move = direction
 	input.set_held(action, true)
 	_strike_action = action
+	_last_action = action
 
 
 ## Soltar el botón durante la preparación sería un amague: esperar al golpe, y
@@ -500,7 +594,7 @@ func _rest_after_attack() -> void:
 	arena.end_turn(self)
 	_wary = randf() < float(level.guard)
 	# El escudero espera cubierto casi siempre.
-	if randf() < float(level.guard) + (0.4 if body.has_shield() else 0.0):
+	if randf() < float(level.guard) + (0.4 if _shielded() else 0.0):
 		_guard_left = _pause_left
 
 
@@ -548,8 +642,10 @@ func _incoming() -> CharacterBody3D:
 	return nearest
 
 
+## Quien cae con un arma pesada o viene en voltereta todavía avanza: hay que verlo venir
+## desde más lejos.
 func _reach_of(strike: Strike) -> float:
-	return float(Catalog.WEAPON_REACH.get(strike.tech.get("weapon", &""), Catalog.STRIKE_REACH[strike.kind])) + float(strike.tech.lunge_speed) * float(strike.tech.lunge_time) * 0.5
+	return (LEAP_REACH if strike.tech.plunge or strike.tech.flip else 0.0) + float(Catalog.WEAPON_REACH.get(strike.tech.get("weapon", &""), Catalog.STRIKE_REACH[strike.kind])) + float(strike.tech.lunge_speed) * float(strike.tech.lunge_time) * 0.5
 
 
 ## Tiene a alguien encarado y casi al alcance de sus golpes.
@@ -644,6 +740,201 @@ func _hold_distance(distance: float, wanted: float, strafe: float, delta: float)
 
 
 # =============================================================================
+# TÉCNICAS: saltos, agarres, empujones y sigilo
+# =============================================================================
+
+## Olvida la técnica que tuviera a medias.
+func _calm() -> void:
+	_leaping = false
+	_leap_time = -1.0
+	_clinch = &""
+	if input.is_held(&"crouch"):
+		input.set_held(&"crouch", false)
+
+
+## Con Acrobacias, un tropiezo se arregla rodando. Lo intenta una vez.
+func _recover_step() -> void:
+	if not body.is_stumbling or _stumbled:
+		return
+	_stumbled = true
+	if body.abilities.can_perform(Abilities.Acrobatics.ROLL) and randf() < float(level.roll):
+		input.tap(&"crouch")
+
+
+## Se cubre con un escudo de acero o con el de energía.
+func _shielded() -> bool:
+	return body.has_shield() or body._melee.ethereal
+
+
+## Con Empuje, chocar corriendo aparta al otro y no lo frena.
+func _shoves_through() -> bool:
+	return arena.free_for_all and body.abilities.rank(Abilities.SHOVE) > 0
+
+
+## Encadena hacia el mismo lado: con un arma larga o a patadas, el segundo golpe da la vuelta.
+func _chain(distance: float) -> bool:
+	if _last_action == &"kick" and distance < Catalog.KICK_REACH:
+		_begin_strike(&"kick", _flow)
+	elif _last_action == &"attack" and Strikes.is_long(kind.weapon) and body._weapons.equipped == kind.weapon:
+		_begin_strike(&"attack", _flow)
+	else:
+		return false
+	return true
+
+
+## Salta sobre su rival si está a la distancia del salto que le toca a su arma.
+func _begin_leap(distance: float, gap: Vector3) -> bool:
+	var reach := LEAP_KICK
+	if Strikes.is_weapon(body._weapons.equipped):
+		reach = LEAP_FLIP if body._weapons.equipped in [&"katana", &"knife"] else LEAP_PLUNGE
+	if distance < reach.x:
+		_leaping = false
+		return false
+	if distance > reach.y or _facing(gap) < 0.97 or not body.is_on_floor():
+		return false
+	_leaping = false
+	_leap_time = 0.0
+	_leap_released = false
+	_set_guard(false)
+	input.set_held(&"jump", true)
+	return true
+
+
+## Carga el salto, lo suelta hacia delante y golpea en el aire.
+func _advance_leap(delta: float) -> bool:
+	if _leap_time < 0.0:
+		return false
+	_leap_time += delta
+	if not is_instance_valid(target) or _leap_time > LEAP_LIMIT or body._melee.stagger_left > 0.0:
+		_end_leap()
+		return false
+	if not _leap_released:
+		_face(target.global_position, delta)
+		if _leap_time >= LEAP_CHARGE:
+			input.move = Vector2.UP
+			input.set_held(&"jump", false)
+			_leap_released = true
+		return true
+	if body.is_on_floor() and body._melee.strike.phase in [Strike.Phase.WINDUP, Strike.Phase.ACTIVE]:
+		# Ya cayó, pero el golpe sigue su arco: el turno es suyo hasta que acabe.
+		return true
+	input.move = Vector2.UP
+	var action := &"attack" if Strikes.is_weapon(body._weapons.equipped) else &"kick"
+	if body.is_on_floor():
+		# Al volver al suelo, o si el salto no salió.
+		if _leap_time > LEAP_CHARGE + 0.25:
+			_end_leap()
+			return false
+	elif not input.is_held(action):
+		input.set_held(action, true)
+	return true
+
+
+func _end_leap() -> void:
+	_leap_time = -1.0
+	for action in [&"jump", &"attack", &"kick"]:
+		input.set_held(action, false)
+	_rest_after_attack()
+
+
+## Sube la guardia para agarrar (R) o empujar (F) desde ella. `chance`: lo que se anima.
+func _begin_clinch(action: StringName, chance: float) -> bool:
+	if _clinch_left > 0.0 or is_gunner() or body._melee.stagger_left > 0.0:
+		return false
+	_clinch_left = randf_range(CLINCH_REST.x, CLINCH_REST.y)
+	# También cuenta como atacar: sin turno libre, no empuja.
+	if randf() > chance or not arena.take_turn(self):
+		return false
+	_clinch = action
+	_clinch_time = 0.0
+	_clinch_sent = false
+	_set_guard(true)
+	return true
+
+
+func _advance_clinch(delta: float) -> bool:
+	if _clinch == &"":
+		return false
+	_clinch_time += delta
+	if _clinch_sent:
+		# El turno es suyo hasta que termina.
+		if (body._melee.is_busy or body._takedown.grabbing) and _clinch_time < CLINCH_FOLLOW:
+			return true
+		_clinch = &""
+		_rest_after_attack()
+		return false
+	if not is_instance_valid(target) or _clinch_time > CLINCH_LIMIT:
+		_clinch = &""
+		arena.end_turn(self)
+		return false
+	# Si le viene un golpe antes de llegar, lo deja y se defiende.
+	if _react():
+		_clinch = &""
+		arena.end_turn(self)
+		return true
+	_face(target.global_position, delta)
+	# Las manos llegan a poco más de un metro: primero, el último paso.
+	if _flat(target.global_position - body.global_position).length() > CLINCH:
+		input.move = Vector2.UP
+	elif body._melee.blocking:
+		input.tap(_clinch)
+		_clinch_sent = true
+		_clinch_time = 0.0
+	return true
+
+
+## Su rival no lo mira: se acerca por detrás y, pegado a la espalda, lo agarra del cuello.
+func _stalk(distance: float, delta: float) -> bool:
+	_sneak_left -= delta
+	if not (_sneaks or body.abilities.invisible) or _sneak_left <= 0.0 or is_gunner() or not can_see_target \
+			or not _behind(target) or body._takedown.method().is_empty():
+		input.set_held(&"crouch", false)
+		return false
+	_set_guard(false)
+	if distance < body._takedown.REACH and _facing(target.global_position - body.global_position) > 0.8:
+		input.set_held(&"crouch", false)
+		input.tap(&"reload-grab")
+		_sneak_left = 0.0
+		return true
+	# Invisible no hace falta agacharse.
+	var low: bool = distance < SNEAK_FROM and not body.abilities.invisible
+	input.set_held(&"crouch", low)
+	if distance < DUEL_DISTANCE:
+		_face(target.global_position, delta)
+		input.move = Vector2.UP
+	else:
+		_go_to(target.global_position, not low and distance > SNEAK_FROM + 1.0, delta)
+	return true
+
+
+## Acaba de hacerse invisible: va a por la espalda de su rival.
+func vanish() -> void:
+	_sneak_left = SNEAK_TIME
+
+
+func _behind(other: CharacterBody3D) -> bool:
+	var away := _flat(body.global_position - other.global_position).normalized()
+	return Guard.is_behind(_flat(-other.global_basis.z).normalized(), away)
+
+
+## Le apuntan con un arma de fuego y tiene con qué parar las balas.
+func _under_fire(distance: float) -> bool:
+	if not can_see_target or not Guns.is_gun(target._weapons.equipped) or distance > SIGHT:
+		return false
+	var toward := _flat(body.global_position - target.global_position).normalized()
+	if _flat(-target.global_basis.z).normalized().dot(toward) < 0.9:
+		return false
+	var reflex: bool = body.abilities.rank(Abilities.SUPER_REFLEX) > 0 and body.concentration > 20.0 \
+		and not Strikes.is_long(body._weapons.equipped)
+	return reflex or (_shielded() and body.stamina > body.max_stamina * RESERVE)
+
+
+func _face(place: Vector3, delta: float) -> void:
+	var gap := place - body.global_position
+	_turn_to(atan2(-gap.x, -gap.z), delta)
+
+
+# =============================================================================
 # TIRADOR
 # =============================================================================
 
@@ -702,7 +993,8 @@ func _aim_at(point: Vector3, delta: float) -> float:
 	var view := -camera.global_basis.z.normalized()
 	var yaw := wrapf(atan2(-toward.x, -toward.z) - atan2(-view.x, -view.z), -PI, PI)
 	var follow := 1.0 - exp(-12.0 * delta)
-	_turn(clampf(yaw * follow, -TURN_SPEED * delta, TURN_SPEED * delta))
+	var top: float = minf(TURN_SPEED, body.turn_limit()) * delta
+	_turn(clampf(yaw * follow, -top, top))
 	var pitch := asin(clampf(toward.y, -1.0, 1.0)) - asin(clampf(view.y, -1.0, 1.0))
 	body.camera_mount.rotation.x = clampf(body.camera_mount.rotation.x + pitch * follow, -1.0, 1.0)
 	return view.angle_to(toward)
@@ -739,7 +1031,7 @@ func _go_to(goal: Vector3, run: bool, delta: float) -> bool:
 	var local := body.global_basis.orthonormalized().inverse() * direction
 	input.move = Vector2(local.x, local.z).limit_length(1.0)
 	# Correr solo de frente y sin nadie delante: un choque a la carrera tira a los dos.
-	input.set_held(&"sprint", run and local.z < -0.85 and not arena.someone_ahead(body, direction))
+	input.set_held(&"sprint", run and local.z < -0.85 and (_shoves_through() or not arena.someone_ahead(body, direction)))
 	_watch_progress(delta)
 	return false
 
@@ -787,6 +1079,7 @@ func _is_open(direction: Vector2, distance: float) -> bool:
 
 
 func _turn_to(yaw: float, delta: float, speed := TURN_SPEED) -> void:
+	speed = minf(speed, body.turn_limit())
 	_turn(clampf(wrapf(yaw - body.rotation.y, -PI, PI), -speed * delta, speed * delta))
 
 

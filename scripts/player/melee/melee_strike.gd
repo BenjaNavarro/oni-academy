@@ -16,6 +16,8 @@ const FEINT_PEAK := 0.60
 const THRUST_REACH := 0.82
 ## Al retomar el arco, el tiempo de aceleración depende del ritmo del golpe.
 const RESUME_ACTIVE_FRACTION := 0.36
+## Parte de la vuelta que ya se da al final de la preparación, cargando el giro.
+const SPIN_WIND := 0.16
 
 var phase: int = Phase.IDLE
 var sequence := 0
@@ -33,14 +35,20 @@ var feint := false
 var feint_from := 0.0
 ## Parte del arco que ya se recorrió al retomar el mismo golpe.
 var entry_sweep := 0.0
-## Punto del arco donde se detuvo la vara y normal en el espacio del atacante.
+## Punto del arco donde se detuvo el arma y normal en el espacio del atacante.
 ## Un valor negativo indica que el golpe sigue su recorrido normal.
 var rebound_from := -1.0
 var rebound_normal := Vector3.ZERO
+## Punto del arco en que la hoja se clavó en el suelo, o negativo si no se clavó.
+var planted_at := -1.0
+## El arma espera en alto: la preparación no termina hasta que se suelta.
+var hanging := false
 ## Fuerza del retroceso al rebotar: 1 en una pared o un bloqueo.
 var rebound_force := 1.0
 ## Objetivos ya alcanzados en este golpe, para no golpearlos dos veces.
 var hit_targets: Array = []
+## Ya alcanzó a un rival: un ataque no hiere a nadie más.
+var landed := false
 var elapsed := 0.0
 var _duration := 0.0
 var _recover_bonus := 0.0
@@ -64,7 +72,7 @@ func progress() -> float:
 ## `windup_scale` acorta la preparación (por ejemplo, tras un desvío exitoso).
 func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary, windup_scale := 1.0) -> void:
 	var retained := 0.0
-	if feint and kind == next_kind and cut == next_cut and side == next_side and tech.crouched == technique.crouched:
+	if feint and kind == next_kind and cut == next_cut and side == next_side and tech.crouched == technique.crouched and tech.aerial == technique.aerial:
 		retained = 1.0 - feint_return()
 	entry_sweep = FEINT_SWEEP * retained
 	sequence += 1
@@ -81,7 +89,10 @@ func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary,
 	feint = false
 	feint_from = 0.0
 	rebound_from = -1.0
+	planted_at = -1.0
+	hanging = false
 	hit_targets.clear()
+	landed = false
 	_recover_bonus = 0.0
 	phase = Phase.WINDUP
 	elapsed = 0.0
@@ -90,7 +101,8 @@ func begin(next_kind: int, next_cut: int, next_side: int, technique: Dictionary,
 
 ## Se pasa directamente a recuperación. El gesto parcial nunca activa impactos.
 func try_feint() -> bool:
-	if phase != Phase.WINDUP or kind == Catalog.Kind.KICK:
+	# A media voltereta ya no hay amague posible.
+	if phase != Phase.WINDUP or kind == Catalog.Kind.KICK or tech.flip:
 		return false
 	feint = true
 	feint_from = progress()
@@ -141,6 +153,37 @@ func active_sweep() -> float:
 	return lerpf(entry_sweep, 1.0, t)
 
 
+## Ángulo (rad) que lleva girado el cuerpo en un golpe con vuelta; positivo hacia su
+## izquierda. Con `sample`, el de ese punto del arco; sin él, el de este momento. Termina
+## en una vuelta entera, que es volver a mirar al frente.
+func spin_angle(sample := -1.0) -> float:
+	if not is_busy() or not tech.get("spin", false):
+		return 0.0
+	var turned := 1.0
+	if sample >= 0.0:
+		turned = lerpf(SPIN_WIND, 1.0, sample)
+	elif feint:
+		turned = SPIN_WIND * smoothstep(0.5, 1.0, feint_from) * (1.0 - feint_return())
+	elif phase == Phase.WINDUP:
+		turned = SPIN_WIND * smoothstep(0.5, 1.0, progress())
+	elif phase == Phase.ACTIVE:
+		turned = lerpf(SPIN_WIND, 1.0, active_sweep())
+	elif rebound_from >= 0.0:
+		# Al chocar, seguir girando o deshacer el giro, lo que quede más cerca.
+		var at := lerpf(SPIN_WIND, 1.0, rebound_sweep())
+		turned = lerpf(at, roundf(at), smoothstep(0.3, 1.0, progress()))
+	return -float(Catalog.travel_sign(cut)) * TAU * turned
+
+
+## Lo que hay que aplicarle a un punto del mundo calculado mirando al frente.
+func spin_around(body: Node3D, sample := -1.0) -> Transform3D:
+	var angle := spin_angle(sample)
+	if angle == 0.0:
+		return Transform3D.IDENTITY
+	var basis := Basis(body.global_basis.y.normalized(), angle)
+	return Transform3D(basis, body.global_position - basis * body.global_position)
+
+
 ## Segundos que faltan para llegar a esa fracción de la fase actual.
 func time_until(fraction: float) -> float:
 	return maxf(0.0, fraction * _duration - elapsed)
@@ -164,6 +207,26 @@ func rebound(at: float, normal: Vector3) -> void:
 	_duration = float(tech.recover) + _recover_bonus
 
 
+## La hoja se queda clavada donde tocó el suelo mientras dura la recuperación.
+func plant(at: float) -> void:
+	planted_at = at
+	phase = Phase.RECOVER
+	elapsed = 0.0
+	_duration = float(tech.recover) + _recover_bonus
+
+
+## Tocó el suelo antes de acabar el arco: el golpe termina ahí.
+func settle() -> void:
+	phase = Phase.RECOVER
+	elapsed = 0.0
+	_duration = float(tech.recover) + _recover_bonus
+
+
+## Lo que tarda la hoja en soltarse y volver a la guardia (1 → 0).
+func planted_weight() -> float:
+	return 1.0 - smoothstep(0.62, 1.0, progress())
+
+
 ## Lo que le queda a este golpe, contando la recuperación.
 func remaining() -> float:
 	var left := maxf(0.0, _duration - elapsed)
@@ -184,13 +247,13 @@ func echo(source: RefCounted, at: float, normal: Vector3, seconds: float, force:
 	_duration = seconds
 
 
-## La vara sale rápido del contacto y se frena antes de volver a la guardia.
+## El arma sale rápido del contacto y se frena antes de volver a la guardia.
 func recoil_weight() -> float:
 	return 1.0 - pow(1.0 - minf(progress() / 0.33, 1.0), 2.0)
 
 
 func rebound_sweep() -> float:
-	# Dejar unos grados de retroceso incluso si la vara ya tocaba al salir.
+	# Dejar unos grados de retroceso incluso si el arma ya tocaba al salir.
 	return maxf(-0.10, rebound_from - 0.19 * rebound_force * recoil_weight())
 
 
@@ -198,6 +261,8 @@ func interrupt() -> void:
 	phase = Phase.IDLE
 	feint = false
 	rebound_from = -1.0
+	planted_at = -1.0
+	hanging = false
 	elapsed = 0.0
 	_duration = 0.0
 	hit_targets.clear()
@@ -209,6 +274,8 @@ func tick(delta: float) -> int:
 		return Event.NONE
 	var result := Event.NONE
 	elapsed += delta
+	if hanging and phase == Phase.WINDUP:
+		elapsed = minf(elapsed, _duration - 0.0001)
 	while phase != Phase.IDLE and elapsed >= _duration:
 		elapsed -= _duration
 		match phase:
@@ -219,10 +286,13 @@ func tick(delta: float) -> int:
 			Phase.ACTIVE:
 				phase = Phase.RECOVER
 				_duration = float(tech["recover"]) + _recover_bonus
+				if tech.get("plunge", false):
+					planted_at = 1.0
 			Phase.RECOVER:
 				phase = Phase.IDLE
 				feint = false
 				rebound_from = -1.0
+				planted_at = -1.0
 				elapsed = 0.0
 				_duration = 0.0
 				hit_targets.clear()

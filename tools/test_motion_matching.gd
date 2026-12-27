@@ -209,6 +209,103 @@ func _arm_tests() -> void:
 	check(mm.arms.weight == 0.0, "Al correr de frente mandan los brazos de la captura")
 	await dispose(world)
 
+func _crouch_tests() -> void:
+	var world := fixture()
+	var p = world.get_node("Player")
+	var bot = p.movement_input
+	var mm: Motion = p._model_animation.motion
+	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var pose := {}
+	var bones := ["Hips", "Head", "LeftToeBase", "RightToeBase", "LeftToe_End", "RightToe_End"]
+	rig.skeleton_updated.connect(func() -> void:
+		for bone in bones:
+			var point := rig.get_bone_global_pose(rig.find_bone("mixamorig_" + bone)).origin
+			pose[bone] = p.to_local(rig.to_global(point)))
+	for frame in 30:
+		await physics_frame
+	bot.held.append(&"crouch")
+	bot.action_pressed.emit(&"crouch")
+	for frame in 30:
+		await physics_frame
+	check(p.animation_player.current_animation == "runtime/crouch_kneel", "Agachado y quieto conserva la rodilla apoyada")
+	for running in [false, true]:
+		if running:
+			bot.held.append(&"sprint")
+		for dir: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.RIGHT, Vector2.LEFT, Vector2(-1, -1).normalized()]:
+			bot.move = dir
+			var stayed_low := true
+			var continuous := true
+			var matched := 0
+			var lowest_tip := INF
+			var left := false
+			var right := false
+			for frame in 90:
+				await physics_frame
+				continuous = continuous and mm.active and mm.crouched and p.animation_player.current_animation.begins_with("crouched/")
+				if frame < 24:
+					continue
+				if mm.take.ends_with("R" if running else "W"):
+					matched += 1
+				lowest_tip = minf(lowest_tip, minf(pose.LeftToe_End.y, pose.RightToe_End.y))
+				stayed_low = stayed_low and pose.Hips.y > 0.62 and pose.Hips.y < 0.79 and pose.Head.y < p.crouch_height - 0.16
+				left = left or (pose.LeftToeBase.y < 0.035 and pose.RightToeBase.y > 0.05)
+				right = right or (pose.RightToeBase.y < 0.035 and pose.LeftToeBase.y > 0.05)
+			check(continuous, "Crouched sin pausas al invertir " + str(dir))
+			check(stayed_low, "La IK conserva la marcha baja " + str(dir))
+			check(lowest_tip > -0.005, "Las puntas quedan sobre el suelo en %s (%.3f m)" % [dir, lowest_tip])
+			check(left and right, "Alterna apoyos agachado " + str(dir))
+			check(matched >= 60, "Mantiene el ritmo pedido en %s (carrera=%s, %d/66)" % [dir, running, matched])
+			var target: float = p.sprint_speed() * p.crouch_run_speed_factor if running else p.crouch_speed
+			check(is_equal_approx(p.get_horizontal_speed(), target), "Conserva la velocidad física agachado")
+			check(mm.arms.weight == 0.0, "En Crouched se conserva el braceo de la captura")
+			if dir.x == 0 or dir.y == 0:
+				var expected := "S" if dir.x != 0 else ("F" if dir.y < 0 else "B")
+				expected += "R" if running else "W"
+				check(mm.take == expected, "Toma agachada " + expected + " para " + str(dir))
+	bot.held.erase(&"sprint")
+	bot.move = Vector2.ZERO
+	# Desde 3,5 m/s tarda 70 cuadros en frenar a 3 m/s², más la mezcla al reposo.
+	for frame in 90:
+		await physics_frame
+	check(not mm.active and p.animation_player.current_animation == "runtime/crouch_kneel", "Al frenar vuelve a arrodillarse")
+	bot.move = Vector2.UP
+	p.motion_matching_enabled = false
+	for frame in 30:
+		await physics_frame
+	check(not mm.active and p.animation_player.current_animation == "runtime/crouch_walk", "Marcha anterior con MM desactivado")
+	p.motion_matching_enabled = true
+	await physics_frame
+	check(mm.active and mm.crouched, "Recupera la marcha agachada")
+	# Medir Shift desde una marcha estable, después del fundido desde el clip anterior.
+	for frame in 18:
+		await physics_frame
+	bot.held.append(&"sprint")
+	for frame in 12:
+		await physics_frame
+	check(mm.active and mm.crouched and mm.take == "FR", "Shift pasa de marcha a carrera sin levantarse")
+	p.motion_matching_enabled = false
+	await physics_frame
+	check(not mm.active and p.animation_player.current_animation == "runtime/crouch_run", "Carrera anterior con MM desactivado")
+	p.motion_matching_enabled = true
+	for frame in 12:
+		await physics_frame
+	check(mm.active and mm.take == "FR", "Reanuda la carrera con Motion Matching")
+	bot.held.erase(&"sprint")
+	for frame in 36:
+		await physics_frame
+	check(mm.active and mm.crouched and mm.take == "FW", "Soltar Shift recupera la marcha agachada")
+	bot.held.clear()
+	bot.action_released.emit(&"crouch")
+	for frame in 30:
+		await physics_frame
+	check(mm.active and not mm.crouched and mm.take == "FW", "Al levantarse en marcha vuelve a Neutral")
+	bot.held.append(&"crouch")
+	bot.action_pressed.emit(&"crouch")
+	for frame in 30:
+		await physics_frame
+	check(mm.active and mm.crouched and mm.take == "FW", "Al agacharse en marcha vuelve a Crouched")
+	await dispose(world)
+
 func _run() -> void:
 	var world := fixture()
 	var p = world.get_node("Player")
@@ -313,6 +410,7 @@ func _run() -> void:
 		await physics_frame
 	check(mm.active and p.is_on_floor(), "Se recupera tras el aterrizaje")
 	await dispose(world)
+	await _crouch_tests()
 	await _stop_tests()
 	await _drive_tests()
 	await _arm_tests()

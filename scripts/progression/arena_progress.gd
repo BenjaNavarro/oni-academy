@@ -92,14 +92,15 @@ func buy(body: CharacterBody3D, id: StringName) -> bool:
 
 
 ## Gasta todo lo que pueda en `order`: siempre lo que menos nivel tenga y, a igualdad, lo
-## primero de la lista.
+## primero de la lista. Si no le alcanza para eso, lo guarda hasta que le alcance.
 func buy_all(body: CharacterBody3D, order: Array[StringName]) -> void:
-	while can_buy_any(body, order):
+	while true:
 		var next := &""
 		for id in order:
-			if can_buy(body, id) and (next == &"" or rank(body, id) < rank(body, next)):
+			if rank(body, id) < Catalog.max_rank(id) and (next == &"" or rank(body, id) < rank(body, next)):
 				next = id
-		buy(body, next)
+		if next == &"" or not buy(body, next):
+			return
 
 
 ## Pone en el personaje lo que tiene comprado. Conviene con él en el suelo, justo antes

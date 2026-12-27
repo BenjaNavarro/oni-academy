@@ -12,6 +12,8 @@ const SHIMMY_HAND_CLEARANCE := 0.41
 ## Ciclos por segundo con signo. Cero cuando se detiene o pierde el agarre.
 var shimmy_rate := 0.0
 var shimmy_phase := 0.0
+## Multiplica lo que dura subir: con equipo encima se trepa más despacio.
+var time_scale := 1.0
 var _body: CharacterBody3D
 var collision_shape: CollisionShape3D
 var animation_player: AnimationPlayer
@@ -268,7 +270,7 @@ func _start_ledge_climb(landing: Vector3, duration: float) -> void:
 	_ledge_climb_from = _body.global_position
 	_ledge_climb_to = landing
 	_ledge_climb_elapsed = 0.0
-	_ledge_climb_duration = duration
+	_ledge_climb_duration = duration * time_scale
 	is_ledge_climbing = true
 
 func _update_ledge_climb(delta: float) -> void:

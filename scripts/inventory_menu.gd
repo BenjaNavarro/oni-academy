@@ -23,7 +23,10 @@ const WEAPON_KEYS := {&"pistol": "1", &"rifle": "2", &"baton": "3", &"staff": "4
 	&"knife": "5", &"katana": "6", &"hammer": "7",
 	&"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8"}
 ## Sin hueco fijo: aparecen en EQUIPO solo cuando se llevan.
-const EXTRA_WEAPONS: Array[StringName] = [&"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail"]
+const EXTRA_WEAPONS: Array[StringName] = [&"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail",
+	&"redeemer", &"minigun"]
+## Lo que se elige aquí para la mano secundaria.
+const OFF_HAND: Array[StringName] = [&"shield", &"rope"]
 
 enum Zone { NEARBY, PACK, GEAR }
 
@@ -112,12 +115,12 @@ func drop(id: StringName) -> void:
 
 ## Elige el arma que irá a la mano al cerrar; repetirla deja las manos libres.
 func equip(id: StringName) -> void:
-	if Catalog.kind(id) != Catalog.Kind.WEAPON:
-		return
-	# El escudo va en la otra mano y convive con el arma.
-	if id == &"shield":
-		player.toggle_shield()
+	# El escudo y la cuerda van en la otra mano y conviven con el arma.
+	if id in OFF_HAND:
+		player.toggle_off_hand(id)
 		_rebuild.call_deferred()
+		return
+	if Catalog.kind(id) != Catalog.Kind.WEAPON:
 		return
 	player.equip(&"unarmed" if player.chosen_weapon() == id else id)
 	_rebuild.call_deferred()
@@ -250,13 +253,16 @@ func _rebuild() -> void:
 
 	for item in nearby:
 		var full: bool = inventory.count(item.item_id) >= Catalog.stack_limit(item.item_id)
-		_row(Zone.NEARBY, item.item_id, item.count, item, "lleno" if full else "")
+		var tag := "lleno" if full else ""
+		if not full and player.must_hold(item.item_id):
+			tag = "a las manos"
+		_row(Zone.NEARBY, item.item_id, item.count, item, tag)
 	if nearby.is_empty():
 		_empty(Zone.NEARBY, "Nada al alcance")
 
 	var supplies := 0
 	for id in inventory.items():
-		if not Catalog.is_equipment(id) and id not in EXTRA_WEAPONS:
+		if not Catalog.is_equipment(id) and id not in EXTRA_WEAPONS and id != &"rope":
 			_row(Zone.PACK, id, inventory.count(id))
 			supplies += 1
 	if supplies == 0:
@@ -272,7 +278,9 @@ func _rebuild() -> void:
 			_empty(Zone.GEAR, "%s · vacío" % slot[1])
 	for id in EXTRA_WEAPONS:
 		if inventory.has(id):
-			_row(Zone.GEAR, id, 1, null, "elegida" if id == chosen else WEAPON_KEYS[id], "Arma extra")
+			_row(Zone.GEAR, id, 1, null, "elegida" if id == chosen else WEAPON_KEYS.get(id, ""), "Arma extra")
+	if inventory.has(&"rope"):
+		_row(Zone.GEAR, &"rope", 1, null, "elegida" if player.has_rope() else "", "Mano secundaria")
 
 
 func _row(zone: Zone, id: StringName, amount: int, item: Node = null, tag := "", caption := "") -> void:

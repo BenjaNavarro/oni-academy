@@ -1,4 +1,4 @@
-extends RigidBody3D
+extends "res://scripts/foot_contact_body.gd"
 ## Objeto suelto en el escenario: un arma lanzada, una mochila soltada o una pila
 ## de suministros. Con F (mano libre) o desde el menú de inventario vuelve al inventario.
 ## Mientras vuela, el primer golpe fuerte daña a quien pueda recibir daño.
@@ -23,6 +23,10 @@ var count := 1:
 	set(value):
 		count = value
 		mass = maxf(Catalog.weight(item_id) * maxi(count, 1), 0.1)
+## Munición que trae el arma, si va aparte del cargador (arenas); -1 = no cuenta.
+var rounds := -1
+## Las que estaban en el cargador: soltarla y recogerla no la recarga.
+var loaded := -1
 var _thrower: Node3D
 var _armed := false
 
@@ -57,6 +61,14 @@ static func create(id: StringName, amount := 1) -> RigidBody3D:
 	item.add_child(collider)
 	item.body_entered.connect(item._on_body_entered)
 	return item
+
+
+## La caja puede estar girada o descentrada respecto al origen del arma.
+## Usa su extremo inferior para distinguir el suelo de un impacto en el torso.
+func at_feet(body: CharacterBody3D) -> bool:
+	var half_size: Vector3 = _shape.shape.size * 0.5
+	var half_height := _shape.global_basis.transposed().y.abs().dot(half_size)
+	return _shape.global_position.y - half_height <= body.global_position.y + 0.12
 
 
 func display_name() -> String:

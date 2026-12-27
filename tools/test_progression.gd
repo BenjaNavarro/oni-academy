@@ -1,7 +1,7 @@
 extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/test_progression.gd
 ## Puntos y mejoras de las arenas: cuentas, menú al caer, compras de los bots, reinicio
-## de la arena de armas, salirse del mapa y mapa sin mejoras. Con el nombre de una sección (cuentas, textos,
+## de la arena de armas, salirse del mapa y mapa sin mejoras. Con el nombre de una sección (cuentas, partida, textos,
 ## menu, bots, armas, vacio, apagado) solo se ejecuta esa: godot ... -- menu
 
 const Melee = preload("res://scenes/bot_arena.tscn")
@@ -26,7 +26,7 @@ func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
 	# En headless la ventana mide 64 × 64 y las filas quedarían fuera.
 	root.size = Vector2i(1152, 648)
-	var sections := {"cuentas": _ledger, "textos": _texts, "menu": _menu, "bots": _bots, "armas": _gun_arena, "vacio": _off_the_map, "apagado": _disabled}
+	var sections := {"cuentas": _ledger, "partida": _weakened, "textos": _texts, "menu": _menu, "bots": _bots, "armas": _gun_arena, "vacio": _off_the_map, "apagado": _disabled}
 	var chosen := OS.get_cmdline_user_args()
 	for section in sections:
 		if chosen.is_empty() or section in chosen:
@@ -79,6 +79,8 @@ func open(scene: PackedScene, count: int, keyboard: bool, setup := Callable()) -
 	player.movement_input = keys
 	root.add_child(arena)
 	check(await until(func() -> bool: return arena.is_ready, 3.0), "La malla de navegación queda lista")
+	for id in Catalog.ABILITIES:
+		check(player.abilities.rank(id) == 0, "La arena empieza sin %s" % id)
 	for brain: Brain in arena.brains:
 		brain.process_mode = Node.PROCESS_MODE_DISABLED
 		brain.input.release_all()
@@ -144,21 +146,22 @@ func _ledger() -> void:
 			book.buy(body, id)
 		check(book.rank(body, id) == Catalog.max_rank(id), "%s llega al tope" % id)
 		check(not book.buy(body, id), "Y de ahí no pasa (%s)" % id)
-	var price := 4 * 5 * Catalog.ATTRIBUTE_COST + 5 * 3 * Catalog.ABILITY_COST
+	var price := 4 * 5 * Catalog.ATTRIBUTE_COST + (9 * 3 + 4) * Catalog.ABILITY_COST
+	check(Catalog.max_rank(Abilities.ACROBATICS) == 4 and Catalog.max_rank(Abilities.SUPER_JUMP) == 3, "Topes de movimiento")
 	check(book.available(body) == 6 + 100 - price, "Todo cuesta %d puntos" % price)
 	check(not book.can_buy_any(body, Catalog.ALL), "Con todo al máximo no queda nada que ofrecer")
 	book.apply(body)
 	check(is_equal_approx(body.stats.level(&"agilidad"), 50.0), "Cinco compras, nivel 50")
-	check(absf(body.sprint_speed() - 6.0) < 0.001, "Sprint de 6 m/s")
+	check(absf(body.sprint_speed() - Catalog.BASE.speed_run * 1.2) < 0.001, "Sprint un 20 %% más rápido (%.2f m/s)" % body.sprint_speed())
 	check(absf(body.stats.melee_power_multiplier() - 1.4) < 0.001 and absf(body.stats.stamina_cost_factor() - 0.7) < 0.001, "+40 % de daño y −30 % de estamina")
-	check(body.max_stamina > 100.0 and body.vitality.max_vitality > 100.0 and body.posture.max_posture > 100.0, "Suben los máximos")
+	check(body.max_stamina > Catalog.BASE.max_stamina and body.vitality.max_vitality > Catalog.BASE.max_vitality and body.posture.max_posture > 100.0, "Suben los máximos")
 	check(body._tk.reach() == 20.0 and body._tk.throw_cost() < body._tk.THROW_COST, "Telequinesis mejorada")
 	book.reset()
 	check(book.available(body) == 0 and book.total(body) == 0, "Vuelta a empezar")
 	book.apply(body)
 	check(body.stats.level(&"fuerza") == 0.0 and body.abilities.owned().is_empty() and body._off_hand.learned.is_empty(), "Y el personaje, como al principio")
-	check(is_equal_approx(body.max_stamina, 100.0) and is_equal_approx(body.vitality.max_vitality, 100.0) and is_equal_approx(body.sprint_speed(), body.speed_run), "Con sus máximos de siempre")
-	check(body._tk.reach() == body._tk.RANGE and body._tk.throw_cost() == body._tk.THROW_COST, "Y la telequinesis de siempre")
+	check(is_equal_approx(body.max_stamina, Catalog.BASE.max_stamina) and is_equal_approx(body.vitality.max_vitality, Catalog.BASE.max_vitality) and is_equal_approx(body.sprint_speed(), body.speed_run), "Con sus máximos de siempre")
+	check(body._tk.reach() == body._tk.RANGE and body._tk.throw_cost() == body._tk.THROW_COST, "Se eliminan las mejoras de telequinesis")
 	# Quien ya traía niveles los conserva.
 	body.stats.set_level(&"fuerza", 15.0)
 	var trained := Progress.new()
@@ -180,6 +183,24 @@ func _ledger() -> void:
 		and share.rank(body, &"agilidad") == 1 and share.rank(body, &"atleticismo") == 1, "Reparten por turnos")
 
 
+## En las dos arenas todos parten por debajo de los valores de player.gd, y llenos.
+func _weakened() -> void:
+	var usual: CharacterBody3D = load("res://scenes/player.tscn").instantiate()
+	for field in Catalog.BASE:
+		# Recuperarse de una esquiva es un tiempo: peor cuanto más dura.
+		var worse: bool = Catalog.BASE[field] > usual.get(field) if field == "dodge_recovery" else Catalog.BASE[field] < usual.get(field)
+		check(worse, "%s es peor que lo normal" % field)
+	for scene: PackedScene in [Melee, Guns]:
+		await open(scene, 2, false)
+		for body: CharacterBody3D in arena.fighters:
+			for field in Catalog.BASE:
+				if field != "max_vitality":
+					check(is_equal_approx(body.get(field), Catalog.BASE[field]), "%s: %s" % [body.name, field])
+			check(is_equal_approx(body.stamina, body.max_stamina) and is_equal_approx(body.vitality.available(), body.vitality.max_vitality), "%s empieza lleno" % body.name)
+			check(body.vitality.max_vitality < usual.max_vitality, "%s con menos vida (%.0f)" % [body.name, body.vitality.max_vitality])
+	usual.free()
+
+
 func _texts() -> void:
 	for id in Catalog.ALL:
 		check(Catalog.display_name(id).length() > 3 and Catalog.summary(id).ends_with("."), "%s tiene nombre y descripción" % id)
@@ -192,7 +213,7 @@ func _texts() -> void:
 			last = text
 	check("+40 %" in Catalog.effect(&"fuerza", 5), Catalog.effect(&"fuerza", 5))
 	check("−30 %" in Catalog.effect(&"resistencia", 5), Catalog.effect(&"resistencia", 5))
-	check("6,0 m/s" in Catalog.effect(&"atleticismo", 5), Catalog.effect(&"atleticismo", 5))
+	check("5,0 m/s" in Catalog.effect(&"atleticismo", 5), Catalog.effect(&"atleticismo", 5))
 	check("+50 %" in Catalog.effect(&"agilidad", 5), Catalog.effect(&"agilidad", 5))
 	for id in Catalog.ALL:
 		print("  ", Catalog.display_name(id), ": ", Catalog.effect(id, 1), "  →  ", Catalog.effect(id, Catalog.max_rank(id)))
@@ -342,31 +363,34 @@ func _bots() -> void:
 		arena.brains[i].body.global_position = places[arena.brains[i].body]
 	var bodies: Array = arena.brains.map(func(brain: Brain) -> CharacterBody3D: return brain.body)
 	var base: float = bodies[0].vitality.max_vitality
-	arena.knockouts[bodies[0]] = 3
+	arena.knockouts[bodies[0]] = 4
 	arena.knockouts[bodies[1]] = 2
-	arena.knockouts[bodies[2]] = 1
+	arena.knockouts[bodies[2]] = 2
+	arena.knockouts[bodies[4]] = 1
 	for body in bodies:
 		body.take_damage(500.0)
 	await frames(30)
 	check(arena.progress.total(bodies[0]) == 0, "Mientras está en el suelo no ha comprado")
 	check(await until(func() -> bool: return bodies.all(func(b: CharacterBody3D) -> bool: return b.vitality.is_conscious()), arena.bot_respawn_delay + 1.0), "Los bots reaparecen")
-	check(arena.progress.total(bodies[0]) == 2 and arena.progress.available(bodies[0]) == 0, "3 − 1 = 2 mejoras")
-	check(bodies[0].stats.level(&"fuerza") == 10.0 and bodies[0].stats.level(&"resistencia") == 10.0, "El primero empieza por la fuerza")
-	check(bodies[1].stats.level(&"resistencia") == 10.0 and arena.progress.total(bodies[1]) == 1, "El segundo, por la resistencia")
-	check(arena.progress.total(bodies[2]) == 0 and bodies[2].stats.level(&"atleticismo") == 0.0, "1 − 1 = 0: nada")
+	check(arena.progress.total(bodies[0]) == 2 and arena.progress.available(bodies[0]) == 0, "4 − 1 = 3 puntos: un atributo y un poder")
+	check(bodies[0].stats.level(&"fuerza") == 10.0 and bodies[0].abilities.owned() == [Abilities.LIGHTNING], "El primero, fuerza y relámpago")
+	check(arena.progress.total(bodies[1]) == 0 and arena.progress.available(bodies[1]) == 1, "El segundo quiere un poder y ahorra")
+	check(bodies[2].stats.level(&"resistencia") == 10.0 and arena.progress.total(bodies[2]) == 1, "El tercero, por la resistencia")
+	check(arena.progress.total(bodies[4]) == 0 and bodies[4].stats.level(&"atleticismo") == 0.0, "1 − 1 = 0: nada")
 	check(arena.progress.available(bodies[3]) == 0, "Con marcador negativo, tampoco")
 	for body in bodies:
 		check(is_equal_approx(body.vitality.available(), body.vitality.max_vitality) and is_equal_approx(body.stamina, body.max_stamina), "Reaparece entero")
-		check(body.abilities.owned().is_empty() and body.abilities.rank(Abilities.SHOVE) == 0, "Los bots no usan habilidades")
-	check(bodies[0].vitality.max_vitality > base and is_equal_approx(bodies[2].vitality.max_vitality, base), "La resistencia sube la vida")
+	check(bodies[2].vitality.max_vitality > base and is_equal_approx(bodies[4].vitality.max_vitality, base), "La resistencia sube la vida")
 	check(arena.brains[0]._last_health == bodies[0].vitality.available(), "El bot no confunde la vida nueva con un golpe")
 	var orders := {}
-	for i in 4:
-		orders[arena._bot_upgrades(i)[0]] = true
-		check(arena._bot_upgrades(i).size() == 4, "Cada bot pasa por los cuatro atributos")
-	check(orders.size() == 4, "Cuatro bots, cuatro preferencias")
+	for i in 8:
+		var order: Array[StringName] = arena._bot_upgrades(i)
+		orders[order[0]] = true
+		check(Catalog.ATTRIBUTES.all(func(id: StringName) -> bool: return id in order), "Cada bot pasa por los cuatro atributos")
+		check(order.any(Catalog.is_ability) and Abilities.SUPER_JUMP not in order, "Y por los poderes que sabe usar")
+	check(orders.size() == 8, "Ocho bots, ocho preferencias")
 	# El sprint mejorado necesita más sitio para frenar; sin mejorar, el de siempre.
-	var runner: CharacterBody3D = bodies[2]
+	var runner: CharacterBody3D = bodies[4]
 	var wall: CharacterBody3D = bodies[3]
 	for body in bodies:
 		body.global_position = Vector3(20, 0, 20)
@@ -376,8 +400,8 @@ func _bots() -> void:
 	wall.global_position = Vector3(0, 0, -2.3)
 	check(arena.someone_ahead(runner, Vector3.FORWARD), "A 2,3 m, sí")
 	runner.stats.set_level(&"atleticismo", 50.0)
-	wall.global_position = Vector3(0, 0, -3.2)
-	check(arena.someone_ahead(runner, Vector3.FORWARD), "A 6 m/s frena antes")
+	wall.global_position = Vector3(0, 0, -2.9)
+	check(arena.someone_ahead(runner, Vector3.FORWARD), "Con el sprint mejorado frena antes")
 
 
 func _gun_arena() -> void:
@@ -400,8 +424,8 @@ func _gun_arena() -> void:
 	# Un bot mejorado y herido de casi toda la vida extra: al reiniciar no puede morir.
 	arena.knockouts[bodies[2]] = 6
 	bodies[2].take_damage(0.0, 500.0)
-	check(await until(func() -> bool: return bodies[2].vitality.is_conscious() and arena.progress.total(bodies[2]) == 5, 8.0), "Un bot mejora")
-	check(bodies[2].vitality.max_vitality > 100.0, "También la vida")
+	check(await until(func() -> bool: return bodies[2].vitality.is_conscious() and arena.progress.total(bodies[2]) == 3, 8.0), "Un bot mejora: 5 puntos, dos atributos y un poder")
+	check(bodies[2].vitality.max_vitality > Catalog.BASE.max_vitality, "También la vida")
 	bodies[2].take_damage(0.0, bodies[2].vitality.max_vitality - 2.0)
 	check(bodies[2].vitality.is_conscious(), "Le quedan 2 puntos de vida")
 	# Con la partida decidida no se ofrece nada.
@@ -419,7 +443,7 @@ func _gun_arena() -> void:
 	await frames(3)
 	for body: CharacterBody3D in arena.fighters:
 		check(arena.progress.total(body) == 0 and arena.progress.available(body) == 0, "Sin mejoras ni puntos")
-		check(body.vitality.is_conscious() and is_equal_approx(body.vitality.max_vitality, 100.0) and is_equal_approx(body.vitality.available(), 100.0), "Con 100 de vida")
+		check(body.vitality.is_conscious() and is_equal_approx(body.vitality.max_vitality, Catalog.BASE.max_vitality) and is_equal_approx(body.vitality.available(), Catalog.BASE.max_vitality), "Con la vida de partida")
 		check(arena.falls[body] == 0 and arena.knockouts[body] == 0 and not arena._waiting.has(body), "Marcador a cero y nadie esperando")
 		check(body.stats.level(&"resistencia") == 0.0 and is_equal_approx(body.stamina, body.max_stamina), "Y los atributos de siempre")
 

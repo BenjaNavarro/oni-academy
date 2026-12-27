@@ -1,5 +1,5 @@
 extends RefCounted
-## Apoyos de los golpes con las manos o con una vara en el marco local del cuerpo (-Z al frente).
+## Apoyos de los golpes con las manos o con un arma en el marco local del cuerpo (-Z al frente).
 ## El reloj del golpe también detiene el giro durante la pausa de impacto.
 
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")

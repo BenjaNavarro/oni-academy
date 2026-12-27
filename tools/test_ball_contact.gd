@@ -141,6 +141,7 @@ func _torso() -> void:
 
 func _roll_over_ball(landing: bool) -> void:
 	fixture(Vector3.UP * 5.0 if landing else Vector3.ZERO)
+	player.abilities.set_rank(&"acrobatics", 1)
 	var item := ball(Vector3(0, 0.166, -0.25 if landing else -1.26))
 	await frames(49 if landing else 8)
 	if landing:

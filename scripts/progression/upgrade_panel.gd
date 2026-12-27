@@ -22,15 +22,18 @@ var _progress: Progress
 var _body: CharacterBody3D
 ## Lo que se esconde mientras está abierto.
 var _hud: CanvasLayer
+## Lo que se puede comprar en este modo.
+var _offered: Array[StringName] = Catalog.ALL
 var _score: Label
 var _points: Label
 var _grace := 0.0
 
 
-func setup(progress: Progress, body: CharacterBody3D, hud: CanvasLayer) -> void:
+func setup(progress: Progress, body: CharacterBody3D, hud: CanvasLayer, offered := Catalog.ALL) -> void:
 	_progress = progress
 	_body = body
 	_hud = hud
+	_offered = offered
 
 
 func _ready() -> void:
@@ -75,7 +78,7 @@ func buy(id: StringName) -> bool:
 	if not is_open or not _progress.buy(_body, id):
 		return false
 	_refresh()
-	if not _progress.can_buy_any(_body, Catalog.ALL):
+	if not _progress.can_buy_any(_body, _offered):
 		continue_button.grab_focus()
 	return true
 
@@ -138,7 +141,7 @@ func _build() -> void:
 	panel.add_theme_stylebox_override(&"panel", box)
 	center.add_child(panel)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override(&"separation", 8)
+	column.add_theme_constant_override(&"separation", 6)
 	panel.add_child(column)
 
 	var top := HBoxContainer.new()
@@ -153,8 +156,12 @@ func _build() -> void:
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override(&"separation", COLUMN_GAP)
 	column.add_child(columns)
-	_add_column(columns, "ATRIBUTOS", Catalog.ATTRIBUTES)
-	_add_column(columns, "HABILIDADES  ·  rueda arriba elige, F lanza", Catalog.ABILITIES)
+	var physical := _add_column(columns, "ATRIBUTOS", Catalog.ATTRIBUTES)
+	_add_label(physical, "MOVIMIENTO", 14, MUTED)
+	_add_rows(physical, Catalog.Abilities.MOVEMENT)
+	var powers := Catalog.ABILITIES.filter(func(id: StringName) -> bool: return id not in Catalog.Abilities.MOVEMENT and id in _offered)
+	if not powers.is_empty():
+		_add_column(columns, "HABILIDADES  ·  rueda arriba elige, F usa", powers)
 
 	var bottom := HBoxContainer.new()
 	column.add_child(bottom)
@@ -167,12 +174,19 @@ func _build() -> void:
 	bottom.add_child(continue_button)
 
 
-func _add_column(parent: Control, title: String, ids: Array[StringName]) -> void:
+func _add_column(parent: Control, title: String, ids: Array[StringName]) -> VBoxContainer:
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override(&"separation", 8)
+	column.add_theme_constant_override(&"separation", 6)
 	parent.add_child(column)
 	_add_label(column, title, 14, MUTED)
+	_add_rows(column, ids)
+	return column
+
+
+func _add_rows(column: VBoxContainer, ids: Array[StringName]) -> void:
 	for id in ids:
+		if id not in _offered:
+			continue
 		var row := UpgradeRow.new()
 		row.setup(Catalog.display_name(id), Catalog.max_rank(id), Catalog.color(id))
 		row.pressed.connect(buy.bind(id))

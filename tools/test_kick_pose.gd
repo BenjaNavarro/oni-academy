@@ -58,6 +58,8 @@ func _run() -> void:
 func _measure_kick(move: Vector2, running := false) -> void:
 	player.stamina = player.max_stamina
 	var air: bool = not player.is_on_floor()
+	# Patadas sueltas: sin la vuelta de la encadenada (ver test_spin.gd).
+	player._melee._break_chain()
 	player._melee.press(&"kick", move, running)
 	var strike: Strike = player._melee.strike
 	var label := Catalog.cut_name(strike.cut)
