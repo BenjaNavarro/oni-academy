@@ -52,9 +52,9 @@ func _trial(height: float, mode: String, expect_roll: bool) -> void:
 	if mode == "mantener":
 		_crouch(true)
 	# Retirar el apoyo permite repetir la caída sin depender de la velocidad horizontal.
-	if mode == "mismo nivel":
+	if mode == "mismo nivel" or mode == "salto de escalón":
 		player.velocity.y = 3.0
-	else:
+	if mode != "mismo nivel":
 		support.free()
 
 	var airborne := false
@@ -96,6 +96,8 @@ func _run() -> void:
 	await _trial(0.45, "toque", true)
 	await _trial(0.85, "mantener", true)
 	await _trial(0.18, "escalón", false)
+	# Al saltar no hay adherencia: aquí sí se aterriza y decide `landing_roll_min_drop`.
+	await _trial(0.18, "salto de escalón", false)
 	await _trial(0.45, "sin C", false)
 	await _trial(0.45, "cadena", false)
 	await _trial(0.45, "en cola", false)
