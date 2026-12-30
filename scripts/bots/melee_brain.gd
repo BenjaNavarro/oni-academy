@@ -8,6 +8,8 @@ const OffHand = preload("res://scripts/player/off_hand.gd")
 const SHIELD_BONUS := 3.0
 ## Lo que suma poder llevar otra arma corta en la mano secundaria.
 const PAIR_BONUS := 2.0
+## Y su arma favorita.
+const FAVORITE_BONUS := 5.0
 ## Distancia a la que espera su turno, más allá del alcance de su arma (m).
 const RING_MARGIN := 1.15
 
@@ -27,6 +29,8 @@ func reset() -> void:
 
 func _fight_with(weapon: StringName) -> void:
 	kind.weapon = weapon
+	if body.is_ogre:
+		return
 	if weapon == &"unarmed":
 		kind.reach = Catalog.KINDS[Catalog.Kind.BRAWLER].reach
 		kind.ring = Catalog.KINDS[Catalog.Kind.BRAWLER].ring
@@ -49,7 +53,7 @@ func _can_switch() -> bool:
 
 ## Su mejor arma de mano, o los puños.
 func _best_blade() -> StringName:
-	var armed_with_shield: bool = body.inventory.has(&"shield")
+	var armed_with_shield: bool = OffHand.Shields.carried(body.inventory) != &""
 	var best: StringName = &"unarmed"
 	var best_value := 0.0
 	for id: StringName in Strikes.WEAPONS:
@@ -60,6 +64,8 @@ func _best_blade() -> StringName:
 			value += SHIELD_BONUS
 		elif body._off_hand.partner_of(id, body.inventory) != &"":
 			value += PAIR_BONUS
+		if body.favors(id):
+			value += FAVORITE_BONUS
 		if value > best_value:
 			best = id
 			best_value = value
@@ -74,7 +80,7 @@ func _wield(best: StringName) -> void:
 		hands.select(best, true)
 	if best != kind.weapon:
 		_fight_with(best)
-	if body.inventory.has(&"shield") and not body.has_shield() and not OffHand.two_handed(best):
+	if OffHand.Shields.carried(body.inventory) != &"" and not body.has_shield() and not OffHand.two_handed(best):
 		body.toggle_shield()
 	elif body._off_hand.item == OffHand.FREE and body._off_hand.available(OffHand.GRIP, best, body.inventory):
 		body._off_hand.choose(OffHand.GRIP)

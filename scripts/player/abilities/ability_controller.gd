@@ -8,6 +8,7 @@ const Effects = preload("res://scripts/player/abilities/ability_effects.gd")
 const Ghost = preload("res://scripts/player/abilities/ghost.gd")
 const Melee = preload("res://scripts/player/melee/melee_catalog.gd")
 const Shove = preload("res://scripts/player/abilities/shove.gd")
+const SuperDash = preload("res://scripts/player/abilities/super_dash.gd")
 
 ## Por qué no salió la que se pidió.
 enum Refusal { NONE, BUSY, CONCENTRATION, FULL_HEALTH }
@@ -48,7 +49,7 @@ var aura: StringName:
 ## Se está usando ahora mismo.
 var aura_active: bool:
 	get:
-		return healing or shield_raised or _body._off_hand.cast_left > 0.0 or _body._tk.held != null
+		return healing or shield_raised or dash.charging or dash.active or _body._off_hand.cast_left > 0.0 or _body._tk.held != null
 ## El escudo de energía puede cubrirle: lo tiene elegido y le queda concentración.
 var shields: bool:
 	get:
@@ -66,6 +67,7 @@ var invisible := false
 var healing := false
 ## Empuje al correr, esquivar y encadenar saltos.
 var shove := Shove.new()
+var dash := SuperDash.new()
 
 var _body: CharacterBody3D
 var _ghost := Ghost.new()
@@ -83,8 +85,11 @@ func setup(body: CharacterBody3D) -> void:
 	_body = body
 
 
+## No sabe ninguna ni puede aprenderlas (el ogro).
+var sealed := false
+
 func rank(id: StringName) -> int:
-	return int(_ranks.get(id, 0))
+	return 0 if sealed else int(_ranks.get(id, 0))
 
 
 func can_perform(move: Catalog.Acrobatics) -> bool:
@@ -159,6 +164,7 @@ func press() -> void:
 ## Olvida lo pedido y te devuelve a la vista: al caer, al reaparecer.
 func cancel() -> void:
 	_request_left = 0.0
+	dash.cancel()
 	stop_healing()
 	reveal()
 
@@ -181,6 +187,8 @@ func tick(delta: float) -> void:
 	_tick_shield(delta)
 	if healing:
 		_tick_healing(delta)
+	if dash.charging:
+		_tick_dash(delta)
 	if _request_left <= 0.0:
 		return
 	# Soltar F mientras la curación espera su turno también la anula.
@@ -301,15 +309,15 @@ func _affects(other: CharacterBody3D) -> bool:
 
 
 func _try_cast(id: StringName) -> Refusal:
-	if not _can_cast():
+	if not _can_cast() or (id == Catalog.SUPER_DASH and not _can_dash()):
 		return Refusal.BUSY
 	if id == Catalog.HEAL and _body.vitality.available() >= _body.vitality.max_vitality:
 		return Refusal.FULL_HEALTH
 	if _body.concentration < needed(id):
 		return Refusal.CONCENTRATION
 	var target := aimed_target()
-	# La curación gasta a medida que cura.
-	if id != Catalog.HEAL and not _body._spend_concentration(float(Catalog.COSTS[id])):
+	# La curación gasta a medida que cura, y el dash, al salir.
+	if id not in [Catalog.HEAL, Catalog.SUPER_DASH] and not _body._spend_concentration(float(Catalog.COSTS[id])):
 		return Refusal.CONCENTRATION
 	match id:
 		Catalog.HEAL:
@@ -320,6 +328,9 @@ func _try_cast(id: StringName) -> Refusal:
 			_body._off_hand.channeling = true
 			Effects.heal(_body)
 			cast.emit(id)
+			return Refusal.NONE
+		Catalog.SUPER_DASH:
+			dash.begin()
 			return Refusal.NONE
 		Catalog.LIGHTNING:
 			_strike(target)
@@ -373,6 +384,30 @@ func _tick_healing(delta: float) -> void:
 	if _pulse_left <= 0.0:
 		_pulse_left = HEAL_PULSE
 		Effects.heal(_body, true)
+
+
+## Carga mientras se mantenga F; al soltarla, sale. Sin concentración para más, no pasa de ahí.
+func _tick_dash(delta: float) -> void:
+	if selected != Catalog.SUPER_DASH or not _can_dash():
+		dash.cancel()
+		return
+	var row := values(Catalog.SUPER_DASH)
+	if _body.movement_input.is_held(&"function"):
+		var before := dash.charge
+		dash.build(delta)
+		if SuperDash.price(row, dash.charge) > _body.concentration:
+			dash.charge = before
+		return
+	if not _body._spend_concentration(minf(SuperDash.price(row, dash.charge), _body.concentration)):
+		dash.cancel()
+		refused.emit(Refusal.CONCENTRATION)
+		return
+	_body.start_super_dash(row)
+	cast.emit(Catalog.SUPER_DASH)
+
+
+func _can_dash() -> bool:
+	return not healing and _hands_ready() and _body.can_super_dash()
 
 
 func stop_healing() -> void:

@@ -69,6 +69,8 @@ var _wrist_roll: Array[float] = [0.0, 0.0]
 const AIR_ARCH := 0.12
 const AIR_CRUNCH := 0.16
 var kicks: Array[KickPose] = [KickPose.new(), KickPose.new()]
+## Derrapando tras un impulso (0..1), sin haber dado una patada. Lo pone Player.
+var skid := 0.0
 var punch := preload("res://scripts/player/animation/punch_pose.gd").new()
 var rod := preload("res://scripts/player/animation/rod_pose.gd").new()
 var footwork: StrikeFootwork
@@ -129,9 +131,12 @@ func reset_pose() -> void:
 
 
 ## Se llama una vez por paso con el estado del controlador de melee.
+var _idle := Strike.new()
+
 func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
-	var strike: Strike = melee.shown
-	_stance = melee.readiness
+	# Los golpes del ogro los dibuja ogre_pose.gd; de aquí solo salen sus sacudidas.
+	var strike: Strike = _idle if melee.brute else melee.shown
+	_stance = 0.0 if melee.brute else melee.readiness
 	_lead = melee.lead_blend
 	_parry = melee.guard.parry_flash
 	_cover = melee.cover
@@ -139,10 +144,10 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_slide = sin(PI * flash) if flash > 0.0 else 0.0
 	if flash > 0.9:
 		_slide_way = signf(_cover.x) if absf(_cover.x) > 0.1 else -signf(melee.lead_blend)
-	_hit = melee.reaction
+	_hit = melee.reaction * (0.6 if melee.brute else 1.0)
 	_head_snap = melee.head_snap
 	_shield = melee.shield
-	_stagger = move_toward(_stagger, 1.0 if melee.stagger_left > 0.0 or melee.exposed else 0.0, delta * 12.0)
+	_stagger = move_toward(_stagger, 1.0 if (melee.stagger_left > 0.0 or melee.exposed) and not melee.brute else 0.0, delta * 12.0)
 	if _stance > 0.001:
 		_idle_phase = fmod(_idle_phase + delta * 4.2, TAU)
 	# Cubrirse golpeando (escudo, dos armas) no cambia la pose del golpe.
@@ -201,6 +206,9 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	for i in 2:
 		kicks[i].update(delta, strike, kicking and strike.side == 2 * i - 1)
 	var kick := kicks[1 if strike.side > 0 else 0]
+	if skid > 0.0 and not kicking:
+		# Frena la pierna del hombro adelantado.
+		kicks[1 if melee.lead_side > 0 else 0].skid(skid, melee.lead_side)
 	if kicking:
 		extension = kick.extension
 		wind = kick.weight * (1.0 - extension)
@@ -250,6 +258,8 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 			# Recoger la mano libre para despejar el revés y equilibrar el remate.
 			off_target = Vector3(s * 0.11, 0.025, -0.12) * rod.wind
 			off_target += Vector3(s * 0.17, -0.12, -0.26) * rod.swing
+		if not kicking:
+			off_target += Vector3(s * 0.20, -0.10, 0.06) * skid
 		_off_arm_offset[i] = _off_arm_offset[i].lerp(off_target, minf(1.0, delta * 18.0))
 
 	# El pecho sigue a la pelvis. La mano trasera cruza la línea central.
@@ -331,6 +341,8 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 		twist_target += _lead * 0.22 * _parry
 		lean += 0.10 * _parry
 	twist_target -= _slide_way * 0.40 * _slide
+	if not kicking:
+		lean += 0.26 * skid
 	if _stagger > 0.01:
 		lean += 0.24 * _stagger
 		twist_target -= _lead * 0.18 * _stagger
@@ -338,7 +350,7 @@ func update_pose(delta: float, melee: RefCounted, staff_guard := 0.0) -> void:
 	_lean = move_toward(_lean, lean, delta * 9.0)
 	_roll = move_toward(_roll, roll, delta * 9.0)
 	active = _hit.length_squared() > 0.0001 or _head_snap.length_squared() > 0.0001 or _stance > 0.001 or _block > 0.001 or _stagger > 0.001 \
-		or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 or kicks[0].weight > 0.0 or kicks[1].weight > 0.0
+		or _arm_weight[0] > 0.0 or _arm_weight[1] > 0.0 or kicks[0].weight > 0.0 or kicks[1].weight > 0.0 or skid > 0.0
 
 
 # =============================================================================

@@ -12,10 +12,11 @@ const SHOVE := &"shove"
 const TELEKINESIS := &"telekinesis"
 const SUPER_REFLEX := &"super_reflex"
 const FORCE_SHIELD := &"force_shield"
+const SUPER_DASH := &"super_dash"
 
 ## Las que se compran, se eligen en la mano secundaria y se usan con F. El escudo de
 ## energía, además, cubre con el clic derecho. El empuje y el superreflejo actúan solos.
-const ACTIVE: Array[StringName] = [TELEKINESIS, LIGHTNING, MIND_TRICK, INVISIBILITY, HEAL, FORCE_SHIELD]
+const ACTIVE: Array[StringName] = [TELEKINESIS, LIGHTNING, MIND_TRICK, INVISIBILITY, HEAL, FORCE_SHIELD, SUPER_DASH]
 const SUPER_JUMP := &"super_jump"
 const ACROBATICS := &"acrobatics"
 const MOVEMENT: Array[StringName] = [SUPER_JUMP, ACROBATICS]
@@ -33,6 +34,7 @@ const NAMES := {
 	TELEKINESIS: "Telequinesis",
 	SUPER_REFLEX: "Superreflejo",
 	FORCE_SHIELD: "Escudo de energía",
+	SUPER_DASH: "Súper dash",
 }
 const COLORS := {
 	SUPER_JUMP: Color("80cfff"),
@@ -45,11 +47,12 @@ const COLORS := {
 	TELEKINESIS: Color("a4e57c"),
 	SUPER_REFLEX: Color("ff9ac1"),
 	FORCE_SHIELD: Color("8ea8ff"),
+	SUPER_DASH: Color("ffb45e"),
 }
 
 ## Concentración que pide cada lanzamiento. El empuje no gasta. Lo que pide la telequinesis
 ## depende de lo que levantes (telekinesis.gd), y el superreflejo, de lo que desvíes.
-const COSTS := {SUPER_JUMP: 30.0, LIGHTNING: 35.0, MIND_TRICK: 60.0, INVISIBILITY: 15.0, HEAL: 5.0, SHOVE: 0.0, FORCE_SHIELD: 5.0}
+const COSTS := {SUPER_JUMP: 30.0, LIGHTNING: 35.0, MIND_TRICK: 60.0, INVISIBILITY: 15.0, HEAL: 5.0, SHOVE: 0.0, FORCE_SHIELD: 5.0, SUPER_DASH: 12.0}
 
 ## Lo que gasta golpear con el escudo de energía, sin mejorarlo.
 const FORCE_BASH := 8.0
@@ -71,6 +74,8 @@ const HEAL_DRAIN := 25.0
 ## Con 0 solo se aparta.
 ## Escudo de energía: `drain`, concentración por segundo mientras está levantado; `cost`, la
 ## que gasta por cada punto de estamina que costaría parar lo mismo con un escudo de acero.
+## Súper dash: `distance` y `cost`, lo que recorre y lo que gasta cargado del todo. Un toque
+## gasta lo de COSTS.
 const RANKS := {
 	SUPER_JUMP: [{"boost": 1.0}, {"boost": 2.0}, {"boost": 3.0}],
 	ACROBATICS: [
@@ -115,6 +120,11 @@ const RANKS := {
 		{"drain": 6.0, "cost": 0.75},
 		{"drain": 4.0, "cost": 0.5},
 	],
+	SUPER_DASH: [
+		{"distance": 10.0, "cost": 40.0},
+		{"distance": 13.0, "cost": 34.0},
+		{"distance": 16.0, "cost": 28.0},
+	],
 }
 
 ## Estamina por punto de impulso que cuesta parar una bala con un escudo.
@@ -151,6 +161,8 @@ static func summary(id: StringName) -> String:
 			return "Al correr, esquivar o en bunny hop, apartas a quien toques."
 		SUPER_REFLEX:
 			return "En guardia desvías proyectiles. Con un arma pesada, balas no."
+		SUPER_DASH:
+			return "Mantén F para cargar; al soltarla sales hacia donde miras."
 		FORCE_SHIELD:
 			return "Clic derecho: un escudo que gasta concentración. F golpea con él."
 	return "F levanta objetos o rivales y el clic los lanza."
@@ -178,6 +190,8 @@ static func effect(id: StringName, rank: int) -> String:
 		SUPER_REFLEX:
 			var back := "Los devuelves  ·  balas al %d %%" % roundi(row.returns * 100.0) if row.returns > 0.0 else "Los apartas"
 			return "%s  ·  una bala de pistola cuesta %s" % [back, number(row.cost * float(Guns.GUNS[&"pistol"].impulse))]
+		SUPER_DASH:
+			return "Hasta %d m  ·  gasta de %d a %d de concentración" % [row.distance, COSTS[id], row.cost]
 		FORCE_SHIELD:
 			return "Gasta %d por segundo  ·  una bala de pistola cuesta %s" % [row.drain, number(row.cost * SHOT_STAMINA * float(Guns.GUNS[&"pistol"].impulse))]
 	return "Hasta %d m  ·  lanza +%d %%  ·  gasta −%d %%" % [row.range, roundi((row.throw - 1.0) * 100.0), roundi((1.0 - row.cost) * 100.0)]

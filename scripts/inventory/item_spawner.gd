@@ -29,9 +29,6 @@ func _ready() -> void:
 			var item: RigidBody3D = ItemPickup.create(id, pile)
 			item.position = position + basis * Vector3(index * spacing, 0.25, 0.0)
 			item.rotation.y = rotation.y + turn * index
-			# Lo alto y delgado, como el escudo, sale tumbado: de canto atravesaría el suelo.
-			var size: Vector3 = item.get_node("CollisionShape3D").shape.size
-			if size.y > size.z * 2.0:
-				item.rotation.x = -PI / 2.0
+			item.lay_flat()
 			get_parent().add_child.call_deferred(item)
 			index += 1

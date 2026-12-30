@@ -941,11 +941,12 @@ func _maneuvers() -> void:
 		await _follow("Rodada %d" % slot, func(): return player.is_rolling and w.pose.loose >= 1.0, 70)
 		await frames(30)
 		check(w.pose.gripping() and w.pose.model.visible, "Tras la rodada vuelve el agarre %d" % slot)
-		# Slide en carrera.
+		# Slide con el impulso de un bunny hop.
 		key(KEY_SHIFT, true)
 		key(KEY_W, true)
 		await frames(40)
 		key(KEY_SHIFT, false)
+		player.bhop_speed_bonus = 4.0
 		tap(KEY_C)
 		# El arma de fuego sigue empuñada para disparar; la vara acompaña a la mano.
 		var held: float = 0.0 if slot == KEY_2 else 1.0

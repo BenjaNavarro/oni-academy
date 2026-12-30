@@ -158,6 +158,25 @@ func _skid(s: float, p: float, recovery: bool, contact: Vector3) -> void:
 	hip_advance = lerpf(hip_advance, -0.08, down)
 
 
+## Frenar sobre los dos pies sin haber dado una patada: la pierna `side` va delante.
+func skid(amount: float, side: int) -> void:
+	var s := float(side)
+	var w := smoothstep(0.0, 1.0, amount)
+	weight = w
+	plant = w
+	brake = w
+	crouched = false
+	circular = false
+	extension = 0.0
+	_preparing = false
+	_ankle = Vector3(s * 0.12, ANKLE_HEIGHT, 0.46)
+	_roll = s * 0.09
+	_flex = 0.35
+	pivot = s * 1.15
+	hip_yaw = s * 0.30
+	hip_advance = -0.08
+
+
 func _contact(strike: Strike, chamber: Vector3, sweep: float, vertical: float) -> Vector3:
 	# El catálogo describe el centro del golpe. Descontar el empeine para
 	# que el pie coincida con el contacto sin estirar la pierna.

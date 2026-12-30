@@ -25,9 +25,11 @@ extends RefCounted
 
 const Audio = preload("res://scripts/player/melee/melee_audio.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
+const Ogre = preload("res://scripts/player/ogre/ogre_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 const StaffFootwork = preload("res://scripts/player/melee/staff_footwork.gd")
 const Guard = preload("res://scripts/player/melee/melee_guard.gd")
+const Shields = preload("res://scripts/player/shield_catalog.gd")
 const CharacterStats = preload("res://scripts/stats/character_stats.gd")
 const PosturePool = preload("res://scripts/stats/posture_pool.gd")
 const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
@@ -180,6 +182,13 @@ const SPIN_SPEED_ROD := 0.7
 ## la que empieza.
 const KICK_BRAKE := 22.0
 const KICK_BRAKE_FROM := 0.6
+## Golpe lanzado: lo que cede el impulso hasta que acaba el arco (m/s²), con lo que se queda
+## al dar a alguien, y desde qué parte de la recuperación se enlaza si falla.
+const CHARGE_DRAG := 5.0
+## Con lo que sale de la esquiva si el arco no ha terminado (m/s).
+const CHARGE_PACE := 6.0
+const CHARGE_STOP := 0.35
+const LINK_CHARGE_WHIFF := 0.85
 ## La patada en el aire se lanza al frente a esto como mínimo (m/s) y sostiene el salto
 ## (m/s hacia arriba), más con vuelta. Cayendo más deprisa que AIR_KICK_FALL no sostiene.
 const AIR_KICK_SPEED := 4.0
@@ -205,6 +214,8 @@ class Context extends RefCounted:
 	var spend_force: Callable
 	## (trauma: float) -> void
 	var take_damage: Callable
+	## (trauma, bajo, por alto) -> lo que deja pasar la armadura.
+	var soften: Callable
 	## (lado: int) -> void. +1 cámara sobre el hombro derecho, -1 sobre el izquierdo.
 	var set_camera_side: Callable
 	var posture_delay := 1.0
@@ -234,6 +245,8 @@ class Hit extends RefCounted:
 	var low := false
 	var overhead := false
 	var side := 1
+	## Parte de la armadura que se salta (0..1).
+	var pierce := 0.0
 
 
 ## Arma en la mano principal. Decide los valores de los golpes con arma.
@@ -245,6 +258,10 @@ var both_hands := false
 ## Mano dominante: +1 derecha, -1 izquierda. Lleva el arma principal y nunca cambia en
 ## combate; la otra lleva el escudo o la segunda arma.
 var main_side := 1
+## Es un ogro: solo da zarpazos y mazazos, no se cubre y los golpes sueltos no lo cortan.
+var brute := false
+## Mano del próximo zarpazo sin dirección.
+var _claw := 1
 ## Hombro adelantado y lado de la cámara: +1 derecho, -1 izquierdo. Q lo cambia.
 var lead_side := 1
 ## Valor suavizado de lead_side (-1..1) para la pose.
@@ -269,6 +286,8 @@ var fluid := true:
 var click_deflect := false
 var staff_step := StaffFootwork.new()
 var guard := Guard.new()
+## Cuál escudo lleva (ver shield_catalog.gd); &"" si es el de energía.
+var shield_type: StringName = &""
 ## Lleva un escudo en la mano secundaria.
 var shield := false:
 	set(value):
@@ -310,6 +329,10 @@ var _chain_kind := -1
 var _chain_idle := INF
 ## El salto en curso fue cargado: cada arma tiene su propio ataque desde ahí (Catalog.LEAPS).
 var leaping := false
+## Va lanzado: lo que se pida ahora sale con el impulso que lleva. Lo pone Player.
+var momentum := false
+## Hacia dónde va lanzado, como el movimiento del teclado, si no lo decide la marcha.
+var momentum_move := Vector2.ZERO
 ## Lo más rápido que se avanzó o se cayó durante el golpe aéreo (m/s).
 var _rush := 0.0
 var _crouched := false
@@ -337,9 +360,15 @@ var is_lunging: bool:
 ## La patada en carrera ya plantó el pie: el cuerpo frena, se pulse lo que se pulse.
 var braking: bool:
 	get:
+		if charging and strike.phase == Strike.Phase.RECOVER:
+			return true
 		return strike.is_busy() and strike.kind == Catalog.Kind.KICK and strike.cut == Catalog.Cut.THRUST \
 			and not strike.tech.aerial and (strike.phase == Strike.Phase.RECOVER
 				or (strike.phase == Strike.Phase.ACTIVE and strike.progress() >= KICK_BRAKE_FROM))
+## En un golpe lanzado: el cuerpo sigue con el impulso que traía.
+var charging: bool:
+	get:
+		return strike.is_busy() and strike.tech.charge
 ## Lanzado en una patada aérea: conserva el rumbo hasta tocar suelo.
 var flying_kick: bool:
 	get:
@@ -415,7 +444,10 @@ func press(action: StringName, move: Vector2, running: bool, kind := Catalog.Kin
 		&"attack":
 			_request(kind, move, running)
 		&"kick":
-			_request(Catalog.Kind.KICK, move, running)
+			if brute:
+				_request_slam()
+			else:
+				_request(Catalog.Kind.KICK, move, running)
 		&"offhand_strike":
 			if off_weapon != &"":
 				_request(Catalog.Kind.BATON, move, running, true)
@@ -471,7 +503,28 @@ func _swap_shoulder() -> void:
 	shoulder_changed.emit(lead_side)
 
 
+## El mazazo del ogro ocupa el lugar de la patada.
+func _request_slam() -> void:
+	if not _free or stagger_left > 0.0:
+		return
+	if not strike.is_busy():
+		_start(Catalog.Kind.MAUL, Catalog.Cut.DOWN, false, Vector2.ZERO)
+		return
+	_buffered_kind = Catalog.Kind.MAUL
+	_buffered_cut = Catalog.Cut.DOWN
+	_buffered_move = Vector2.ZERO
+	_buffered_low = false
+	_buffered_off = false
+	_buffered_air = false
+	_buffer_left = BUFFER_TIME
+
+
 func _request(kind: int, move: Vector2, running: bool, off := false) -> void:
+	if brute:
+		kind = Catalog.Kind.MAUL
+		off = false
+	if _request_charge(kind, move, off):
+		return
 	var airborne := _can_strike_in_air(kind)
 	var waiting := must_wait()
 	if waiting:
@@ -504,9 +557,23 @@ func _request(kind: int, move: Vector2, running: bool, off := false) -> void:
 	_start(kind, cut, low, move, airborne, off)
 
 
+## Lanzado, el golpe sale ya, en vez de esperar a que acabe la esquiva.
+func _request_charge(kind: int, move: Vector2, off: bool) -> bool:
+	if not (fluid and momentum) or kind in [Catalog.Kind.SHOVE, Catalog.Kind.MAUL] or strike.is_busy() or stagger_left > 0.0 or _link_wait > 0.0:
+		return false
+	var aerial := _air_allowed
+	if aerial and not _can_strike_in_air(kind):
+		return false
+	if momentum_move != Vector2.ZERO:
+		move = momentum_move
+	_guard_wait = 0.0
+	_start(kind, Catalog.directed_cut(kind, move, not aerial, _hand_side(), false, aerial), false, move, aerial, off, true)
+	return true
+
+
 ## Un golpe por salto, con lo que sea; salvo la patada, que admite una segunda.
 func _can_strike_in_air(kind: int) -> bool:
-	return not _free and _air_allowed and (not _air_used or (kind == Catalog.Kind.KICK and _air_kicks == 1))
+	return not brute and not _free and _air_allowed and (not _air_used or (kind == Catalog.Kind.KICK and _air_kicks == 1))
 
 
 ## Con escudo o con un arma en cada mano la guardia no baja al golpear.
@@ -515,7 +582,7 @@ func guards_while_striking() -> bool:
 
 
 func _can_guard() -> bool:
-	if not _free or stagger_left > 0.0:
+	if brute or not _free or stagger_left > 0.0:
 		return false
 	return not strike.is_busy() or (guards_while_striking() and strike.kind != Catalog.Kind.KICK)
 
@@ -541,7 +608,7 @@ func waive_parry() -> void:
 	_guard_wait = 0.0
 
 
-func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off := false) -> void:
+func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off := false, charge := false) -> void:
 	_buffered_kind = -1
 	var rod := kind in [Catalog.Kind.BATON, Catalog.Kind.STAFF]
 	var free_hand := off and kind == Catalog.Kind.PUNCH
@@ -550,6 +617,10 @@ func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off 
 		cut = Catalog.mirrored(cut)
 	if _combat_time <= 0.0:
 		_alternate = 0
+	if kind == Catalog.Kind.MAUL and cut != Catalog.Cut.DOWN:
+		if cut == Catalog.Cut.STRAIGHT:
+			cut = Catalog.Cut.LEFT if _claw > 0 else Catalog.Cut.RIGHT
+		_claw = Catalog.travel_sign(cut)
 	# El ataque de salto es del arma principal, aunque le tocara a la otra mano.
 	var leaper := off_weapon if off and off_weapon != &"" else weapon
 	var leaps: bool = rod and aerial and leaping and Catalog.can_leap(leaper, move) \
@@ -575,6 +646,8 @@ func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off 
 		Catalog.to_spin(tech)
 	if leaps:
 		Catalog.to_leap(tech, leaper)
+	elif charge:
+		Catalog.to_charge(tech)
 	tech["off_hand"] = off
 	tech["free_hand"] = free_hand
 	tech["fluid"] = fluid
@@ -596,6 +669,8 @@ func _start(kind: int, cut: int, low: bool, move: Vector2, aerial := false, off 
 	# El brazo del escudo es el contrario: solo él golpea con el escudo y no da puñetazos.
 	if kind == Catalog.Kind.BASH:
 		side = -main_side
+		tech["knockback"] *= Shields.value(shield_type, "bash")
+		tech["topple"] *= Shields.value(shield_type, "bash")
 	elif shield and not (ethereal and not guard.active) and kind == Catalog.Kind.PUNCH:
 		side = main_side
 	if free_hand:
@@ -640,7 +715,7 @@ func tick(delta: float) -> void:
 	_chain_idle = 0.0 if strike.is_busy() else _chain_idle + delta
 	if not _free and strike.is_busy() and not (_air_allowed and _survives_takeoff()):
 		cancel_strike()
-	if strike.is_busy() and strike.tech.aerial and not _ctx.body.is_on_floor():
+	if strike.is_busy() and ((strike.tech.aerial and not _ctx.body.is_on_floor()) or (charging and strike.phase != Strike.Phase.RECOVER)):
 		var speed := _ctx.body.velocity
 		_rush = maxf(_rush, maxf(-speed.y, speed.dot(_forward())))
 	if not _free:
@@ -704,6 +779,12 @@ func _drive_air_kick(spin: bool, move: Vector2) -> void:
 	body.velocity = flat + Vector3.UP * rise
 
 
+## Velocidad del golpe lanzado: conserva el impulso hasta acabar el arco y luego frena.
+func charge_motion(velocity: Vector3, delta: float) -> Vector3:
+	var flat := Vector2(velocity.x, velocity.z).move_toward(Vector2.ZERO, CHARGE_DRAG * delta)
+	return Vector3(flat.x, velocity.y, flat.y)
+
+
 ## Velocidad mientras la patada en carrera frena.
 func brake_motion(velocity: Vector3, delta: float) -> Vector3:
 	var flat := Vector2(velocity.x, velocity.z).move_toward(Vector2.ZERO, KICK_BRAKE * delta)
@@ -743,7 +824,7 @@ func leap_motion(velocity: Vector3, delta: float) -> Vector3:
 ## Los puños y las armas siguen su arco aunque se despegue a mitad; la patada pierde el
 ## apoyo y una embestida, el suelo.
 func _survives_takeoff() -> bool:
-	return strike.tech.aerial or (fluid and strike.kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON, Catalog.Kind.STAFF]
+	return strike.tech.aerial or strike.tech.charge or (fluid and strike.kind in [Catalog.Kind.PUNCH, Catalog.Kind.BATON, Catalog.Kind.STAFF]
 		and float(strike.tech.lunge_speed) <= 0.0)
 
 
@@ -757,7 +838,7 @@ func _link_from() -> float:
 		# Un bloqueo quita la iniciativa, no corta el intercambio.
 		return LINK_WHIFF if fluid else INF
 	# El contacto adelanta la siguiente oportunidad, sin contar golpes.
-	var from := LINK_WHIFF
+	var from := LINK_CHARGE_WHIFF if charging else LINK_WHIFF
 	if not strike.hit_targets.is_empty():
 		from = LINK_PUNCH if fluid and strike.kind == Catalog.Kind.PUNCH else LINK_CONTACT
 	# Con un arma en cada mano, la otra no espera a que la primera termine.
@@ -810,7 +891,7 @@ func _guard_from() -> float:
 
 func _tick_stance(delta: float) -> void:
 	lead_blend = move_toward(lead_blend, float(lead_side), delta * 6.0)
-	var ready := guard.active or strike.is_busy() or (_free and (stagger_left > 0.0 or _combat_time > 0.0))
+	var ready := not brute and (guard.active or strike.is_busy() or (_free and (stagger_left > 0.0 or _combat_time > 0.0)))
 	readiness = move_toward(readiness, 1.0 if ready else 0.0, delta * 5.0)
 
 
@@ -832,6 +913,8 @@ func _tick_strike(delta: float) -> void:
 		_sweep(strike.active_sweep())
 	elif was_active and strike.phase == Strike.Phase.RECOVER:
 		_sweep(1.0)
+		if strike.tech.get("quake", false):
+			_quake()
 	if strike.planted_at >= 0.0 and not strike.blocked and _ctx.body.is_on_floor() and _slammed != strike.sequence:
 		# La punta no llegó a rozar el suelo, pero el cuerpo sí ha caído con ella.
 		var grip := _grip_at(1.0)
@@ -1067,7 +1150,7 @@ func _contact(progress: float) -> void:
 		if target == null or target in strike.hit_targets:
 			continue
 		var fighter := target.has_method(&"receive_melee_hit")
-		if fighter and strike.landed and not strike.tech.spin:
+		if fighter and strike.landed and not (strike.tech.spin or strike.tech.get("cleave", false)):
 			continue
 		if rod and is_hard_surface(target) and not (strike.tech.flip and fighter):
 			continue
@@ -1224,6 +1307,27 @@ func _slam(point: Vector3) -> void:
 	slammed.emit(point, force)
 
 
+## El mazazo sacude el suelo: aparta y desequilibra a quien lo pisa cerca, aunque se cubra.
+func _quake() -> void:
+	var body := _ctx.body
+	var unit := body.global_basis.y.length()
+	var fists := Catalog.limb_path(strike.tech, strike.side, 1.0)
+	var point := body.to_global(Vector3(fists.x, 0.0, -fists.z))
+	_slam(point)
+	for other: CharacterBody3D in body.get_tree().get_nodes_in_group(&"characters"):
+		if other == body or other in strike.hit_targets or not other.is_on_floor() or not other._can_lose_balance():
+			continue
+		var gap := other.global_position - point
+		if absf(gap.y) > 0.6 * unit or gap.slide(Vector3.UP).length() > Ogre.QUAKE_RADIUS * unit:
+			continue
+		if not _has_clear_line(body.get_world_3d().direct_space_state, other, unit, body.global_position.y + unit):
+			continue
+		var away := (other.global_position - body.global_position).slide(Vector3.UP).normalized()
+		if away.is_zero_approx():
+			away = _forward()
+		other.receive_shove(away * Ogre.QUAKE_PUSH, Ogre.QUAKE_BALANCE)
+
+
 ## Una pared entre el pecho y el objetivo impide el golpe.
 func _has_clear_line(space: PhysicsDirectSpaceState3D, target: Node3D, unit: float, height: float) -> bool:
 	var from := _ctx.body.global_position + Vector3.UP * (1.2 * unit)
@@ -1246,15 +1350,18 @@ func _make_hit(direction: Vector3, edge := 1.0) -> Hit:
 	hit.overhead = strike.tech.overhead
 	hit.side = strike.side
 	var bonus := RIPOSTE_DAMAGE if strike.riposte else 1.0
-	if strike.tech.aerial:
-		bonus *= Catalog.rush_factor(_rush, float(strike.tech.get("rush", Catalog.RUSH_BONUS)))
+	var rushing := 1.0
+	if strike.tech.aerial or strike.tech.charge:
+		rushing = Catalog.rush_factor(_rush, float(strike.tech.get("rush", Catalog.RUSH_BONUS)))
+		bonus *= rushing
 	var push := lerpf(edge, 1.0, Catalog.SHAFT_PUSH)
 	hit.trauma = float(strike.tech["trauma"]) * bonus * edge
 	hit.posture = float(strike.tech["posture"]) * bonus * push
 	hit.topple = float(strike.tech["topple"]) * bonus * push
-	hit.knockback = float(strike.tech["knockback"]) * push
+	hit.knockback = float(strike.tech["knockback"]) * push * (rushing if strike.tech.charge else 1.0)
 	hit.trample = float(strike.tech["trample"])
 	hit.hitstun = float(strike.tech["hitstun"]) * push
+	hit.pierce = float(strike.tech.get("pierce", 0.0))
 	return hit
 
 
@@ -1294,7 +1401,7 @@ func receive(hit: Hit) -> int:
 				result = _block_with_shield(hit)
 			elif _ctx.spend_stamina.call(hit.posture * _block_stamina() * _block_cost(), &"melee_block"):
 				_ctx.take_damage.call(hit.trauma * BLOCK_TRAUMA)
-				_lose_posture(hit.posture * _block_posture() * _block_cost())
+				_lose_posture(hit.posture * _block_posture() * _block_cost() * _ctx.stats.guard_loss_factor())
 				react(hit.direction, 0.28, hit.side)
 				(hit.source as RefCounted).call(&"on_blocked")
 			else:
@@ -1343,12 +1450,12 @@ func trample(direction: Vector3, knockback: float, topple: float, through: float
 ## El escudo absorbe todo el daño: cuesta estamina y algo de postura, empuja un poco
 ## hacia atrás y devuelve el arma del atacante.
 func _block_with_shield(hit: Hit) -> int:
-	if not _spend_shield(hit.posture * SHIELD_BLOCK_STAMINA):
+	if not _spend_shield(hit.posture * SHIELD_BLOCK_STAMINA * Shields.value(shield_type, "blow")):
 		guard.break_guard()
 		_take_hit(hit)
 		return Guard.Result.HIT
 	var heavy := hit.kind in [Catalog.Kind.KICK, Catalog.Kind.STAFF, Catalog.Kind.SHOVE]
-	_lose_posture(hit.posture * (SHIELD_HEAVY_POSTURE if heavy else SHIELD_BLOCK_POSTURE))
+	_lose_posture(hit.posture * (SHIELD_HEAVY_POSTURE if heavy else SHIELD_BLOCK_POSTURE) * _ctx.stats.guard_loss_factor())
 	_shield_jolt(hit.direction, 0.14, hit.side)
 	_ctx.body.velocity += hit.direction * hit.knockback * SHIELD_PUSHBACK
 	(hit.source as RefCounted).call(&"on_blocked", SHIELD_RECOIL)
@@ -1365,11 +1472,11 @@ func _spend_shield(cost: float) -> bool:
 func stop_shot(direction: Vector3, impulse: float) -> bool:
 	if not shield or not guard.active:
 		return true
-	if not _spend_shield(impulse * SHIELD_SHOT_STAMINA):
+	if not _spend_shield(impulse * SHIELD_SHOT_STAMINA * Shields.value(shield_type, "shot")):
 		guard.break_guard()
 		return false
 	_shield_jolt(direction, 0.1, -main_side)
-	_lose_posture(impulse * SHIELD_SHOT_POSTURE)
+	_lose_posture(impulse * SHIELD_SHOT_POSTURE * Shields.value(shield_type, "shot"))
 	return true
 
 
@@ -1394,13 +1501,17 @@ func back_shot(direction: Vector3) -> float:
 func _take_hit(hit: Hit, back := 1.0) -> void:
 	_break_chain()
 	guard.click_left = 0.0
-	_ctx.take_damage.call(hit.trauma * back * (EXPOSED_DAMAGE if exposed else 1.0))
+	var trauma := hit.trauma * back * (EXPOSED_DAMAGE if exposed else 1.0)
+	_ctx.take_damage.call(_ctx.soften.call(trauma, hit.low, hit.overhead, hit.pierce) if _ctx.soften.is_valid() else trauma)
 	# Antes que la postura: el golpe que la rompe todavía no cuenta como remate.
 	_ctx.lose_balance.call(hit.topple * back)
 	_lose_posture(hit.posture * back)
-	if strike.is_busy():
+	var steady := brute and not _ctx.posture.is_broken and hit.posture * back < Ogre.FLINCH_POSTURE
+	if strike.is_busy() and not steady:
 		cancel_strike()
-	var stun := hit.hitstun * lerpf(1.0, back, BACK_STUN)
+	var stun := hit.hitstun * lerpf(1.0, back, BACK_STUN) * (Ogre.POISE if brute else 1.0)
+	if steady:
+		stun = 0.0
 	if stun > stagger_left:
 		stagger_left = stun
 		staggered.emit()
@@ -1409,7 +1520,7 @@ func _take_hit(hit: Hit, back := 1.0) -> void:
 	if fluid:
 		_flinch(hit, force)
 	shove = Vector3.ZERO
-	_ctx.body.velocity += hit.direction * hit.knockback
+	_ctx.body.velocity += hit.direction * hit.knockback * (Ogre.POISE if brute else 1.0)
 
 
 ## Inclinación local por impacto. También la usan los disparos.
@@ -1447,7 +1558,7 @@ func on_parried(stagger := PARRY_STAGGER, posture_loss := PARRY_POSTURE_LOSS) ->
 	_break_chain()
 	cancel_strike()
 	guard.click_left = 0.0
-	stagger_left = stagger
+	stagger_left = stagger * (Ogre.PARRY_STAGGER if brute else 1.0)
 	_lose_posture(posture_loss, PARRY_POSTURE_DELAY if fluid else 0.0)
 	parried.emit()
 	staggered.emit()
@@ -1455,5 +1566,8 @@ func on_parried(stagger := PARRY_STAGGER, posture_loss := PARRY_POSTURE_LOSS) ->
 
 ## El atacante fue bloqueado: rebota y tarda más en recuperarse.
 func on_blocked(recoil := BLOCK_RECOIL) -> void:
+	# La mole no rebota: el mazazo llega al suelo igual.
+	if brute:
+		return
 	strike.blocked = true
 	strike.add_recovery(recoil if fluid else maxf(recoil, 0.12))

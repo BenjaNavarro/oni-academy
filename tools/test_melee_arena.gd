@@ -328,16 +328,24 @@ func _defeats() -> void:
 	bot.inventory.add(&"knife")
 	bot.inventory.add(&"shield")
 	bot.equip(&"katana")
+	bot.body_armor.wear(&"helm", 30.0)
 	await frames(5)
 	bot.take_damage(500.0)
 	await frames(5)
 	var dropped := get_nodes_in_group(Pickup.GROUP).filter(func(p: Pickup) -> bool: return p.dropped_ammo >= 0)
-	check(dropped.size() == 1 and dropped[0].item == "katana", "Suelta el arma que llevaba en la mano")
-	if dropped.size() == 1:
-		player.global_position = dropped[0].global_position
-		await frames(4)
-		check(player.inventory.has(&"katana"), "Y otro puede recogerla")
-		check(not is_instance_valid(dropped[0]), "La soltada no vuelve a aparecer")
+	var spoils := dropped.map(func(p: Pickup) -> String: return p.item)
+	spoils.sort()
+	check(spoils == ["helm", "katana", "knife", "shield"], "Suelta todo lo que llevaba (%s)" % [spoils])
+	check(bot.inventory.items().is_empty() and bot.body_armor.total() == 0.0, "Y no se queda con nada")
+	check(dropped.all(func(p: Pickup) -> bool: return absf(p.global_position.y) < 0.05 and p.global_position.distance_to(bot.global_position) < 2.0), "Queda en el suelo, alrededor")
+	for i in dropped.size():
+		# De camino a una puede recoger otra.
+		if is_instance_valid(dropped[i]):
+			player.global_position = dropped[i].global_position
+			await frames(4)
+	check(player.inventory.has(&"katana") and player.inventory.has(&"knife") and player.inventory.has(&"shield"), "Y otro puede recogerlo")
+	check(is_equal_approx(player.body_armor.total(), 30.0), "La armadura conserva los puntos que le quedaban")
+	check(not dropped.any(func(p: Variant) -> bool: return is_instance_valid(p)), "Lo soltado no vuelve a aparecer")
 	check(await until(func() -> bool: return bot.vitality.is_conscious(), arena.bot_respawn_delay + 1.0), "Reaparece")
 	await frames(3)
 	check(bot.inventory.items().is_empty() and bot._weapons.equipped == &"unarmed" and not bot.has_shield(), "A puños otra vez")

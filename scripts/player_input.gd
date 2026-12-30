@@ -8,6 +8,8 @@ const ACTIONS: Array[StringName] = [
 	&"bow", &"block-aim", &"kick", &"reload-grab",
 	&"unarmed", &"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer",
 	&"shotgun", &"smg", &"launcher", &"rail",
+	&"carbine", &"lever", &"quarterstaff", &"crossbow", &"longbow",
+	&"longsword", &"luma", &"cleaver", &"vibro",
 	&"function", &"offhand_next", &"mainhand_next",
 ]
 

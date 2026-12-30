@@ -2,7 +2,7 @@ extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/test_abilities.gd
 ## Habilidades: la rueda y F, relámpago, truco mental, invisibilidad, empuje y telequinesis. Con
 ## el nombre de una sección (caidas, movimiento, teclas, cura, aura, rayo, truco, invisible, bots, empuje, esquivas,
-## telequinesis, reflejo, barrera) solo se ejecuta esa: godot ... --script tools/test_abilities.gd -- empuje
+## telequinesis, reflejo, barrera, dash) solo se ejecuta esa: godot ... --script tools/test_abilities.gd -- empuje
 
 const PlayerScene = preload("res://scenes/player.tscn")
 const Melee = preload("res://scenes/bot_arena.tscn")
@@ -37,7 +37,7 @@ func _initialize() -> void:
 func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
 	var sections := {"caidas": _super_jump_landings, "movimiento": _movement, "teclas": _keys, "cura": _heal, "aura": _hand_aura, "rayo": _lightning, "truco": _mind_trick, "invisible": _invisibility,
-		"bots": _against_bots, "empuje": _shove, "esquivas": _dashes, "telequinesis": _telekinesis, "reflejo": _reflex, "barrera": _force_shield}
+		"bots": _against_bots, "empuje": _shove, "esquivas": _dashes, "telequinesis": _telekinesis, "reflejo": _reflex, "barrera": _force_shield, "dash": _super_dash}
 	var chosen := OS.get_cmdline_user_args()
 	for section in sections:
 		if chosen.is_empty() or section in chosen:
@@ -1047,8 +1047,8 @@ func _invisibility() -> void:
 	var looks := {}
 	for mesh: MeshInstance3D in meshes:
 		looks[mesh] = [mesh.material_override, mesh.cast_shadow]
-	var plate: Node3D = arena._plates[player]
-	check(plate.visible, "Lleva la placa del blindaje")
+	var plates: Array = player.find_children("Armor_*", "", false, false)
+	check(plates.size() > 0, "Lleva puesto el blindaje")
 	player.abilities.set_rank(Catalog.INVISIBILITY, 3)
 	await cast(Catalog.INVISIBILITY)
 	await frames(5)
@@ -1056,7 +1056,6 @@ func _invisibility() -> void:
 	for mesh: MeshInstance3D in player.find_children("*", "MeshInstance3D", true, false):
 		if mesh.is_visible_in_tree() and mesh.material_override == null:
 			check(false, "Se ve entera: %s" % mesh.get_path())
-	check(not plate.visible, "La placa del blindaje no se ve")
 	player.movement_input.tap(&"unarmed")
 	await frames(40)
 	check(player.abilities.invisible and player._weapons.equipped == &"unarmed", "Guardar el arma no la quita")
@@ -2018,3 +2017,94 @@ func _force_shield() -> void:
 		var back: Vector3 = player.global_position + Vector3(0, 1.2, 0.3)
 		check(player.receive_shot(Vector3.FORWARD, back, 18.0, 3.0) != null and player.concentration == left, "El de la espalda, gratis")
 	player.movement_input.set_held(&"block-aim", false)
+
+
+# =============================================================================
+# SÚPER DASH
+# =============================================================================
+
+## Mantiene F `held` pasos y la suelta. Devuelve lo que recorrió hasta acabar el impulso.
+func super_dash(held: int) -> float:
+	var from: Vector3 = player.global_position
+	player.movement_input.set_held(&"function", true)
+	await frames(held)
+	player.movement_input.set_held(&"function", false)
+	await frames(2)
+	await until(func() -> bool: return not player.abilities.dash.active, 2.0)
+	return (player.global_position - from).length()
+
+
+func _super_dash() -> void:
+	for rank in [1, 2, 3]:
+		await open_floor()
+		learn(Catalog.SUPER_DASH, rank)
+		var row := Catalog.values(Catalog.SUPER_DASH, rank)
+		player.concentration = player.max_concentration
+		near(await super_dash(60), row.distance, 0.8, "Alcance cargado al nivel %d" % rank)
+		near(player.max_concentration - player.concentration, row.cost, 0.6, "Y lo que gasta")
+		check(player.global_position.z < -5.0 and absf(player.global_position.x) < 0.2, "Hacia donde mira")
+		check(await until(func() -> bool: return player.get_horizontal_speed() < 0.5, 0.7), "Y frena enseguida")
+	# Un toque es corto y barato.
+	await open_floor()
+	learn(Catalog.SUPER_DASH, 1)
+	near(await super_dash(1), 3.6, 0.9, "Un toque")
+	check(player.max_concentration - player.concentration < 14.0, "Y gasta poco")
+	# Sin concentración para la carga entera, se queda en lo que alcance.
+	await open_floor()
+	learn(Catalog.SUPER_DASH, 1)
+	player.concentration = 20.0
+	player._concentration_pool.recovery_left = 9.0
+	var short: float = await super_dash(60)
+	check(short > 3.0 and short < 7.0 and player.concentration < 3.0, "La carga se para donde llega la concentración: %.1f" % short)
+	refusals.clear()
+	player.concentration = 5.0
+	player._concentration_pool.recovery_left = 9.0
+	await cast_poor()
+	check(Refusal.CONCENTRATION in refusals, "Sin el mínimo no sale")
+	# Cargando no gasta, y un golpe la corta.
+	await open_floor()
+	learn(Catalog.SUPER_DASH, 1)
+	player.movement_input.set_held(&"function", true)
+	await frames(20)
+	check(player.abilities.dash.charging and player.concentration == player.max_concentration, "Cargar no gasta")
+	player._off_hand.choose(OffHand.FREE)
+	await frames(2)
+	player.movement_input.set_held(&"function", false)
+	await frames(4)
+	check(not player.abilities.dash.active and player.concentration == player.max_concentration, "Cambiar de mano la anula")
+	# Hacia arriba despega, y en el aire también sale.
+	await open_floor()
+	learn(Catalog.SUPER_DASH, 1)
+	player.camera_mount.rotation.x = 0.6
+	await frames(4)
+	await super_dash(60)
+	check(player.global_position.y > 2.5, "Mirando arriba, sube: %.1f m" % player.global_position.y)
+	player.concentration = player.max_concentration
+	player.camera_mount.rotation.x = 0.0
+	var height: float = player.global_position.y
+	await super_dash(12)
+	check(player.global_position.y > height - 1.2, "Otra vez en el aire, sin caer mientras dura")
+	# Contra un muro se estrella.
+	await open_floor()
+	box(Vector3(0, 2, -6), Vector3(8, 4, 0.5))
+	learn(Catalog.SUPER_DASH, 1)
+	await super_dash(60)
+	check(await until(func() -> bool: return player.is_knocked_down, 0.6), "Contra un muro acaba en el suelo")
+	check(player.vitality.available() < player.vitality.max_vitality, "Y duele")
+	# De refilón no.
+	await open_floor()
+	box(Vector3(1.2, 2, -6), Vector3(1.0, 4, 14)).rotation.y = 0.12
+	learn(Catalog.SUPER_DASH, 1)
+	await super_dash(60)
+	await frames(20)
+	check(not player.is_knocked_down and player.global_position.z < -7.0, "Rozando la pared sigue")
+	# Arrolla a quien pille.
+	await open_floor()
+	var other := spawn(Vector3(0.1, 0, -4), PI)
+	await frames(6)
+	learn(Catalog.SUPER_DASH, 1)
+	var balance: float = other.balance.ratio()
+	await super_dash(60)
+	check(other in pushed and player.global_position.z < -7.0, "Pasa por donde estaba")
+	check(other.is_stumbling or other.is_knocked_down or other.balance.ratio() < balance - 0.2, "Y lo aparta")
+	check(not player.is_knocked_down, "Sin caerse él")

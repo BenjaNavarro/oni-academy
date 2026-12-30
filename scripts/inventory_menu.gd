@@ -2,10 +2,11 @@ extends Control
 ## Menú de inventario del mapa de pruebas, al estilo de los shooters de supervivencia.
 ## Tab lo abre: el personaje se agacha y deja la mochila abierta en el suelo.
 ## Tres columnas: CERCA (objetos sueltos al alcance), MOCHILA (suministros y carga)
-## y EQUIPO (mochila y armas). Clic recoge o equipa, clic derecho suelta, y los
+## y EQUIPO (mochila, armas y la armadura puesta). Clic recoge o equipa, clic derecho suelta, y los
 ## objetos se pueden arrastrar entre columnas. Tab o Esc lo cierran.
 
 const Catalog = preload("res://scripts/inventory/item_catalog.gd")
+const Armor = preload("res://scripts/player/armor/armor_catalog.gd")
 const INK := Color("102136")
 const ROW := Color("1b3150")
 const ROW_HOVER := Color("26456e")
@@ -21,12 +22,15 @@ const LOAD_COLORS := {
 const NEARBY_REFRESH := 0.25
 const WEAPON_KEYS := {&"pistol": "1", &"rifle": "2", &"baton": "3", &"staff": "4",
 	&"knife": "5", &"katana": "6", &"hammer": "7",
-	&"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8"}
+	&"shotgun": "5", &"smg": "6", &"launcher": "7", &"rail": "8",
+	&"carbine": "2", &"lever": "2", &"quarterstaff": "4", &"crossbow": "8", &"longbow": "8",
+	&"longsword": "4", &"luma": "3", &"cleaver": "5", &"vibro": "6"}
 ## Sin hueco fijo: aparecen en EQUIPO solo cuando se llevan.
 const EXTRA_WEAPONS: Array[StringName] = [&"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail",
-	&"redeemer", &"minigun"]
+	&"redeemer", &"minigun", &"carbine", &"lever", &"crossbow", &"longbow", &"quarterstaff",
+	&"longsword", &"luma", &"cleaver", &"vibro"]
 ## Lo que se elige aquí para la mano secundaria.
-const OFF_HAND: Array[StringName] = [&"shield", &"rope"]
+const OFF_HAND: Array[StringName] = [&"shield", &"riot_shield", &"rope"]
 
 enum Zone { NEARBY, PACK, GEAR }
 
@@ -47,6 +51,7 @@ func _ready() -> void:
 	visible = false
 	_build()
 	player.inventory.changed.connect(_rebuild, CONNECT_DEFERRED)
+	player.body_armor.changed.connect(_rebuild, CONNECT_DEFERRED)
 	player.inventory_toggled.connect(_on_player_toggled)
 
 
@@ -107,9 +112,12 @@ func take(item: Node) -> int:
 	return added
 
 
-## Suelta un objeto del inventario; las pilas se sueltan enteras.
+## Suelta un objeto del inventario, con la pila entera, o se quita una pieza de armadura.
 func drop(id: StringName) -> void:
-	player.drop_item(id, player.inventory.count(id))
+	if player.body_armor.wears(id):
+		player.take_off_armor(Armor.slot_of(id))
+	else:
+		player.drop_item(id, player.inventory.count(id))
 	_rebuild.call_deferred()
 
 
@@ -254,7 +262,9 @@ func _rebuild() -> void:
 	for item in nearby:
 		var full: bool = inventory.count(item.item_id) >= Catalog.stack_limit(item.item_id)
 		var tag := "lleno" if full else ""
-		if not full and player.must_hold(item.item_id):
+		if Armor.has(item.item_id):
+			tag = "cambiar" if player.body_armor.piece(Armor.slot_of(item.item_id)) else "ponérsela"
+		elif not full and player.must_hold(item.item_id):
 			tag = "a las manos"
 		_row(Zone.NEARBY, item.item_id, item.count, item, tag)
 	if nearby.is_empty():
@@ -262,7 +272,7 @@ func _rebuild() -> void:
 
 	var supplies := 0
 	for id in inventory.items():
-		if not Catalog.is_equipment(id) and id not in EXTRA_WEAPONS and id != &"rope":
+		if not Catalog.is_equipment(id) and id not in EXTRA_WEAPONS and id not in OFF_HAND:
 			_row(Zone.PACK, id, inventory.count(id))
 			supplies += 1
 	if supplies == 0:
@@ -272,15 +282,21 @@ func _rebuild() -> void:
 	for slot in Catalog.EQUIPMENT:
 		var id: StringName = slot[0]
 		if inventory.has(id):
-			var tag: String = "elegida" if id == chosen or (id == &"shield" and player.has_shield()) else WEAPON_KEYS.get(id, "")
+			var tag: String = "elegida" if id == chosen or id == player._off_hand.item else WEAPON_KEYS.get(id, "")
 			_row(Zone.GEAR, id, inventory.count(id), null, tag, slot[1])
 		else:
 			_empty(Zone.GEAR, "%s · vacío" % slot[1])
 	for id in EXTRA_WEAPONS:
 		if inventory.has(id):
-			_row(Zone.GEAR, id, 1, null, "elegida" if id == chosen else WEAPON_KEYS.get(id, ""), "Arma extra")
-	if inventory.has(&"rope"):
-		_row(Zone.GEAR, &"rope", 1, null, "elegida" if player.has_rope() else "", "Mano secundaria")
+			_row(Zone.GEAR, id, inventory.count(id), null, "elegida" if id == chosen else WEAPON_KEYS.get(id, ""), "Arma extra")
+	for id in OFF_HAND:
+		if inventory.has(id) and not Catalog.is_equipment(id):
+			_row(Zone.GEAR, id, 1, null, "elegida" if id == player._off_hand.item else "", "Mano secundaria")
+	for piece: Dictionary in player.body_armor.pieces():
+		_row(Zone.GEAR, piece.id, 1, null, "%d / %d" % [ceili(piece.points), roundi(Armor.PIECES[piece.id].armor)],
+			"Armadura · %s" % Armor.SLOT_NAMES[Armor.slot_of(piece.id)].to_lower())
+	if player.body_armor.pieces().is_empty():
+		_empty(Zone.GEAR, "Armadura · nada puesto")
 
 
 func _row(zone: Zone, id: StringName, amount: int, item: Node = null, tag := "", caption := "") -> void:

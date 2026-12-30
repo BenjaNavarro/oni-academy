@@ -15,6 +15,9 @@ func _run() -> void:
 	await _takedown()
 	await _heavy_in_hands()
 	await _new_weapons()
+	await _minigun_at_hip()
+	await _heavy_with_key()
+	await _breech_reload()
 	stage.free()
 	await process_frame
 	print("Sigilo y peso. Comprobaciones: ", checks, ". Fallos: ", failures)
@@ -297,6 +300,140 @@ func _heavy_in_hands() -> void:
 
 
 # --- armas nuevas ------------------------------------------------------------
+
+## La minigun cuelga de las dos manos por debajo de la cintura y su peso frena, también
+## con mochila.
+func _minigun_at_hip() -> void:
+	_floor()
+	var p = _fighter(Vector3.ZERO)
+	await frames(8)
+	await _give(p, {&"rifle": 1}, &"rifle")
+	p.movement_input.move = Vector2(0, -1)
+	_press(p, &"sprint")
+	await frames(90)
+	var fast: float = p.get_horizontal_speed()
+	var chest: float = p._weapons.pose.model.position.y
+	await _give(p, {&"minigun": 1, &"backpack": 1}, &"minigun")
+	await frames(90)
+	check(p.is_overloaded() and p.load_ratio() > 1.0, "La mochila no alivia la minigun en las manos (%.2f)" % p.load_ratio())
+	check(p.get_horizontal_speed() < fast * 0.5, "Con ella no se corre: %.1f frente a %.1f m/s" % [p.get_horizontal_speed(), fast])
+	p.movement_input.move = Vector2.ZERO
+	await _release(p, &"sprint")
+	await frames(40)
+	var pose = p._weapons.pose
+	var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+	var seen := {}
+	rig.skeleton_updated.connect(func() -> void:
+		seen.waist = p.to_local(rig.to_global(rig.get_bone_global_pose(rig.find_bone("mixamorig_Spine")).origin)).y
+		for main in [true, false]:
+			var hand := rig.find_bone("mixamorig_RightHand" if main else "mixamorig_LeftHand")
+			seen[main] = rig.to_global(rig.get_bone_global_pose(hand).origin).distance_to(pose.model.to_global(pose._wrist(main))))
+	for aiming in [false, true]:
+		if aiming:
+			_press(p, &"block-aim")
+		await frames(30)
+		check(pose.model.position.y < seen.waist and pose.model.position.y < chest - 0.25, "La minigun va por debajo de la cintura (%.2f de %.2f, apuntando: %s)" % [pose.model.position.y, seen.waist, aiming])
+		check(seen[true] < 0.02 and seen[false] < 0.02, "Las dos manos llegan a sus asas (%.3f, %.3f)" % [seen[true], seen[false]])
+	await _release(p, &"block-aim")
+	# Guardada a la espalda, la mochila sí ayuda.
+	await _give(p, {&"minigun": 1, &"backpack": 1})
+	check(p.load_ratio() < 1.0, "En la espalda, la mochila reparte el peso (%.2f)" % p.load_ratio())
+
+
+## Con la tecla, no llamando a `pick_up`: el límite de peso para cargar cosas en brazos
+## no vale para lo que se guarda o se empuña.
+func _heavy_with_key() -> void:
+	for in_hands in [true, false]:
+		for id: StringName in [&"minigun", &"redeemer"]:
+			_floor()
+			var p = _fighter(Vector3.ZERO)
+			p.heavy_in_hands_only = in_hands
+			await frames(8)
+			await _give(p, {})
+			_drop_item(id)
+			await frames(40)
+			await _click(p, &"function")
+			await frames(60)
+			check(p.inventory.has(id) and _on_floor(id) == 0, "F recoge %s (solo en las manos: %s)" % [id, in_hands])
+			check(not in_hands or p._weapons.equipped == id, "Y queda empuñada (%s)" % p._weapons.equipped)
+	# Otra igual no cabe, y tampoco se levanta en brazos: ahí el límite sigue.
+	_floor()
+	var p = _fighter(Vector3.ZERO)
+	await frames(8)
+	await _give(p, {&"minigun": 1})
+	_drop_item(&"minigun")
+	await frames(40)
+	await _click(p, &"function")
+	await frames(60)
+	check(p._carry.held == null and _on_floor(&"minigun") == 1, "Una segunda minigun se queda en el suelo")
+
+
+## El redentor se carga por detrás: la boca trasera arriba, y la otra mano mete el misil.
+func _breech_reload() -> void:
+	for side: int in [1, -1]:
+		_floor()
+		var p = _fighter(Vector3.ZERO)
+		p._melee.main_side = side
+		await frames(8)
+		await _give(p, {&"redeemer": 1}, &"redeemer")
+		var w = p._weapons
+		var pose = w.pose
+		check(pose.side == side, "Empuña con la mano dominante")
+		w.ammo[&"redeemer"] = 0
+		var rig: Skeleton3D = p.get_node("visuals/mixamo_base/Armature/Skeleton3D")
+		var seen := {"gap": 0.0, "main": 0.0, "jump": 0.0}
+		rig.skeleton_updated.connect(func() -> void:
+			var hands := {}
+			for s: int in [1, -1]:
+				var bone := rig.find_bone("mixamorig_RightHand" if s > 0 else "mixamorig_LeftHand")
+				hands[s] = rig.to_global(rig.get_bone_global_pose(bone).origin)
+			var free: Vector3 = p.to_local(hands[-pose.side])
+			if seen.has("last"):
+				seen.jump = maxf(seen.jump, free.distance_to(seen.last))
+			seen.last = free
+			seen.main = maxf(seen.main, hands[pose.side].distance_to(pose.model.to_global(pose._wrist(true))))
+			if pose.model.missile.visible:
+				var goal: Vector3 = p.to_global(pose._breech_wrist(pose.reload_progress).origin)
+				seen.gap = maxf(seen.gap, hands[-pose.side].distance_to(goal)))
+		await _click(p, &"reload-grab")
+		var shown := []
+		var upright := false
+		var entered := [INF, -INF]
+		while w.reload_left > 0.0:
+			await frames(1)
+			var missile: Node3D = pose.model.missile
+			shown.append(missile.visible)
+			if missile.visible:
+				var rear: Vector3 = pose.model.to_global(pose.model.BREECH)
+				upright = upright or rear.y > pose.model.to_global(pose.model.muzzle).y + 0.6
+				entered = [minf(entered[0], missile.position.z), maxf(entered[1], missile.position.z)]
+		var label := "a la derecha" if side > 0 else "a la izquierda"
+		check(shown.has(true) and not shown[0] and not shown[-1], "El misil solo se ve mientras lo cargan (%s)" % label)
+		check(upright, "El tubo se vuelve con la boca trasera arriba (%s)" % label)
+		check(entered[1] > 0.45 and entered[0] < 0.08, "El misil entra por detrás hasta el fondo: %.2f a %.2f (%s)" % [entered[1], entered[0], label])
+		check(seen.gap < 0.03 and seen.main < 0.03, "Las manos siguen al misil y al asa (%.3f, %.3f, %s)" % [seen.gap, seen.main, label])
+		check(seen.jump < 0.12, "La mano que carga no da saltos (%.3f por cuadro, %s)" % [seen.jump, label])
+		check(w.ammo[&"redeemer"] == 1, "Al terminar hay un cohete dentro")
+	# Cortada a medias, el misil desaparece y el tubo vuelve sin cargar.
+	_floor()
+	var p = _fighter(Vector3.ZERO)
+	await frames(8)
+	await _give(p, {&"redeemer": 1}, &"redeemer")
+	p._weapons.ammo[&"redeemer"] = 0
+	await _click(p, &"reload-grab")
+	await frames(110)
+	check(p._weapons.pose.model.missile.visible, "A media recarga lleva el misil")
+	p._weapons.cancel()
+	await frames(30)
+	var pose = p._weapons.pose
+	check(not pose.model.missile.visible and pose._breech == 0.0 and pose._breech_hand == 0.0 and p._weapons.ammo[&"redeemer"] == 0, "Cortar la recarga devuelve el tubo al hombro sin cargarlo")
+	# El lanzagranadas se recarga como siempre.
+	await _give(p, {&"launcher": 1}, &"launcher")
+	p._weapons.ammo[&"launcher"] = 0
+	await _click(p, &"reload-grab")
+	await frames(40)
+	check(p._weapons.reload_left > 0.0 and pose._breech == 0.0 and pose.model.missile == null, "El lanzagranadas no usa la recarga por detrás")
+
 
 func _projectiles(script: Script) -> Array:
 	return stage.find_children("*", "", true, false).filter(func(n: Node) -> bool: return n.get_script() == script)

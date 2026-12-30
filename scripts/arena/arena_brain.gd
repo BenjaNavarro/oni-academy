@@ -3,6 +3,12 @@ extends "res://scripts/shooter/shooter_brain.gd"
 ## las dos clases elige según la distancia, y con el inventario realista cuida lo que carga
 ## y guarda los botiquines para cuando hagan falta.
 
+## Lo que mira por delante de los pies (m), con lo que avanza en este tiempo (s), y a partir
+## de qué profundidad es un precipicio (m).
+const STEP_AHEAD := 0.55
+const EDGE_TIME := 0.22
+const DEEP := 6.0
+
 ## Hasta qué distancia (m) prefiere su arma de mano: con un arma de fuego de verdad y si solo
 ## le queda la pistola. Al sacarla, un poco más, para no cambiar a cada paso.
 const BLADE_RANGE := 2.8
@@ -16,8 +22,35 @@ const TOO_MUCH := 0.7
 const HURT := 0.55
 const TREAT_FROM := 7.0
 const TREAT_LIMIT := 3.0
+const Memory = preload("res://scripts/bots/bot_memory.gd")
+## Malherido por debajo de esta parte de la vida, y hasta dónde va a curarse (m).
+const BADLY_HURT := 0.35
+const HEAL_TRIP := 14.0
+
+## Lo que va aprendiendo de cada rival.
+var memory := Memory.new()
+## A golpes siempre pierde contra el que tiene delante: prefiere pelear de lejos.
+var _keeps_away := false
 
 var _treating := 0.0
+
+
+## Peleando, apartándose o a la carrera se puede ir hacia un borde: si delante no hay suelo
+## ni varios metros más abajo, se para. Bajar un piso de un salto sí vale.
+func _mind_the_edge() -> void:
+	if input.move == Vector2.ZERO or not body.is_on_floor():
+		return
+	var way := _flat(body.global_basis.orthonormalized() * Vector3(input.move.x, 0.0, input.move.y)).normalized()
+	var speed := _flat(body.velocity)
+	# Un paso en la dirección de la marcha y lo que tardaría en frenar.
+	for ahead: Vector3 in [way * STEP_AHEAD, speed * EDGE_TIME + speed.normalized() * STEP_AHEAD]:
+		var from := body.global_position + ahead + Vector3.UP
+		if arena.clear_view(from, from + Vector3.DOWN * DEEP):
+			# A la carrera no basta con soltar: frena hacia atrás.
+			var back := body.global_basis.orthonormalized().inverse() * -speed
+			input.move = Vector2(back.x, back.z).limit_length(1.0)
+			input.set_held(&"sprint", false)
+			return
 
 
 func setup(owner_body: CharacterBody3D, owner_input: BotKeys, owner_arena: Node, bot_kind: int, bot_level: int) -> void:
@@ -36,7 +69,53 @@ func is_gunner() -> bool:
 
 
 func _should_fetch() -> bool:
-	return not is_gunner() and _fetches()
+	return not is_gunner() and _fetches() or _retreats_to_heal()
+
+
+# =============================================================================
+# LO QUE APRENDE
+# =============================================================================
+
+func remember_fall(other: CharacterBody3D, won: bool) -> void:
+	memory.add_result(other, won)
+
+
+## Cuanto más repite un rival el mismo golpe, más fácil le resulta pararlo.
+func _reading(foe: CharacterBody3D) -> float:
+	var strike: Strike = foe._melee.strike
+	return memory.see_strike(foe, strike.kind, strike.cut) * float(level.get("learn", 0.0))
+
+
+## A quien vive cubierto, lo agarra.
+func _grab_chance() -> float:
+	if not is_instance_valid(target):
+		return level.grab
+	return lerpf(level.grab, 0.95, memory.about(target).guards * float(level.get("learn", 0.0)))
+
+
+func _sense() -> void:
+	super()
+	if state == State.FIGHT and is_instance_valid(target) and can_see_target and _target_distance() < DUEL_DISTANCE:
+		memory.see_guard(target, target._melee.guard.active)
+
+
+## Contra quien ya lo ha tumbado varias veces cambia de idea: por la espalda, cubierto y sin
+## ir de frente.
+func _engage(other: CharacterBody3D) -> void:
+	super(other)
+	_keeps_away = randf() < memory.trouble(other) * float(level.get("learn", 0.0))
+	if _keeps_away:
+		_sneaks = true
+		_covers_fire = true
+		_charging = false
+
+
+## Malherido y con salud a mano, va a por ella aunque esté peleando.
+func _retreats_to_heal() -> bool:
+	if float(level.get("learn", 0.0)) <= 0.0 or not _has_goal() or _wanted.data.kind != FloorItems.Kind.HEALTH:
+		return false
+	return body.vitality.available() < body.vitality.max_vitality * BADLY_HURT and _target_distance() > DUEL_DISTANCE \
+		and body.global_position.distance_to(_wanted.global_position) < HEAL_TRIP
 
 
 func _physics_process(delta: float) -> void:
@@ -49,9 +128,12 @@ func _physics_process(delta: float) -> void:
 			input.tap(&"function")
 		if _treating <= 0.0 and body._off_hand.item == &"medkit" and not body._off_hand.busy:
 			body._off_hand.choose(OffHand.FREE)
+	_mind_the_edge()
 
 
 func _choose_weapon() -> void:
+	if body.is_ogre:
+		return
 	if _treating > 0.0 or not body.vitality.is_conscious() or body.is_dazed or not _can_switch() or body._off_hand.busy:
 		return
 	if body.realistic_inventory:
@@ -73,7 +155,11 @@ func _prefers(blade: StringName) -> bool:
 	var gun := _best_gun()
 	if gun == &"shotgun":
 		return false
+	if gun != &"pistol" and _keeps_away:
+		return false
 	var limit := RUSH_RANGE if gun == &"pistol" else BLADE_RANGE
+	if body.favors(blade):
+		limit = RUSH_RANGE
 	if Strikes.is_weapon(body._weapons.equipped):
 		limit += KEEP_BLADE
 	return _target_distance() < limit

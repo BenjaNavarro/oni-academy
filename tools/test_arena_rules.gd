@@ -131,15 +131,15 @@ func _options() -> void:
 	check(Rules.preset() == 0, "Y da la vuelta")
 	Rules.step(Rules.OPTIONS[2], 1)
 	check(Rules.current.powers == false and Rules.preset() == -1, "Cambiar una regla la hace a tu medida")
-	Rules.step(Rules.OPTIONS[5], -1)
+	Rules.step(Rules.OPTIONS.filter(func(option: Dictionary) -> bool: return option.id == &"bots")[0], -1)
 	check(Rules.current.bots == 4, "Hacia atrás también")
 	Rules.save()
 	Rules.current = Rules.DEFAULTS.duplicate()
 	Rules.load_saved()
 	check(Rules.current.powers == false and Rules.current.bots == 4, "Lo elegido se guarda")
 	var file := ConfigFile.new()
-	file.set_value(Rules.SECTION, "bots", 99)
-	file.set_value(Rules.SECTION, "weapons", "nada")
+	file.set_value(Rules.SECTIONS[Rules.Mode.FRAGS], "bots", 99)
+	file.set_value(Rules.SECTIONS[Rules.Mode.FRAGS], "weapons", "nada")
 	file.save(Rules.path)
 	Rules.current = Rules.DEFAULTS.duplicate()
 	Rules.load_saved()
@@ -181,6 +181,7 @@ func _modes() -> void:
 	# Sin poderes, con progresión.
 	await open({&"powers": false, &"progression": true, &"bots": 3})
 	check(Abilities.LIGHTNING not in arena.offered and &"fuerza" in arena.offered and Abilities.ACROBATICS in arena.offered, "Se mejoran atributos y acrobacias")
+	check(&"cuerpo_a_cuerpo" in arena.offered and (&"armas_de_fuego" in arena.offered) == arena.has_guns and (&"armaduras" in arena.offered) == arena.rules.armor, "Y las ramas de combate que sirven con esas reglas")
 	check(not arena.upgrades.rows.has(Abilities.LIGHTNING) and not arena.upgrades.rows.has(Abilities.SUPER_JUMP) and arena.upgrades.rows.has(&"fuerza"), "El menú no ofrece poderes")
 	for i in 3:
 		check(arena._bot_upgrades(i).all(func(id: StringName) -> bool: return id in arena.offered), "Los bots tampoco los compran")
@@ -325,7 +326,7 @@ func _magazines() -> void:
 	await frames(4)
 	check(w.ammo[&"rifle"] == 4 and w.spare[&"rifle"] == 5, "Un disparo gasta el cargador")
 	check(player.carried_weight() < kg, "Y aligera")
-	check(await take("ammo"), "Recoge munición")
+	check(await take("rifle_ammo"), "Recoge munición")
 	check(w.ammo[&"rifle"] == 4 and w.spare[&"rifle"] == 15, "La munición va al repuesto")
 	# Soltarla y recogerla no es una recarga.
 	player.equip(&"unarmed")
@@ -371,7 +372,7 @@ func _match() -> void:
 			for id in brain.powers.used:
 				used[id] = int(used.get(id, 0)) + brain.powers.used[id]
 			check(brain.body.global_position.distance_to(start[brain]) > 0.5 or arena.falls[brain.body] > 0, "%s se mueve" % brain.label)
-			check(brain.body.inventory.count(&"pistol") <= int(arena.has_guns), "Nadie lleva lo que no toca")
+			check(brain.body.inventory.count(&"pistol") <= 2 * int(arena.has_guns), "Nadie lleva lo que no toca")
 		check(falls > 0, "%s: hay derribos" % Rules.PRESETS[i].name)
 		check(used.is_empty() == not (rules.powers and not rules.progression) or rules.progression, "%s: poderes solo si los hay" % Rules.PRESETS[i].name)
 		print("  %s: %d caídas en 40 s, poderes %s" % [Rules.PRESETS[i].name, falls, used])

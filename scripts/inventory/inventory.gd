@@ -15,6 +15,9 @@ var capacity := 25.0:
 			changed.emit()
 
 var _counts := {}  # StringName -> int
+## Lo que suma lo que lleva: se consulta muchas veces por paso y cambia muy de vez en cuando.
+var _weight := 0.0
+var _extra := 0.0
 
 
 func _init(initial: Dictionary = {}) -> void:
@@ -30,6 +33,7 @@ func add(id: StringName, amount := 1) -> int:
 	if added <= 0:
 		return 0
 	_counts[id] = count(id) + added
+	_weigh()
 	changed.emit()
 	return added
 
@@ -42,6 +46,7 @@ func remove(id: StringName, amount := 1) -> int:
 	_counts[id] -= removed
 	if _counts[id] == 0:
 		_counts.erase(id)
+	_weigh()
 	changed.emit()
 	return removed
 
@@ -64,18 +69,20 @@ func items() -> Array[StringName]:
 
 
 func total_weight() -> float:
-	var total := 0.0
+	return _weight
+
+
+func _weigh() -> void:
+	_weight = 0.0
+	_extra = 0.0
 	for id in _counts:
-		total += Catalog.weight(id) * _counts[id]
-	return total
+		_weight += Catalog.weight(id) * _counts[id]
+		_extra += Catalog.capacity_bonus(id) * _counts[id]
 
 
 ## Capacidad base más lo que suman los contenedores, como la mochila.
 func total_capacity() -> float:
-	var total := capacity
-	for id in _counts:
-		total += Catalog.capacity_bonus(id) * _counts[id]
-	return total
+	return capacity + _extra
 
 
 ## Fracción de la capacidad ocupada; supera 1 con sobrecarga.

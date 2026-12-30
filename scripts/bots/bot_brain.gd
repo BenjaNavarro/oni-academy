@@ -9,7 +9,9 @@ extends Node
 ## cuerpo espera su turno alrededor (BotArena reparte los turnos) y el tirador guarda
 ## la distancia. Al perder al rival busca donde lo vio por última vez.
 
+const Look = preload("res://scripts/character/character_look.gd")
 const Catalog = preload("res://scripts/bots/bot_catalog.gd")
+const Shields = preload("res://scripts/player/shield_catalog.gd")
 const BotKeys = preload("res://scripts/bots/bot_input.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 const Powers = preload("res://scripts/bots/bot_powers.gd")
@@ -26,6 +28,22 @@ const SIGHT_COS := 0.35
 const NEAR_SENSE := 3.0
 const HEARING := 26.0
 const SENSE_STEP := 0.12
+## Un arco apenas suena: parte de la distancia a la que se oye un disparo.
+const QUIET_GUNS := {&"longbow": 0.2, &"crossbow": 0.3}
+## Lo que deja pasar una pared de cualquier ruido.
+const MUFFLED := 0.5
+## Hasta dónde se ve a quien va agachado o tumbado (parte de SIGHT) y con qué rapidez se le
+## reconoce; quieto, todavía menos. De lejos cuesta más.
+const LOW_SIGHT := 0.75
+const PRONE_SIGHT := 0.5
+const LOW_NOTICE := 0.4
+const PRONE_NOTICE := 0.25
+const STILL_NOTICE := 0.6
+const FAR_NOTICE := 0.5
+## Con esta parte de la atención ya va a mirar qué era.
+const SUSPICIOUS := 0.5
+## De oído no se sabe el sitio exacto: error (m) por cada metro de distancia.
+const HEARING_ERROR := 0.15
 ## Tras perderlo de vista sigue su rastro este tiempo, y a partir de ahí va a ciegas.
 const TRACK_TIME := 1.2
 const GIVE_UP_TIME := 7.0
@@ -62,6 +80,20 @@ const CLINCH := 1.08
 const CLINCH_LIMIT := 0.8
 const CLINCH_FOLLOW := 2.0
 const CLINCH_REST := Vector2(3.0, 6.0)
+## El ogro: descanso entre agarres (s), con qué frecuencia agarra (y a quien se cubre), hasta
+## dónde busca a otro para tirárselo (m) y cuánto espera a tenerlo en la mira (s).
+const GRAB_REST := Vector2(5.0, 9.0)
+const GRAB_CHANCE := 0.4
+const GRAB_GUARDED := 0.7
+const GRAB_MARK := 11.0
+const GRAB_PATIENCE := 2.4
+## Salto alto del ogro: lo que carga y lo que dura como mucho (s), a qué distancia de su rival
+## quiere caer, el techo que necesita y el desnivel que salva (m).
+const VAULT_CHARGE := 1.35
+const VAULT_LIMIT := 4.5
+const VAULT_SHORT := 1.9
+const VAULT_ROOM := 7.5
+const VAULT_RISE := 3.8
 ## Acercarse por la espalda: desde dónde se agacha (m) y cuánto insiste (s).
 const SNEAK_FROM := 5.0
 const SNEAK_TIME := 9.0
@@ -76,6 +108,11 @@ var kind: Dictionary
 var label := ""
 var color := Color.WHITE
 var level: Dictionary
+## Su comportamiento (character_look.gd): atención, acampar, moverse de lado, saltar.
+var manner := Look.defaults()
+## Acampado: no sale a buscar a quien pierde de vista.
+var _camps := false
+var _hop_left := 1.0
 var state := State.PATROL
 var target: CharacterBody3D
 var can_see_target := false
@@ -141,6 +178,12 @@ var _clinch: StringName = &""
 var _clinch_time := 0.0
 var _clinch_sent := false
 var _clinch_left := 0.0
+## El ogro: descanso entre agarres (s) y la fuerza con la que quiere lanzar (0..1).
+var _grab_left := 0.0
+var _grab_power := 0.0
+## Su salto alto: descanso hasta el siguiente (s) y segundos desde que empezó; negativo, en ninguno.
+var _vault_left := 0.0
+var _vault_time := -1.0
 ## Se acerca por la espalda, agachado.
 var _sneak_left := 0.0
 var _sneaks := false
@@ -150,11 +193,21 @@ var _stumbled := false
 
 
 func setup(owner_body: CharacterBody3D, owner_input: BotKeys, owner_arena: Node, bot_kind: int, bot_level: int) -> void:
+	add_to_group(preload("res://scripts/player/noise.gd").LISTENERS)
 	body = owner_body
 	input = owner_input
 	arena = owner_arena
 	kind = Catalog.KINDS[bot_kind]
 	level = Catalog.LEVELS[bot_level]
+	if not body.look.is_empty():
+		manner = body.look
+		level = Look.temper(level, Catalog.beside(bot_level, -1), Catalog.beside(bot_level, 1), manner)
+	if body.is_ogre:
+		kind = kind.duplicate()
+		kind.reach = Catalog.Ogre.REACH
+		kind.ring = Catalog.Ogre.RING
+		level = level.duplicate()
+		level.merge(Catalog.Ogre.BOT_LEVEL, true)
 	# Decidir antes de que el cuerpo lea la entrada en el mismo paso de física.
 	process_physics_priority = -1
 	_sense_left = randf() * SENSE_STEP
@@ -191,7 +244,7 @@ func reset() -> void:
 	powers.reset()
 	body.camera_mount.rotation.x = 0.0
 	body.equip(kind.weapon)
-	if kind.items.has(&"shield") and not body.has_shield():
+	if kind.items.keys().any(Shields.is_shield) and not body.has_shield():
 		body.toggle_shield()
 
 
@@ -233,6 +286,8 @@ func _physics_process(delta: float) -> void:
 		_awareness = 0.0
 		_glimpse = null
 		_enter(State.SEARCH)
+	if body.is_ogre and (_advance_grab(delta) or _advance_vault(delta)):
+		return
 	if _advance_dodge(delta) or _advance_leap(delta) or _advance_clinch(delta):
 		return
 	_advance_strike()
@@ -257,12 +312,18 @@ func _sense() -> void:
 		if distance < nearest and _sees(other, distance):
 			seen = other
 			nearest = distance
-		if distance < HEARING and other._weapons.cooldown > 0.0 and other._weapons.equipped in other._weapons.GUNS:
+		if other._weapons.cooldown > 0.0 and other._weapons.equipped in other._weapons.GUNS \
+				and distance < HEARING * _wariness() * float(QUIET_GUNS.get(other._weapons.equipped, 1.0)):
 			heard = other
+		elif state != State.FIGHT and heard == null and _hears(other.global_position, other.noise.radius):
+			heard = other
+	if seen == null and is_instance_valid(_glimpse) and state == State.PATROL and _awareness >= SUSPICIOUS:
+		# Se le escapó antes de reconocerlo: va a ver qué era.
+		investigate(_glimpse.global_position)
 	_glimpse = seen
 	can_see_target = target != null and seen != null and (seen == target or _sees(target, body.global_position.distance_to(target.global_position)))
 	if seen:
-		_awareness += SENSE_STEP / float(level.notice) * (2.0 if nearest < NEAR_SENSE * 2.0 else 1.0)
+		_awareness += SENSE_STEP / float(level.notice) * _notice_rate(seen, nearest)
 	else:
 		_awareness = maxf(0.0, _awareness - SENSE_STEP * 0.5)
 	if state == State.FIGHT:
@@ -289,8 +350,8 @@ func _sense() -> void:
 		elif attacker and attacker != target and _is_closer(attacker):
 			# Le pega otro que está más cerca que su rival: se encara con él.
 			_engage(attacker)
-	elif heard and state == State.PATROL:
-		investigate(heard.global_position)
+	elif heard:
+		hear_steps(heard)
 	_last_health = health
 
 
@@ -305,7 +366,8 @@ func _is_closer(other: CharacterBody3D) -> bool:
 
 
 func _sees(other: CharacterBody3D, distance: float) -> bool:
-	if distance > SIGHT or other.is_hidden_from(body):
+	var reach := PRONE_SIGHT if other.is_prone else LOW_SIGHT if other.is_crouching else 1.0
+	if distance > SIGHT * lerpf(1.0, _wariness(), 0.4) * (1.0 if other == target else reach) or other.is_hidden_from(body):
 		return false
 	var toward := other.global_position - body.global_position
 	toward.y = 0.0
@@ -319,6 +381,55 @@ func _sees(other: CharacterBody3D, distance: float) -> bool:
 		if arena.clear_view(eyes, _point_on(other, height)):
 			return true
 	return false
+
+
+## Con qué rapidez reconoce a quien está viendo: 1 es lo normal.
+func _notice_rate(other: CharacterBody3D, distance: float) -> float:
+	var rate := 2.0 if distance < NEAR_SENSE * 2.0 else remap(minf(distance, SIGHT), NEAR_SENSE * 2.0, SIGHT, 1.0, FAR_NOTICE)
+	if other.is_prone:
+		rate *= PRONE_NOTICE
+	elif other.is_crouching:
+		rate *= LOW_NOTICE
+	if other.velocity.length() < 0.3:
+		rate *= STILL_NOTICE
+	return rate * other.stats.notice_factor()
+
+
+## Cuánto sospecha de él (0..1); 1, ya lo descubrió.
+func suspicion_of(other: CharacterBody3D) -> float:
+	if state == State.FIGHT:
+		return 1.0 if target == other else 0.0
+	return clampf(_awareness, 0.0, 0.99) if _glimpse == other else 0.0
+
+
+func _hears(place: Vector3, radius: float) -> bool:
+	var loud := radius * _wariness()
+	var distance := body.global_position.distance_to(place)
+	if distance > loud:
+		return false
+	return distance < loud * MUFFLED or arena.clear_view(body.global_position + Vector3.UP * 1.6, place + Vector3.UP * 0.8)
+
+
+## Pasos de un rival: va hacia donde le parece que está.
+func hear_steps(other: CharacterBody3D) -> void:
+	var error := body.global_position.distance_to(other.global_position) * HEARING_ERROR
+	var place := other.global_position + Vector3(randf_range(-error, error), 0.0, randf_range(-error, error))
+	if state == State.PATROL:
+		investigate(place)
+	elif state == State.SEARCH and place.distance_to(_last_seen) > 2.0:
+		_last_seen = place
+		_wait_left = 0.0
+
+
+## Un ruido suelto: alguien que cae o algo que golpea contra el suelo.
+func hear(place: Vector3, radius: float, by: CharacterBody3D) -> void:
+	if state != State.FIGHT and body.vitality.is_conscious() and by in arena.rivals_of(body) and _hears(place, radius):
+		investigate(place)
+
+
+## Cuánto más atento que lo normal (1), según su comportamiento.
+func _wariness() -> float:
+	return 0.5 + float(manner.alertness) / 10.0
 
 
 ## Punto del cuerpo de otro, a una fracción de su altura actual.
@@ -338,8 +449,25 @@ func _engage(other: CharacterBody3D) -> void:
 	_covers_fire = randf() < float(level.guard) + 0.2
 	_sneaks = randf() < float(level.sneak)
 	_sneak_left = SNEAK_TIME
+	_camps = manner.camping > 0 and randf() < float(manner.camping) / 10.0
 	_enter(State.FIGHT)
 	arena.raise_alarm(self, other.global_position)
+
+
+## Lo tumbó `other` o, si `won`, lo tumbó él.
+func remember_fall(_other: CharacterBody3D, _won: bool) -> void:
+	pass
+
+
+# Lo que cambia quien aprende de sus rivales (arena_brain.gd).
+## Lo que suma a desviar o esquivar el golpe que le lanzan.
+func _reading(_foe: CharacterBody3D) -> float:
+	return 0.0
+
+
+## Con qué frecuencia agarra a su rival cuando se cubre.
+func _grab_chance() -> float:
+	return level.grab
 
 
 ## Un ruido o el aviso de un compañero: ir a mirar.
@@ -386,6 +514,9 @@ func _patrol(delta: float) -> void:
 	input.set_held(&"sprint", false)
 	if _wait_left > 0.0:
 		_wait_left -= delta
+		if manner.camping > 0 and randf() < delta * 0.5:
+			# Vigila a un lado y a otro.
+			_look_yaw = body.rotation.y + randf_range(-1.4, 1.4)
 		_turn_to(_look_yaw, delta, 1.6)
 		return
 	if _goal == Vector3.INF:
@@ -393,7 +524,7 @@ func _patrol(delta: float) -> void:
 	if _go_to(_goal, false, delta) or _stuck_count > 5:
 		_goal = Vector3.INF
 		_stuck_count = 0
-		_wait_left = randf_range(0.8, 2.6)
+		_wait_left = randf_range(0.8, 2.6) * (1.0 + float(manner.camping) * 0.9)
 		_look_yaw = body.rotation.y + randf_range(-1.8, 1.8)
 
 
@@ -404,7 +535,7 @@ func _search(delta: float) -> void:
 	if _wait_left > 0.0 and _state_time < 0.2:
 		_wait_left = 0.0
 	if _wait_left <= 0.0:
-		if not _go_to(_last_seen, body.global_position.distance_to(_last_seen) > 5.0, delta) and _stuck_count < 5 and _state_time < 14.0:
+		if not _camps and not _go_to(_last_seen, body.global_position.distance_to(_last_seen) > 5.0, delta) and _stuck_count < 5 and _state_time < 14.0:
 			return
 		_wait_left = SEARCH_TIME
 		_look_yaw = body.rotation.y + 1.5
@@ -438,6 +569,16 @@ func _fight(delta: float) -> void:
 		return
 	var gap := _flat(_last_seen - body.global_position)
 	var distance := gap.length()
+	if _camps and not can_see_target and distance > DUEL_DISTANCE:
+		# Lo espera donde está, sin quitar ojo de por donde se fue.
+		input.set_held(&"attack", false)
+		input.set_held(&"sprint", false)
+		arena.end_turn(self)
+		_level_view(delta)
+		_turn_to(atan2(-gap.x, -gap.z), delta)
+		return
+	if body.is_ogre and _begin_vault(gap, distance):
+		return
 	var same_level := absf(_last_seen.y - body.global_position.y) < 1.0
 	if is_gunner():
 		_shoot_it_out(gap, distance, delta)
@@ -524,9 +665,17 @@ func _watch_opening() -> void:
 
 ## Elige golpe según la distancia, la guardia y el equilibrio del rival.
 func _attack(distance: float) -> void:
+	if body.is_ogre:
+		# A quien se cubre, la mano: la guardia no para un agarre.
+		if _grab_left <= 0.0 and randf() < (GRAB_GUARDED if target._melee.guard.active else GRAB_CHANCE) and _begin_grab():
+			return
+		# El mazazo, contra quien se cubre o si lo rodean.
+		var slams: bool = target._melee.guard.active or randf() < 0.3
+		_begin_strike(&"kick" if slams else &"attack", [Vector2.ZERO, Vector2.LEFT, Vector2.RIGHT].pick_random())
+		return
 	var guarding: bool = target._melee.guard.active
 	var low_guard: bool = target._melee.guard.low
-	if guarding and distance < CLINCH + 0.35 and _begin_clinch(&"reload-grab", level.grab):
+	if guarding and distance < CLINCH + 0.35 and _begin_clinch(&"reload-grab", _grab_chance()):
 		# La guardia no para un agarre.
 		return
 	if _flow != Vector2.ZERO and _last_action != &"" and _chain(distance):
@@ -605,14 +754,16 @@ func _react() -> bool:
 		return false
 	_answered[foe] = foe._melee.strike.sequence
 	var roll := randf()
-	if roll < float(level.parry):
+	var reading := _reading(foe)
+	var parry := float(level.parry) + reading * 0.5
+	if roll < parry:
 		# Pulsar la guardia justo antes del contacto desvía el golpe.
 		_set_guard(false)
 		_set_guard(true)
 		_guard_left = 0.4
 		return false
 	# Cansado, un paso atrás sale más barato que aguantar el golpe.
-	if roll < float(level.parry) + float(level.dodge) * (1.4 if _tired else 1.0):
+	if roll < parry + (float(level.dodge) + reading * 0.5) * (1.4 if _tired else 1.0):
 		return _evade(foe)
 	return false
 
@@ -654,7 +805,7 @@ func _in_danger() -> bool:
 		if other.is_hidden_from(body):
 			continue
 		var gap := _flat(body.global_position - other.global_position)
-		var reach: float = Catalog.WEAPON_REACH.get(other._weapons.equipped, Catalog.KICK_REACH)
+		var reach: float = Catalog.Ogre.SLAM_REACH if other.is_ogre else Catalog.WEAPON_REACH.get(other._weapons.equipped, Catalog.KICK_REACH)
 		if gap.length() < reach + WARY_MARGIN and _flat(-other.global_basis.z).normalized().dot(gap.normalized()) > 0.5:
 			return true
 	return false
@@ -722,11 +873,12 @@ func _set_guard(up: bool) -> void:
 func _hold_distance(distance: float, wanted: float, strafe: float, delta: float) -> void:
 	_strafe_left -= delta
 	if _strafe_left <= 0.0:
-		_strafe_left = randf_range(1.0, 2.6)
+		_strafe_left = randf_range(1.0, 2.6) / (0.5 + float(manner.strafing) / 10.0)
 		_strafe = -_strafe if randf() < 0.6 else _strafe
-	var move := Vector2(_strafe * strafe, 0.0)
+	var move := Vector2(clampf(_strafe * strafe * float(manner.strafing) / 5.0, -1.0, 1.0), 0.0)
 	if distance > wanted + HOLD_SLACK:
-		move.y = -1.0
+		# Quien acampa no sale a por nadie si puede dispararle desde ahí.
+		move.y = 0.0 if _camps and is_gunner() else -1.0
 	elif distance < wanted - 0.35:
 		move.y = 1.0
 	if move.x != 0.0 and not _is_open(Vector2(move.x, 0.0), 1.2):
@@ -737,6 +889,17 @@ func _hold_distance(distance: float, wanted: float, strafe: float, delta: float)
 	var apart: Vector3 = body.global_basis.inverse() * _separation()
 	move += Vector2(apart.x, apart.z)
 	input.move = move.limit_length(1.0)
+	if manner.jumpy:
+		_hop(delta)
+
+
+## Saltarín: no deja de botar mientras pelea.
+func _hop(delta: float) -> void:
+	_hop_left -= delta
+	if _hop_left > 0.0 or not body.is_on_floor() or body.is_ogre or body.stamina < body.max_stamina * TIRED:
+		return
+	_hop_left = randf_range(0.7, 2.0)
+	input.tap(&"jump")
 
 
 # =============================================================================
@@ -747,6 +910,7 @@ func _hold_distance(distance: float, wanted: float, strafe: float, delta: float)
 func _calm() -> void:
 	_leaping = false
 	_leap_time = -1.0
+	_vault_time = -1.0
 	_clinch = &""
 	if input.is_held(&"crouch"):
 		input.set_held(&"crouch", false)
@@ -786,7 +950,7 @@ func _chain(distance: float) -> bool:
 func _begin_leap(distance: float, gap: Vector3) -> bool:
 	var reach := LEAP_KICK
 	if Strikes.is_weapon(body._weapons.equipped):
-		reach = LEAP_FLIP if body._weapons.equipped in [&"katana", &"knife"] else LEAP_PLUNGE
+		reach = LEAP_FLIP if Strikes.flips(body._weapons.equipped) else LEAP_PLUNGE
 	if distance < reach.x:
 		_leaping = false
 		return false
@@ -850,6 +1014,103 @@ func _begin_clinch(action: StringName, chance: float) -> bool:
 	_clinch_sent = false
 	_set_guard(true)
 	return true
+
+
+## El ogro alarga la mano hacia su rival.
+func _begin_grab() -> bool:
+	input.set_held(&"attack", false)
+	input.tap(&"reload-grab")
+	if not body._ogre_grab.busy:
+		return false
+	_grab_left = randf_range(GRAB_REST.x, GRAB_REST.y)
+	_grab_power = randf_range(0.55, 1.0)
+	return true
+
+
+## Con alguien en la mano se encara con otro rival y se lo tira; sin nadie más, lo lanza al
+## frente. Tarda lo suyo en girarse: es cuando se le puede quitar.
+func _advance_grab(delta: float) -> bool:
+	_grab_left -= delta
+	var grab = body._ogre_grab
+	if not grab.busy:
+		return false
+	if not grab.holding:
+		if grab.victim == null and is_instance_valid(target):
+			_face(target.global_position, delta)
+		return true
+	var mark: CharacterBody3D
+	var nearest := GRAB_MARK
+	for other: CharacterBody3D in arena.rivals_of(body):
+		var distance := body.global_position.distance_to(other.global_position)
+		if other != grab.victim and distance < nearest and other.vitality.is_conscious() and _sees_past(other):
+			mark = other
+			nearest = distance
+	var error := 0.0
+	if mark:
+		error = _aim_at(_point_on(mark) + _aim_error * nearest, delta)
+	else:
+		_level_view(delta)
+	# La fuerza se mide mientras termina de apuntar.
+	if input.is_held(&"attack"):
+		if grab.charge >= _grab_power and (error < 0.15 or grab.time > GRAB_PATIENCE):
+			input.set_held(&"attack", false)
+			_aim_error = _miss()
+			_rest_after_attack()
+	elif grab.time > 0.4 and (error < 0.7 or grab.time > GRAB_PATIENCE - 0.8):
+		input.set_held(&"attack", true)
+	return true
+
+
+## El ogro se encoge para caer de un salto junto a quien tiene lejos o en alto, si hay techo
+## de sobra y dónde pisar.
+func _begin_vault(gap: Vector3, distance: float) -> bool:
+	const Ogre := Catalog.Ogre
+	if _vault_left > 0.0 or not can_see_target or distance < Ogre.LEAP_RANGE.x or distance > Ogre.LEAP_RANGE.y:
+		return false
+	if _facing(gap) < 0.95 or not body.is_on_floor() or not target.is_on_floor() or body._melee.is_busy \
+			or body._melee.stagger_left > 0.0 or body.stamina < Ogre.LEAP_STAMINA * 2.5:
+		return false
+	var from := body.global_position
+	var landing := target.global_position - gap.normalized() * VAULT_SHORT
+	var top := from + Vector3.UP * VAULT_ROOM
+	if absf(landing.y - from.y) > VAULT_RISE or not arena.is_walkable(landing) \
+			or not arena.clear_view(from + Vector3.UP, top) or not arena.clear_view(top, landing + Vector3.UP * 2.0):
+		# No es sitio: no lo vuelve a mirar en cada paso.
+		_vault_left = 0.5
+		return false
+	_vault_left = randf_range(Ogre.LEAP_REST.x, Ogre.LEAP_REST.y)
+	_vault_time = 0.0
+	arena.end_turn(self)
+	for action in [&"attack", &"sprint"]:
+		input.set_held(action, false)
+	input.set_held(&"jump", true)
+	return true
+
+
+## Carga a la vista de todos, salta y corrige en el aire hasta caer al lado.
+func _advance_vault(delta: float) -> bool:
+	_vault_left -= delta
+	if _vault_time < 0.0:
+		return false
+	_vault_time += delta
+	var landed: bool = not input.is_held(&"jump") and body.is_on_floor() and _vault_time > VAULT_CHARGE + 0.25
+	if landed or not is_instance_valid(target) or _vault_time > VAULT_LIMIT or body._melee.stagger_left > 0.0:
+		_vault_time = -1.0
+		for action in [&"jump", &"sprint"]:
+			input.set_held(action, false)
+		return false
+	_face(target.global_position, delta)
+	if _vault_time >= VAULT_CHARGE:
+		input.set_held(&"jump", false)
+		if _flat(target.global_position - body.global_position).length() > VAULT_SHORT:
+			input.set_held(&"sprint", true)
+			input.move = Vector2.UP
+	return true
+
+
+## Lo tiene a la vista, mire hacia donde mire.
+func _sees_past(other: CharacterBody3D) -> bool:
+	return not other.is_hidden_from(body) and arena.clear_view(body.global_position + Vector3.UP * 1.6, _point_on(other))
 
 
 func _advance_clinch(delta: float) -> bool:

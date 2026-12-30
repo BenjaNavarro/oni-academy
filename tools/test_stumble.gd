@@ -13,6 +13,7 @@ var trips: Array[float] = []
 func _run() -> void:
 	await _walking()
 	await _running_heights()
+	await _dashing()
 	await _not_an_obstacle()
 	await _while_stumbling()
 	await _recovery_roll()
@@ -100,6 +101,43 @@ func _running_heights() -> void:
 			check(player.global_position.z < -4.0 - depth * 0.5, "Pasa por encima (%s: z=%.2f)" % [tag, player.global_position.z])
 			check(player.is_on_floor() and not player.is_stumbling, "Recupera el paso (%s)" % tag)
 			check(player._stumble_pose.weight == 0.0, "La pose se retira")
+
+
+## Esquivar hacia una valla es tropezar, no chocar: cuesta equilibrio y no postura, tanto al
+## principio del brinco como al final.
+func _dashing() -> void:
+	for sprint in [true, false]:
+		for height in [0.15, 0.25, 0.45]:
+			for lead in [0.8, 3.0]:
+				_stage()
+				_hurdle(height, -6.0, 0.14)
+				await _go(sprint)
+				for i in 300:
+					await physics_frame
+					if player.global_position.z < -5.5 + lead:
+						break
+				player._start_dodge(&"move_forward", 1.0 / 60.0)
+				check(player.is_dodging, "Esquiva")
+				var tag := "%.2f m, a %.1f m, %s" % [height, lead, "corriendo" if sprint else "andando"]
+				check(await _until_trip(40), "Esquivando contra la valla tropieza (%s)" % tag)
+				check(player.is_stumbling and not player.is_knocked_down and not player.is_dashing, "Trastabilla sin caerse (%s)" % tag)
+				var lowest := 1.0
+				var balance := 1.0
+				for i in 80:
+					await physics_frame
+					lowest = minf(lowest, player.posture.ratio())
+					balance = minf(balance, player.balance.ratio())
+				check(lowest == 1.0 and balance < 0.6, "Pierde equilibrio, no postura (%s: %.2f y %.2f)" % [tag, balance, lowest])
+				check(player.global_position.z < -6.1 and trips.size() == 1, "Pasa por encima con un solo tropiezo (%s)" % tag)
+
+	# Contra un muro sigue siendo un choque.
+	_stage()
+	box(Vector3(0, 1.5, -3), Vector3(6, 3, 0.4))
+	await _go(true)
+	await frames(20)
+	player._start_dodge(&"move_forward", 1.0 / 60.0)
+	await frames(40)
+	check(trips.is_empty() and player.posture.ratio() < 1.0, "Esquivar contra un muro sí quita postura")
 
 
 func _not_an_obstacle() -> void:

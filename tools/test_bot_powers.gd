@@ -146,6 +146,11 @@ func _powers() -> void:
 	check(await until(func() -> bool: return bot.abilities.invisible, 6.0), "Se hace invisible")
 	check(await until(func() -> bool: return bot.global_position.distance_to(player.global_position) < 2.0 or not bot.abilities.invisible, 6.0), "Y va a por su rival")
 
+	only(Abilities.SUPER_DASH)
+	await face_off(8.0)
+	check(await uses(Abilities.SUPER_DASH), "Se le echa encima con el Súper dash")
+	check(await until(func() -> bool: return bot.global_position.distance_to(player.global_position) < 3.5, 0.8), "Y llega hasta él")
+
 	# Sin concentración, no hay poder.
 	only(Abilities.LIGHTNING)
 	brain.powers.used.clear()

@@ -14,7 +14,7 @@ var _records := {}
 ## Apunta a un luchador con los niveles que ya trae.
 func add(body: CharacterBody3D) -> void:
 	var start := {}
-	for id in Catalog.ATTRIBUTES:
+	for id in Catalog.STATS:
 		start[id] = body.stats.level(id)
 	_records[body] = {"earned": 0, "gifted": 0, "spent": 0, "ranks": {}, "start": start}
 
@@ -103,12 +103,19 @@ func buy_all(body: CharacterBody3D, order: Array[StringName]) -> void:
 			return
 
 
+## Primero lo de su perfil y, cuando ya no le queda nada por subir ahí, lo demás.
+func buy_profile(body: CharacterBody3D, favorites: Array[StringName], rest: Array[StringName]) -> void:
+	buy_all(body, favorites)
+	if favorites.all(func(id: StringName) -> bool: return rank(body, id) >= Catalog.max_rank(id)):
+		buy_all(body, rest)
+
+
 ## Pone en el personaje lo que tiene comprado. Conviene con él en el suelo, justo antes
 ## de reaparecer: subir la vitalidad máxima puede despertar a quien está inconsciente.
 func apply(body: CharacterBody3D) -> void:
 	if not _records.has(body):
 		return
-	for id in Catalog.ATTRIBUTES:
+	for id in Catalog.STATS:
 		body.stats.set_level(id, start_level(body, id) + rank(body, id) * Catalog.LEVELS_PER_RANK)
 	for id in Catalog.ABILITIES:
 		body.abilities.set_rank(id, rank(body, id))

@@ -6,6 +6,7 @@ extends "res://scripts/foot_contact_body.gd"
 const Catalog = preload("res://scripts/inventory/item_catalog.gd")
 const Models = preload("res://scripts/inventory/item_models.gd")
 const ThrownImpact = preload("res://scripts/inventory/thrown_impact.gd")
+const Melee = preload("res://scripts/player/melee/melee_catalog.gd")
 const PICKUP := &"pickup"
 ## Grupo de los objetos de inventario sueltos, para el menú.
 const ITEMS := &"inventory_items"
@@ -27,6 +28,8 @@ var count := 1:
 var rounds := -1
 ## Las que estaban en el cargador: soltarla y recogerla no la recarga.
 var loaded := -1
+## Puntos que le quedan a una pieza de armadura; -1 = entera.
+var points := -1.0
 var _thrower: Node3D
 var _armed := false
 
@@ -61,6 +64,18 @@ static func create(id: StringName, amount := 1) -> RigidBody3D:
 	item.add_child(collider)
 	item.body_entered.connect(item._on_body_entered)
 	return item
+
+
+## Lo alto y delgado (el escudo, el arco) y las armas de mano van tumbados sobre su lado más
+## fino: de canto atravesarían el suelo al dejarlos, o quedarían de pie sobre la guarda.
+func lay_flat() -> void:
+	var size: Vector3 = $CollisionShape3D.shape.size
+	if size.y <= size.z * 2.0 and not (Melee.is_weapon(item_id) and size.y > size.x * 1.6):
+		return
+	if size.x < size.z:
+		rotation.z = PI / 2.0
+	else:
+		rotation.x = -PI / 2.0
 
 
 ## La caja puede estar girada o descentrada respecto al origen del arma.

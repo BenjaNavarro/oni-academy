@@ -7,7 +7,7 @@ const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 const Controller = preload("res://scripts/player/abilities/ability_controller.gd")
 const OffHand = preload("res://scripts/player/off_hand.gd")
 
-enum Phase { NONE, AIM, CAST, HEAL, HOLD }
+enum Phase { NONE, AIM, CAST, HEAL, HOLD, CHARGE }
 
 ## Cada cuánto mira si le conviene alguno, y lo que espera si decide que no (s).
 const THINK := 0.25
@@ -24,6 +24,8 @@ const THREAT := 3.5
 ## Concentración con la que elige el escudo de energía y con la que lo deja.
 const SHIELD_FROM := 45.0
 const SHIELD_TO := 8.0
+## Entre qué distancias (m) se echa encima con el Súper dash.
+const DASH_GAP := Vector2(4.5, 13.0)
 ## Lo que sostiene en el aire a un rival antes de lanzarlo (s).
 const HOLD_TIME := 0.6
 
@@ -112,7 +114,29 @@ func _useful() -> Array[StringName]:
 	if _has(Abilities.INVISIBILITY) and not _body.abilities.invisible and not _brain.is_gunner() \
 			and _body.concentration > 50.0 and gap > 4.0 and gap < 14.0:
 		options.append(Abilities.INVISIBILITY)
+	if _has(Abilities.SUPER_DASH) and gap > DASH_GAP.x and gap < minf(_dash_reach(), DASH_GAP.y) and not _brain.is_gunner() \
+			and _body.concentration > 45.0 and _body.can_super_dash() and _safe_way(foe):
+		options.append(Abilities.SUPER_DASH)
 	return options
+
+
+func _dash_reach() -> float:
+	return Controller.SuperDash.reach(_body.abilities.values(Abilities.SUPER_DASH), 1.0)
+
+
+## Hay suelo a su altura hasta el rival y un poco más allá, y nada en medio.
+func _safe_way(foe: CharacterBody3D) -> bool:
+	var way := foe.global_position - _body.global_position
+	if absf(way.y) > 0.6 or not _brain.arena.clear_view(_body.global_position + Vector3.UP * 0.5, foe.global_position + Vector3.UP * 0.5):
+		return false
+	var far := way.length() + 3.0
+	var step := 1.0
+	while step < far:
+		var at := _body.global_position + way.normalized() * step
+		if _brain.arena.clear_view(at + Vector3.UP * 0.5, at + Vector3.DOWN * 0.9):
+			return false
+		step += 1.0
+	return true
 
 
 func _has(id: StringName) -> bool:
@@ -204,6 +228,8 @@ func _advance(delta: float) -> bool:
 			return _aim(delta)
 		Phase.HOLD:
 			return _toss(delta)
+		Phase.CHARGE:
+			return _charge(delta)
 	# El gesto termina antes de volver a lo que llevaba.
 	if _time > OffHand.CAST_TIME + 0.05:
 		_finish(_rested())
@@ -235,6 +261,11 @@ func _aim(delta: float) -> bool:
 	var drift := 0.35 if _id == Abilities.TELEKINESIS else 1.0
 	var miss: float = _brain._aim_at(Controller.chest_of(foe) + _error * gap * drift, delta)
 	_brain._hold_distance(gap, gap, 0.6, delta)
+	if miss < ON_TARGET and _id == Abilities.SUPER_DASH:
+		_brain.input.set_held(&"function", true)
+		_time = 0.0
+		_phase = Phase.CHARGE
+		return true
 	if miss < ON_TARGET and _time > float(_brain.level.aim) * 0.4:
 		_brain.input.tap(&"function")
 		_time = 0.0
@@ -244,6 +275,23 @@ func _aim(delta: float) -> bool:
 			_phase = Phase.HOLD
 		elif _id == Abilities.INVISIBILITY:
 			_brain.vanish()
+	return true
+
+
+## Carga lo justo para alcanzarlo, sin dejar de mirarlo, y sale.
+func _charge(delta: float) -> bool:
+	var foe := _foe()
+	var dash = _body.abilities.dash
+	if foe == null or (not dash.charging and _time > 0.2):
+		# Cambiar de mano antes de soltar F anula la carga.
+		dash.cancel()
+		_finish(DOUBT)
+		return false
+	_brain._aim_at(Controller.chest_of(foe) + _error * _gap(foe) * 0.5, delta)
+	if dash.charging and dash.reach(_body.abilities.values(Abilities.SUPER_DASH), dash.charge) >= minf(_gap(foe) + 0.5, _dash_reach()):
+		_brain.input.set_held(&"function", false)
+		_time = 0.0
+		_phase = Phase.CAST
 	return true
 
 

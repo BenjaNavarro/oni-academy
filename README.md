@@ -6,17 +6,22 @@ Las mecánicas actuales incluyen:
 
 - Caminata, carrera y control del movimiento en pendientes.
 - Saltos normales y cargados, bunny hop y gestión de estamina.
-- Esquivas hacia delante, a los lados y hacia atrás, rodadas y deslizamiento.
+- Esquivas hacia delante, a los lados y hacia atrás, [rodadas en carrera](#rodada-en-carrera), y [deslizamiento con barrida](#deslizamiento-y-barrida) desde el bunny hop.
 - Posturas de pie, agachado y tumbado, giros aéreos y zambullida.
 - Tropiezo al correr contra obstáculos bajos, con rodada de recuperación y caída a alta velocidad.
 - Wall run por pasos, saltos de pared, agarre y subida de cornisas.
 - Gancho de balanceo para llegar a lugares altos.
-- Progresión en las arenas: al caer, tu marcador da puntos para mejorar atributos y habilidades.
+- Súper dash, golpes lanzados desde la esquiva o el bunny hop, y armas iguales por pares.
+- [Munición por tipo de arma](#munición-por-tipo-de-arma) y [escudo antidisturbios](#escudo-antidisturbios).
+- [Armadura por piezas](#armadura-por-piezas) y [modo ogro](#modo-ogro) en las arenas.
+- Arenas con varios pisos y un modo **Último en pie**, con una zona que se va cerrando.
+- Progresión en las arenas: al caer, tu marcador da puntos para mejorar atributos, combate y habilidades.
+- [Personajes](#personajes) a tu gusto, tú y cada bot: skin, cuerpo, mano y arma favoritas, y comportamiento.
 - Cámara con órbita y efectos de movimiento, y un panel de depuración que se muestra u oculta con **F3**.
 
 El proyecto usa **Jolt Physics** (`physics/3d/physics_engine` en `project.godot`). El ragdoll lo necesita: con Godot Physics, las articulaciones entran en resonancia al golpear el suelo y el cuerpo sale disparado.
 
-**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots), la [**arena**](#arena-configurable), que se juega contra bots y con las reglas que elijas, y la [**carrera de tackles**](#carrera-de-tackles). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
+**F5** abre el [menú principal](scenes/main_menu.tscn), donde se elige entre el **mapa de movimiento** ([`scenes/movement_test.tscn`](scenes/movement_test.tscn), sin bots), la [**arena**](#arena-configurable), que se juega contra bots y con las reglas que elijas, [**Último en pie**](#último-en-pie), con una sola vida y una zona que se cierra, y la [**carrera de tackles**](#carrera-de-tackles). Se maneja con el ratón o con las flechas y Enter, y se vuelve a él desde la pausa (**Esc**). Para ir directo a un mapa, abre su escena y pulsa **F6**. Los mapas del menú están en la lista `MAPS` de [main_menu.gd](scripts/main_menu.gd).
 
 En el **mapa de movimiento** empiezas con las diez habilidades al máximo (Acrobacias al nivel 4 y las demás al 3). La **rueda hacia arriba** selecciona el poder y **F** lo activa. Empuje funciona automáticamente al correr, esquivar o hacer bunny hop, y Superreflejo, al cubrirte. Pulsa **T** para practicar con un rival. Puedes cambiar el nivel de prueba en `CombatPractice > Ability Rank` de la escena. **B** pone o quita un **tirador** delante que dispara con pistola cada 1,2 s, para probar Superreflejo con los puños o con un arma cuerpo a cuerpo (mantén el clic derecho); sus balas no matan. En las arenas se siguen comprando los poderes.
 
@@ -27,6 +32,8 @@ Los parámetros del personaje se ajustan desde el inspector. La interfaz [`Movem
 Tropezar sin caer no suelta lo que se lleva en brazos.
 
 Correr contra algo que llega entre 8 y 50 cm sobre los pies engancha el pie: el personaje pasa por encima trastabillando, pierde equilibrio y durante un momento no puede girar, saltar ni atacar. **C** al volver a apoyar lo convierte en una rodada, que salva parte del equilibrio. Caminando o agachado no se tropieza, y un salto apurado todavía libra el obstáculo.
+
+**Esquivar** contra un obstáculo bajo (Espacio, también hacia los lados o en el aire) es lo mismo que correr contra él: corta la esquiva, cuesta **equilibrio** y no postura, y sigues adelante trastabillando. Por la velocidad de la esquiva sola no te caes; sin equilibrio, sí. Contra una pared o algo más alto sigue siendo un choque, que cuesta postura.
 
 Se cae (ragdoll) desde 7,5 m/s, sin equilibrio o al engancharse otra vez antes de recuperarse. Los límites se ajustan en los grupos **Tropiezo** y **Empujones** del inspector.
 
@@ -104,7 +111,7 @@ Al pulsar un número, la mano principal busca el arma en su sitio del cuerpo y l
 
 **Apoyarse en una pared.** Quieto y de pie junto a una pared, **Q** inclina el cuerpo hasta apoyar en ella el hombro o la espalda, según hacia dónde mires. La cámara y el hombro adelantado pasan al lado libre, el arma sigue en su mano, y puedes apuntar, disparar y recargar. Otra **Q** te separa y cambia de hombro. También te separas al moverte, saltar, agacharte, golpear, cubrirte o mirar de frente a la pared. La inclinación termina en el primer contacto: con la mochila o un arma larga a la espalda te recuestas menos. Lejos de una pared, de frente a ella o junto a un muro más bajo que los hombros, **Q** solo cambia de hombro. El alcance está en [wall_lean.gd](scripts/player/wall_lean.gd) y la pose en [wall_lean_pose.gd](scripts/player/animation/wall_lean_pose.gd).
 
-Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con reserva ilimitada para las pruebas. Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas, restan postura y hacen reaccionar al torso según el lado del impacto. También empujan objetos físicos. Puedes anticipar el siguiente clic hasta 85 ms antes de que termine la espera entre disparos.
+Ambas armas de fuego disparan una vez por pulsación. Mantén el clic derecho para acercar la cámara y reducir el paso. **R** recarga con la [munición del inventario](#munición-por-tipo-de-arma). Cambiar de arma interrumpe la recarga y conserva la munición de cada cargador. La mira indica el punto al que apunta la cámara. Si una pared tapa el cañón, el disparo se detiene en ella. Los disparos causan heridas, restan postura y hacen reaccionar al torso según el lado del impacto. También empujan objetos físicos. Puedes anticipar el siguiente clic hasta 85 ms antes de que termine la espera entre disparos.
 
 Con un arma cuerpo a cuerpo, cada clic izquierdo es un golpe, y el clic derecho durante la preparación lo convierte en amague. Sin dirección, el arma barre desde el lado de la mano que la lleva. Invierte el recorrido con **A** o **D**. **W** corta desde arriba, **S** desde abajo y las diagonales combinan ambos ejes. La maza se prepara antes; el montante llega más lejos y quita más postura.
 
@@ -134,16 +141,56 @@ Si el arma toca una pared, un poste, una caja o el suelo, rebota desde el punto 
 
 Ajusta los disparos en [weapon_controller.gd](scripts/player/weapons/weapon_controller.gd), las armas cuerpo a cuerpo en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y los agarres en [weapon_pose.gd](scripts/player/animation/weapon_pose.gd). Después de importar el proyecto, ejecuta la prueba con `godot --headless --fixed-fps 60 --script tools/test_weapons.gd`.
 
+**Lanzar.** **G** mantenido carga y al soltarlo se lanza lo que llevas en la mano; con **F** sale la granada de la mano secundaria. El brazo carga por encima del hombro, pasa como un látigo y sigue de largo, y el objeto sale a los 0,25 s de pedirlo. Si te aturden o te tiran antes, no llega a salir y conservas el objeto. El gesto está en [throw_pose.gd](scripts/player/animation/throw_pose.gd) y [throw_arm.gd](scripts/player/animation/throw_arm.gd).
+
+### Munición por tipo de arma
+
+Cada arma gasta la de su tipo, y ninguna otra le sirve:
+
+| Munición | Armas | Peso por unidad |
+| --- | --- | --- |
+| De pistola | Pistola y subfusil | 0,012 kg |
+| De rifle | Rifle y las dos carabinas | 0,025 kg |
+| Cartuchos | Escopeta | 0,045 kg |
+| Virotes | Ballesta | 0,05 kg |
+| Flechas | Arco | 0,03 kg |
+| Celdas de riel | Riel | 0,12 kg |
+| Granadas de lanzador | Lanzagranadas | 0,23 kg |
+| Cinta | Minigun | 0,012 kg |
+| Misiles | Redentor | 1,8 kg |
+
+- **En el mapa de movimiento** la llevas en el inventario y **R** saca de ahí lo que falte; si queda menos de un cargador, entra lo que haya. Las armas aparecen cargadas, y hay una pila de cada tipo en el suelo, detrás de las armas. El panel muestra `en el arma/en el inventario`.
+- **En las arenas** cada caja trae la de un tipo, el de alguna de las armas que hay en el mapa, y al volver a aparecer pasa al siguiente. Solo se recoge si llevas un arma que la use. La pistola sigue sin gastar.
+- En los demás mapas la reserva no se acaba. Se cambia con **`Ammo From Inventory`** en el nodo Player.
+
+Qué gasta cada arma es `ammo`, en [gun_catalog.gd](scripts/player/weapons/gun_catalog.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_arsenal.gd`.
+
+### Arco, ballesta, carabinas y bastón
+
+Están en la fila más alejada del suelo del mapa de movimiento, junto a una segunda pistola, katana, daga y maza para llevar [armas iguales por pares](#dos-manos-y-acceso-rápido), y repartidas por las arenas. Comparten tecla con otras: cada pulsación pasa a la siguiente que lleves.
+
+| Tecla | Arma | Cómo pega |
+| --- | --- | --- |
+| 2 | Carabina | 12 cartuchos, ligera y seguida: 21 de daño cada 0,2 s |
+| 2 | Carabina de palanca | 8 cartuchos: 32 de daño, pero hay que accionar la palanca entre tiros |
+| 8 | Ballesta | 64 de daño; el virote sale recto y rápido, y montarla lleva 1,35 s |
+| 8 | Arco | Mantén el clic para tensar (0,8 s) y suelta. Cuanto más tenso, más lejos, más recta y más fuerte sale: hasta 58 |
+| 4 | Bastón | A dos manos, ligero y largo: hiere poco y desequilibra mucho |
+
+Las **flechas y los virotes vuelan**: caen con la distancia, así que hay que apuntar por encima y adelantarse a quien corre. Se quedan clavados donde dan, también en los cuerpos.
+
+El **subfusil** se puede llevar en una mano con algo en la otra, pero abre el tiro 2,6 veces más (`single`, en [gun_catalog.gd](scripts/player/weapons/gun_catalog.gd)). El vuelo de las flechas está en [arrow.gd](scripts/player/weapons/arrow.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_new_weapons.gd`.
+
 ## Armas pesadas
 
-El **montante**, la **alabarda**, el **redentor** y la **minigun** pesan al girar: por rápido que muevas el ratón, el personaje no gira más deprisa que esto, y lo que sobra se pierde. Vale también para los bots, así que rodearlos sirve. El escudo tiene su propio límite; solo afecta al giro, no a mirar arriba o abajo.
+El **montante**, la **alabarda**, el **redentor** y la **minigun** pesan al girar: por rápido que muevas el ratón, el personaje no gira más deprisa que esto, y lo que sobra se pierde. Vale también para los bots, así que rodearlos sirve. El escudo tiene su propio límite; este límite solo afecta al giro, no a mirar arriba o abajo.
 
 | En la mano | Grados por segundo |
 | --- | --- |
 | Montante | 218 (141 en pleno golpe) |
 | Alabarda | 172 (112 en pleno golpe) |
 | Redentor | 149 |
-| Minigun | 160 |
+| Minigun | 120 |
 | Escudo | 206 bajado, 149 levantado y 80 en plena carga |
 
 En el **mapa de movimiento** esas cuatro armas no se pueden guardar en el cuerpo: recogerlas es empuñarlas, y caen al suelo al cambiar de arma, abrir el inventario (**Tab**), usar una escalera de mano, colgarte del [gancho](#gancho), ser derribado o morir. Se apaga con `Heavy In Hands Only` en el nodo Player de la escena.
@@ -154,6 +201,10 @@ En el **mapa de movimiento** esas cuatro armas no se pueden guardar en el cuerpo
 | Redentor | El tubo del antiguo lanzacohetes: un cohete cada vez, lento, enorme, con 10 m de explosión |
 | Minigun | Automática, 150 balas; los cañones tardan 0,6 s en girar antes del primer disparo |
 
+La **minigun** pesa 28 kg y se lleva a la altura de la cadera, colgando de sus dos asas; se dispara desde ahí también al apuntar. Con la fuerza normal te deja en sobrecarga: andas a un 73 % de la velocidad, saltas menos, gastas más estamina y no puedes correr. La mochila no la alivia mientras va en las manos, pero la **Fuerza** sí. El peso está en [item_catalog.gd](scripts/inventory/item_catalog.gd) y la altura, en `HIP_OFFSET` de [weapon_pose.gd](scripts/player/animation/weapon_pose.gd).
+
+El **redentor** se recarga por detrás, como un mortero: el personaje baja el tubo con la boca trasera hacia arriba, saca un misil de la cadera, lo deja caer dentro y lo empuja hasta el fondo. Son 4 segundos y, si algo corta la recarga, hay que empezar de nuevo. Tumbado se recarga como las demás armas. Los tiempos son las constantes `BREECH_*` de [weapon_pose.gd](scripts/player/animation/weapon_pose.gd).
+
 Los límites de giro están en [turn_weight.gd](scripts/player/turn_weight.gd) y las armas, en [gun_catalog.gd](scripts/player/weapons/gun_catalog.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_stealth_heavy.gd`.
 
 ## Dos manos y acceso rápido
@@ -162,7 +213,8 @@ Cada mano tiene su propia selección. **Rueda hacia abajo** (o **0–4**) cambia
 
 - **Mano dominante:** cada personaje es diestro o zurdo (`dominant_hand`, grupo **Combate** del inspector; diestro si no se toca). El arma principal va siempre en esa mano y la secundaria en la otra. **Q** solo cambia la cámara y la orientación del cuerpo.
 - El **rifle** y el **montante** ocupan las dos manos: elegir algo para la secundaria los guarda, y sacarlos vuelve a dejar la secundaria libre. La **maza** usa una mano.
-- La **pistola** es versátil: con la otra mano libre se empuña a dos manos; con algo en la otra mano, a una. Puede ir en la secundaria junto a la maza, pero no en las dos manos a la vez (solo hay una pistola en el inventario).
+- La **pistola** es versátil: con la otra mano libre se empuña a dos manos; con algo en la otra mano, a una. Puede ir en la secundaria junto a la maza.
+- **Armas iguales por pares:** con dos pistolas, katanas, dagas, cuchillas, mazas o lumas en el inventario, va una en cada mano. Con dos pistolas, el clic dispara la que esté lista y **F**, la otra; se dispara el doble, con menos puntería. Con las de mano, el clic golpea con la principal y **F** con la secundaria. La segunda katana solo va con otra katana.
 - **F** hace todo. Primero recoge, suelta o interactúa con lo que haya al alcance. Si no hay nada: con la mano libre da un **puñetazo** con ella (los ganchos entran hacia dentro); con las dos manos en el arma (rifle, montante, alabarda, katana a dos manos…) **empuja** con ella, casi sin herir, para apartar y desequilibrar; con una habilidad elegida, la usa; y con telequinesis, levanta lo que hay bajo la mira. Con la pistola en la secundaria, F apunta y dispara; con daga o maza, golpea con ella (es la única forma: el clic nunca usa la secundaria); con escudo, golpe de escudo; con la cuerda, carga y lanza el gancho; con botiquín o venda, los usa (1,2 s y 0,8 s). El botiquín detiene el sangrado y cura 40; la venda solo detiene el sangrado.
 - **Telequinesis**. Una vez desbloqueada, apunta con la mira a un objeto suelto (caja, balón, objeto del suelo) a menos de **16 m** en el primer nivel y de hasta **120 kg**, y pulsa **F**. Mientras está elegida se ve el punto de mira en el centro de la pantalla. Se pone turquesa y aparece una marca sobre lo que se puede levantar. El objeto flota delante de ti, entre 2,2 y 4,5 m, a donde mire la cámara, rodeado de dos anillos de luz, y la mano secundaria lo apunta. Sostenerlo y lanzarlo cuesta **concentración**, no estamina: es el recurso de las [habilidades](#progresión-en-las-arenas) (100 de base, recupera 8 por segundo tras 1 s sin usarlas, en el grupo **Concentración** del inspector). El coste por segundo depende de la masa. Lanzar cuesta 13,6 / 11,2 / 8,8 según el nivel. **F** lo suelta y **G** o el **clic izquierdo** lo lanzan hacia la mira (hasta 18,7 m/s en el primer nivel, menos si pesan mucho), aunque lleves el rifle. También levanta a otros personajes, estén de pie, derribados o muertos: el cuerpo queda suspendido, no puede actuar y no se levanta hasta que lo sueltas. Al lanzarlo sale a 13,2 m/s en el primer nivel y estrellarse le hace daño y le resta postura con las mismas reglas que un choque. Sostener 75 kg cuesta 13,6 / 11,2 / 8,8 de concentración por segundo. Se suelta solo si cambias la mano secundaria, recoges algo en brazos, te quedas sin concentración o se atasca. En las arenas se le puede subir el alcance, la fuerza y el ahorro (ver [Progresión en las arenas](#progresión-en-las-arenas)). Está en [telekinesis.gd](scripts/player/telekinesis.gd).
 - Recoger cualquier objeto en brazos sigue guardando el arma principal.
@@ -203,7 +255,7 @@ El **escudo** (3,5 kg) va colgado a la espalda, por fuera de la mochila. En el m
 
 Cada bloqueo gasta estamina; sin ella, la guardia cede y el golpe entra completo. Tumbado no se puede bloquear.
 
-**Balas.** El escudo detiene las que atraviesan su silueta antes de llegar al cuerpo, esté donde esté: levantado tapa torso y vientre y deja fuera la cabeza y las piernas; bajado, solo el costado; a la espalda, protege por detrás. Levantado, cada bala cuesta estamina y algo de postura; a la espalda, nada. No cubre explosiones. La silueta es `SHIELD_ROWS` de [item_models.gd](scripts/inventory/item_models.gd).
+**Balas.** El escudo detiene las que atraviesan su silueta antes de llegar al cuerpo, esté donde esté: levantado tapa torso y vientre y deja fuera la cabeza y las piernas; bajado, solo el costado; a la espalda, protege por detrás. Levantado, cada bala cuesta estamina y algo de postura; a la espalda, nada. No cubre explosiones. La silueta es `rows`, en [shield_catalog.gd](scripts/player/shield_catalog.gd).
 
 **La cabeza es el punto débil:** una bala ahí hace el doble de daño (`HEAD_MULTIPLIER` y `HEAD_RADIUS` en [player.gd](scripts/player.gd)). En la arena de armas avisa con «¡A la cabeza!».
 
@@ -213,9 +265,24 @@ El poder **Escudo de energía** hace lo mismo sin llevar nada, a cambio de conce
 
 Las reglas están en [melee_guard.gd](scripts/player/melee/melee_guard.gd) y [melee_controller.gd](scripts/player/melee/melee_controller.gd), los tiempos del golpe en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd), la pose en [off_hand_pose.gd](scripts/player/animation/off_hand_pose.gd) y el modelo en [item_models.gd](scripts/inventory/item_models.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_shield.gd`.
 
+### Escudo antidisturbios
+
+Es una lámina transparente de 2,6 kg, más alta que el escudo de acero (1,03 m): tapa desde la cabeza hasta los muslos y deja ver a través. Se maneja igual. Frente al de acero:
+
+| | Antidisturbios |
+| --- | --- |
+| Giro con él en la mano | Un 35 % más rápido |
+| Estamina que cuesta parar un golpe | Un 25 % menos |
+| Estamina y postura que cuesta parar una bala | Un 70 % más |
+| Empuje y desequilibrio del golpe de escudo | Un 25 % menos |
+
+Los dos están en [shield_catalog.gd](scripts/player/shield_catalog.gd), con la silueta que tapa cada uno.
+
 ## Inventario
 
 El personaje lleva sus objetos en un inventario con peso. Las teclas 1–4 solo equipan un arma si está en él; si el arma equipada sale del inventario, el personaje vuelve a **0**. En el mapa de movimiento, la esquina inferior izquierda muestra la carga y **Tab** abre el menú de inventario.
+
+**Tab** funciona también tumbado. Tumbado, **C** sube a agachado y **Z** se pone de pie.
 
 En ese mapa el personaje aparece **sin nada encima**. Su equipo (montante, rifle, maza, pistola, escudo, mochila y cuerda con gancho) está en fila en el suelo, a la izquierda del punto de partida: recógelo con **F** o desde el menú. Lo que hay en la fila se cambia en `items` del nodo `LooseGear` de [movement_test.tscn](scenes/movement_test.tscn). Para volver a aparecer equipado, restablece *Starting Items* en el nodo Player de esa escena.
 
@@ -224,14 +291,20 @@ En ese mapa el personaje aparece **sin nada encima**. Su equipo (montante, rifle
 | Pistola | 0,9 kg |
 | Rifle semiautomático | 3,8 kg |
 | Maza | 0,9 kg |
+| Luma | 0,7 kg, pila de 2 |
+| Cuchilla | 0,8 kg, pila de 2 |
+| Vibrokatana | 1,2 kg |
+| Espada de dos manos | 1,5 kg |
 | Montante | 2,6 kg |
 | Alabarda | 2,8 kg |
+| Escudo antidisturbios | 2,6 kg |
 | Mochila | 1,4 kg, +15 kg de capacidad |
 | Cuerda con gancho | 1,6 kg |
 | Venda | 0,05 kg, pila de 20 |
 | Botiquín | 0,6 kg, pila de 3 |
 | Munición de pistola | 0,012 kg por bala, pila de 120 |
 | Munición de rifle | 0,025 kg por bala, pila de 90 |
+| Las demás | Ver [Munición por tipo de arma](#munición-por-tipo-de-arma) |
 | Saco de arena | 8 kg, pila de 4 (lastre para probar la carga) |
 
 ### Menú de inventario
@@ -395,9 +468,18 @@ Todo esto es el **combate enlazado** (`Fluid Combat` en el grupo **Combate** del
 
 ### Sigilo
 
-**R** pegado a la espalda de un rival que está de pie lo agarra del cuello y lo mata. Con la **daga** tarda 0,9 s, con la maza o la katana 1,4 s y a manos limpias 2,4 s. La daga sirve también desde la secundaria. No se puede con escudo, con un arma a dos manos ni con un arma de fuego. Cuesta 20 de estamina, y cualquier golpe que recibas mientras tanto lo suelta.
+**R** pegado a la espalda de un rival que está de pie lo agarra del cuello y lo mata. Con la **daga** tarda 0,9 s, con la cuchilla 1,1 s, con la vibrokatana 1,2 s, con la maza, la luma o la katana 1,4 s y a manos limpias 2,4 s. La daga y la cuchilla sirven también desde la secundaria. No se puede con escudo, con un arma a dos manos ni con un arma de fuego. Cuesta 20 de estamina, y cualquier golpe que recibas mientras tanto lo suelta.
 
-**Agachado** y sin correr, los bots no te oyen llegar por detrás. El agarre está en [takedown.gd](scripts/player/melee/takedown.gd) y su pose en [takedown_pose.gd](scripts/player/animation/takedown_pose.gd).
+Los bots **ven y oyen**:
+
+- **Ruido:** los pasos se oyen a 5 m andando y a 10 m corriendo; agachado y sin correr, nada. Las caídas suenan según su velocidad y una pared deja pasar la mitad. Con mucha carga suenas un 30 % más. Los disparos, a 26 m; el arco y la ballesta, mucho menos.
+- **Distraer:** cualquier objeto o arma que lances suena **donde golpea**, y van a mirar ahí. Depende de dónde lo mandes.
+- **Vista:** tardan en reconocerte. A 9 m y con dificultad normal, 0,9 s de pie y 2,3 s agachado; tumbado o quieto, más, y de lejos también. Agachado te ven hasta el 75 % de la distancia, y tumbado, hasta la mitad.
+- **Aviso:** un arco alrededor de la mira señala a quién te está viendo y se llena hasta que te reconoce. Si te escondes con más de la mitad, va a mirar.
+
+La mejora **Sigilo** baja un 36 % lo lejos que se te oye y alarga un 33 % lo que tardan en reconocerte. El ruido está en [noise.gd](scripts/player/noise.gd) y lo que perciben los bots, en [bot_brain.gd](scripts/bots/bot_brain.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_stealth.gd`.
+
+El agarre está en [takedown.gd](scripts/player/melee/takedown.gd) y su pose en [takedown_pose.gd](scripts/player/animation/takedown_pose.gd).
 
 ### Arma en la secundaria
 
@@ -445,6 +527,16 @@ En un salto o un bunny hop puedes dar **un golpe por salto** con lo que lleves: 
 - **Despegar** a mitad de un puñetazo o de un golpe de arma ya no lo corta. Las patadas y las embestidas sí se cortan.
 
 Una caída que obliga a rodar o a frenar el aterrizaje interrumpe el golpe. Los bots esquivan los tuyos y también atacan en el aire (ver [Cómo pelean los bots](#cómo-pelean-los-bots)). Los valores están en `_AERIAL` de [melee_catalog.gd](scripts/player/melee/melee_catalog.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_air_strikes.gd`.
+
+### Golpes lanzados
+
+Un golpe pedido en plena **esquiva**, [**Súper dash**](#habilidades-de-movimiento) o **bunny hop** sale en el acto y se lleva el impulso: el cuerpo entra con él y frena derrapando al terminar.
+
+- Arma un 25 % antes, desequilibra un 70 % más y hiere más cuanto más rápido vas. Un 35 % del empuje atraviesa la guardia.
+- A cambio cuesta un 30 % más de estamina y se tarda más en recuperar: si fallas, pasas de largo y quedas vendido.
+- Desde el paso corto en guardia no hay golpe lanzado: el clic espera a que termine.
+
+Los valores están en `_CHARGE` de [melee_catalog.gd](scripts/player/melee/melee_catalog.gd) y la frenada, en [skid.gd](scripts/player/skid.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_momentum.gd`.
 
 ### Ataques de salto
 
@@ -574,22 +666,27 @@ Los poderes están en [bot_powers.gd](scripts/bots/bot_powers.gd), lo demás en 
 
 ### Armas en el suelo
 
-Se recogen al pasar por encima y vuelven a aparecer. A puño limpio, la primera sale sola a la mano; las demás se guardan y se eligen con su tecla o con la rueda hacia abajo. **0** vuelve a los puños, y se puede patear con cualquiera. Al caer se pierde todo, y el arma que se llevaba en la mano queda 15 s en el suelo.
+Se recogen al pasar por encima y vuelven a aparecer. A puño limpio, la primera sale sola a la mano; las demás se guardan y se eligen con su tecla o con la rueda hacia abajo. **0** vuelve a los puños, y se puede patear con cualquiera. Quien cae **deja en el suelo todo lo que llevaba**, bots incluidos: el arma de la mano a sus pies y el resto alrededor, con las balas y los puntos de armadura que quedaban ([spoils.gd](scripts/bots/spoils.gd)).
 
 | Tecla | Arma | Manos | Cómo pega | Vuelve en |
 | --- | --- | --- | --- | --- |
 | 3 | Maza | Una | Corta y rápida; pega con la cabeza y castiga la guardia | 8 s |
+| 3 | Luma | Una | Más barata y ligera que la maza: hiere poco, pero desequilibra y aturde más | 8 s |
 | 4 | Montante | Dos | Corta en arcos amplios y llega lejos; pegado al rival pierde fuerza | 12 s |
+| 4 | Bastón | Dos | Ligero y largo: hiere poco y desequilibra mucho. Está al norte | 10 s |
+| 4 | Espada de dos manos | Dos | Tan rápida como la katana, más larga y con más peso detrás. No frena el giro | 15 s |
 | 5 | Daga | Una | Rápida y gasta poca estamina, pero hay que pegarse al rival | 8 s |
+| 5 | Cuchilla | Una | De muy cerca, hiere casi como la katana | 8 s |
 | 6 | Katana | Una o dos | La que más hiere de una mano; rompe poco la guardia. Está en el centro del ring | 18 s |
+| 6 | Vibrokatana | Una o dos | Negra, con el filo encendido. Se salta el 70 % de lo que pararía la armadura y castiga más la guardia. Está en la terraza | 25 s |
 | 7 | Alabarda | Dos | La de más alcance, lenta y agotadora; rompe guardias y tira al suelo, pero solo con la punta. Está en la terraza | 18 s |
-| Rueda ↑ | Escudo | La otra | Va a la espalda hasta elegirlo (ver [Escudo](#escudo)) | 30 s |
+| Rueda ↑ | Escudo, o antidisturbios | La otra | Va a la espalda hasta elegirlo (ver [Escudo](#escudo)) | 30 s |
 
 #### Dos manos y dos armas
 
-- **Katana a dos manos:** sola se lleva en una mano. La rueda hacia arriba elige el **agarre a dos manos**: hiere un 20 % más, rompe mejor la guardia, empuja más y bloquear cuesta menos, a cambio de un 15 % más de estamina.
-- **Un arma en cada mano:** con la katana, la daga o la maza en la principal, si llevas además una daga o una maza, va sola a la otra mano. El clic golpea solo con la principal; **F** golpea con la secundaria, que pega un 20 % menos, y alternarlos encadena antes. La katana solo va en la principal.
-- **Elegir:** la rueda hacia arriba cambia entre mano libre, agarre a dos manos (katana), daga, maza y escudo, según lo que lleves, y las habilidades compradas. Un arma larga siempre ocupa las dos manos.
+- **Katana y vibrokatana a dos manos:** solas se llevan en una mano. La rueda hacia arriba elige el **agarre a dos manos**: hiere un 20 % más, rompe mejor la guardia, empuja más y bloquear cuesta menos, a cambio de un 15 % más de estamina.
+- **Un arma en cada mano:** con un arma de una mano en la principal, si llevas además una daga, una cuchilla, una maza o una luma, va sola a la otra mano. El clic golpea solo con la principal; **F** golpea con la secundaria, que pega un 20 % menos, y alternarlos encadena antes. La katana solo va en la secundaria si la principal es otra katana.
+- **Elegir:** la rueda hacia arriba cambia entre mano libre, agarre a dos manos (katanas), armas cortas y escudo, según lo que lleves, y las habilidades compradas. Un arma larga siempre ocupa las dos manos.
 
 Los bots también lo hacen. Los multiplicadores son `BOTH_HANDS` y `OFF_HAND`, en [melee_catalog.gd](scripts/player/melee/melee_catalog.gd); qué arma admite cada agarre, `GRIPPABLE` y `BLADES`, en [off_hand.gd](scripts/player/off_hand.gd).
 
@@ -603,7 +700,7 @@ Los tipos y las dificultades están en [bot_catalog.gd](scripts/bots/bot_catalog
 
 ## Arena de armas
 
-Es la combinación **Tiroteo** de la [arena configurable](#arena-configurable); la escena suelta es [`scenes/gun_arena.tscn`](scenes/gun_arena.tscn). Todos contra todos a tiros, contra 5 bots. Todos parten solo con la pistola y gana el primero que llega a `frag_limit` bajas (20); a los 8 s empieza otra partida, con las [mejoras](#progresión-en-las-arenas) a cero. Los objetos se recogen al pasar por encima y vuelven a aparecer. Al caer se pierde todo y el arma que se llevaba queda 15 s en el suelo.
+Es la combinación **Tiroteo** de la [arena configurable](#arena-configurable); la escena suelta es [`scenes/gun_arena.tscn`](scenes/gun_arena.tscn). Todos contra todos a tiros, contra 5 bots. Todos parten solo con la pistola y gana el primero que llega a `frag_limit` bajas (20); a los 8 s empieza otra partida, con las [mejoras](#progresión-en-las-arenas) a cero. Los objetos se recogen al pasar por encima y vuelven a aparecer. Al caer se pierde todo, y queda en el suelo para quien lo recoja.
 
 | Tecla | Arma | Cómo pega |
 | --- | --- | --- |
@@ -612,12 +709,12 @@ Es la combinación **Tiroteo** de la [arena configurable](#arena-configurable); 
 | 5 | Escopeta | 8 perdigones; fuerte de cerca |
 | 6 | Subfusil | Automático |
 | 7 | Lanzagranadas | Granadas en arco que explotan al dar en alguien o a los 2 s; también dañan a quien dispara |
-| 8 | Riel | Mucho daño y más zoom al apuntar |
+| 8 | Riel | Se carga: mantén el clic (1,1 s) y suelta. A tope hiere 115; más zoom al apuntar |
 | Rueda ↑ y F | Granada | Va en la mano secundaria: F la lanza hacia la mira, rebota y explota a los 2 s. Con un arma de dos manos, elegirla guarda el arma. También daña a quien la lanza. Parten sin ninguna; llevan hasta 4 |
 | Rueda ↑ y F | Telequinesis | Levanta al rival o el objeto que miras y el clic lo lanza (ver [Dos manos y acceso rápido](#dos-manos-y-acceso-rápido)). Requiere comprar el primer nivel |
 | Rueda ↑ y F | Habilidades | Las que hayas comprado; también con un arma de dos manos (ver [Progresión en las arenas](#progresión-en-las-arenas)) |
 
-Blindajes: **chaleco** (50 puntos, detiene el 50 %), **coraza** (100, 70 %) y **barrera de energía** (150, 100 %). Solo cubren balas, explosiones y el [Relámpago](#progresión-en-las-arenas). Además hay **escudos** (van a la espalda; ver [Escudo](#escudo)), ampollas, botiquines y cajas de munición. Los bots también lanzan granadas.
+También hay [armadura por piezas](#armadura-por-piezas). Además hay **escudos** (van a la espalda; ver [Escudo](#escudo)), ampollas, botiquines y cajas de [munición por tipo de arma](#munición-por-tipo-de-arma). Los bots también lanzan granadas.
 
 Se puede disparar mientras te deslizas. Al recargar se anda y corre más lento (`reload_speed_factor`, 0,7), en este y en los demás mapas.
 
@@ -629,14 +726,18 @@ Al elegir **Arena** en el menú se abre una pantalla con las reglas de la partid
 
 | Regla | Opciones |
 | --- | --- |
-| **Mapa** | Patio o Torre |
+| **Mapa** | Patio, Torre, Pagoda, Barranco o Ciudadela |
 | **Armas** | Todas, solo de fuego, solo cuerpo a cuerpo o solo puños |
 | **Poderes** | Sí o no, para ti y para los bots. Sin poderes quedan las Acrobacias |
 | **Progresión** | Sí: todos parten débiles y mejoran al caer. No: todos con la fuerza completa y, si hay poderes, todos al nivel 2 |
 | **Inventario** | Libre o realista |
+| **Modo ogro** | No, tú o uno de los bots: todos contra él (ver [Modo ogro](#modo-ogro)) |
+| **Armaduras** | Por piezas o ninguna |
 | **Bots**, **Dificultad** | De 1 a 8; fácil, normal o difícil |
-| **Bando** | Todos contra todos, o los bots contra ti |
+| **Rivales** | Todos contra todos, o los bots contra ti. Con modo ogro no se elige |
 | **Gana quien llegue a** | 5 a 50 derribos |
+
+Cómo es cada bot (cuerpo, arma favorita, estilo de pelea) se elige aparte, en [Personajes](#personajes).
 
 La fila **Combinación** trae cinco ya hechas, que no tocan los bots ni su dificultad:
 
@@ -648,17 +749,188 @@ La fila **Combinación** trae cinco ya hechas, que no tocan los bots ni su dific
 | Supervivencia | Patio | Todas | No | No | Realista | 10 |
 | Puño limpio | Patio | Puños | No | No | Libre | 15 |
 
+Los mapas, del más llano al más grande:
+
+| Mapa | Tamaño | Alturas | Cómo es |
+| --- | --- | --- | --- |
+| Patio | 47 × 47 m | 0 / 2 m | Abierto, con almacén y terraza |
+| Torre | 44 × 44 m | 0 / 2,5 m | Una torre baja y líneas de tiro largas |
+| **Pagoda** | 47 × 47 m | 0 / 3,2 / 6,4 / 9,6 m | Una pagoda de cuatro pisos rodeada de adarves, unidos por puentes |
+| **Barranco** | 44 × 44 m | 0 / 3 / 6 m | Terrazas y puentes a los dos lados de un precipicio: quien cae, no vuelve |
+| **Ciudadela** | 84 × 84 m | −3 a 9,6 m | Aldea con tejados que se pisan, cantera escalonada, río seco y una pagoda en el centro |
+
+A todos los pisos se sube por rampas y escaleras, y también trepando, con el gancho o corriendo por la pared. Los **bots** suben por las rampas y bajan dejándose caer por el borde cuando ataja (los `NavigationLink3D` de `Drops`); en cambio, delante de un precipicio se frenan, así que al vacío hay que echarlos. Se añaden `Drops` y puntos de ronda moviendo nodos en la escena, como el resto del mapa.
+
 **Inventario realista.** Las cosas del suelo se recogen con **F** y pesan: armas, munición, blindaje y botiquines. **Tab** abre el inventario y **G** lanza el arma.
 
 - **Capacidad:** 12 kg en vez de 25, más lo que dé Fuerza. Hay tres **mochilas** por el mapa, con 15 kg más cada una.
-- **Recarga:** todas las armas de fuego usan su cargador. La munición que recoges va suelta, y **R** rellena con ella el cargador (si se vacía, se recarga solo). El panel muestra lo que queda en el cargador y lo suelto: `5 / 15`. La pistola también recarga, pero su munición no se acaba. Con el inventario libre sigue recargando solo la pistola.
+- **Recarga:** todas las armas de fuego usan su cargador. La munición que recoges va suelta, separada por tipo, y **R** rellena con ella el cargador (si se vacía, se recarga solo). El panel muestra lo que queda en el cargador y lo suelto: `5 / 15`. La pistola también recarga, pero su munición no se acaba. Con el inventario libre sigue recargando solo la pistola.
 - **En el suelo:** armas, munición y equipo están tirados, a su tamaño real y sin la base de color, también lo que suelta quien cae.
 - **Movilidad:** se aplica la tabla de [Efectos de la carga](#efectos-de-la-carga): desde el 40 % andas y saltas menos y te cansas antes. Al mirar algo ves cómo te dejaría.
-- **Blindaje:** el chaleco pesa 3 kg, la coraza 8 y la barrera de energía 1,5.
+- **Armadura:** cada pieza pesa lo suyo, de 0,6 kg el casco ligero a 8 la coraza.
 - **Botiquín:** se guarda y se usa cuando haga falta, no al recogerlo.
 - **Los bots** cuentan el peso al elegir qué recoger, buscan mochilas y sueltan lo que les sobra.
 
-Las reglas y las combinaciones están en [arena_rules.gd](scripts/arena/arena_rules.gd), la pantalla en [arena_setup.gd](scripts/arena/arena_setup.gd) y lo que cambia en la partida, en [configured_arena.gd](scripts/arena/configured_arena.gd). Para añadir una combinación basta una fila en `PRESETS`. Los mapas son [`arena_patio.tscn`](scenes/arena_patio.tscn) y [`arena_tower.tscn`](scenes/arena_tower.tscn), que heredan de las dos arenas anteriores: un cambio en ellas se ve también aquí. Prueba: `godot --headless --fixed-fps 60 --script tools/test_arena_rules.gd`.
+Las reglas y las combinaciones están en [arena_rules.gd](scripts/arena/arena_rules.gd), la pantalla en [arena_setup.gd](scripts/arena/arena_setup.gd) y lo que cambia en la partida, en [configured_arena.gd](scripts/arena/configured_arena.gd). Para añadir una combinación basta una fila en `PRESETS`. [`arena_patio.tscn`](scenes/arena_patio.tscn) y [`arena_tower.tscn`](scenes/arena_tower.tscn) heredan de las dos arenas anteriores: un cambio en ellas se ve también aquí. [`arena_pagoda.tscn`](scenes/arena_pagoda.tscn), [`arena_gorge.tscn`](scenes/arena_gorge.tscn) y [`arena_citadel.tscn`](scenes/arena_citadel.tscn) son mapas propios. Prueba: `godot --headless --fixed-fps 60 --script tools/test_arena_rules.gd`.
+
+## Arena en equipos
+
+Tu equipo, el azul, contra el rojo, de 2 a 4 por lado; de fábrica, 3, porque con 4 el juego ya va más lento. Cada equipo aparece en su mitad del mapa y sus derribos se suman; tumbar a un compañero no puntúa, pero los golpes le duelen. Los brazaletes son del color del equipo. Usa las reglas de *Arena configurable*, con tres combinaciones propias.
+
+En **Escuadras** se elige quién acompaña al capitán:
+
+| | Bot (capitán) | NPC (tropa) |
+| --- | --- | --- |
+| Equipo | Lo que encuentra | El de su clase: escudero, piquero, espadachín, fusilero, asaltante, escopetero o púgil |
+| Aprende | Sí | No |
+| Poderes y mejoras | Sí | No |
+| Decide | El plan de todos | Obedece |
+
+Con **Todos por igual** no hay tropa: todos son bots.
+
+- **Planes:** avanzar juntos, rodear o aguantar. El capitán cambia de plan cada 25 s, o antes si pierde terreno, y repite el que mejor le ha ido en esa partida. Con dos menos en pie, repliega.
+- **Lo que saben:** solo lo que alguno de ellos ha visto en los últimos 7 s.
+- **Sin capitán:** la tropa sigue con la última orden hasta que vuelva. Tumbarlo primero sirve.
+- **Tu capitán:** lo que manda sale arriba al centro; tú vas por libre.
+
+### Capturar la bandera
+
+La bandera se roba tocándola y puntúa en tu base, con la tuya en su sitio. Se cae si derriban a quien la lleva; ahí la devuelve cualquiera de los suyos al tocarla o vuelve sola a los 20 s. Con ella no se puede ser invisible. Cada captura vale 2 puntos para mejoras.
+
+### Lo que aprende un bot
+
+Vale en todas las arenas. Se borra al empezar otra partida y no lo hace la tropa. Pesa un 25 % en fácil, un 60 % en normal y todo en difícil.
+
+- **Tus golpes:** si repites siempre el mismo, lo para y lo esquiva más. Si varías, no te adivina nada.
+- **Tu guardia:** cuanto más te cubres, más te agarra.
+- **Quién gana:** si lo tumbas varias veces seguidas, deja de ir de frente: busca tu espalda y pelea de lejos si tiene con qué.
+- **Su vida:** malherido, corta la pelea para ir por salud si la tiene cerca.
+
+Los equipos están en [teams.gd](scripts/arena/teams.gd), los planes en [squad.gd](scripts/arena/squad.gd), las banderas en [flags.gd](scripts/arena/flags.gd) y la memoria en [bot_memory.gd](scripts/bots/bot_memory.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_teams.gd`.
+
+### ¿Un modo RTS?
+
+Se puede, a pequeña escala. Las órdenes ya existen: `squad.gd` reparte avanzar, aguantar, robar, perseguir y escoltar. Faltaría que las diera el jugador (cámara cenital, selección y clic en el mapa) y algo por lo que pelear, como puntos de control.
+
+El límite es el coste de cada personaje, unos 1,5 ms por paso de física, casi todo en cuerpo y animación y no en decidir. Medido sin pantalla en la Ciudadela, con 16,7 ms disponibles a 60 Hz:
+
+| Equipos | Con cerebros | Sin cerebros |
+| --- | --- | --- |
+| 4 contra 4 | 17,8 ms | |
+| 8 contra 8 | 29,7 ms | 25,8 ms |
+| 16 contra 16 | 55,9 ms | 48,1 ms |
+
+- **Con lo que hay:** un modo de comandante de hasta 4 contra 4, en el que das las órdenes a tu tropa.
+- **Un RTS con decenas de unidades:** pide antes una unidad simplificada, sin las poses ni la física completas del personaje.
+
+## Armadura por piezas
+
+Cada pieza cubre su zona y solo esa. Se combinan como quieras, se gastan con lo que paran y al quedarse sin puntos se rompen. Se ven puestas sobre el cuerpo y el panel muestra lo que le queda a cada una.
+
+| Zona | Ligera | Pesada |
+| --- | --- | --- |
+| Cabeza | Casco ligero: 25 puntos, detiene el 45 % | Yelmo: 50, 70 % |
+| Torso | Chaleco: 50, 50 % | Coraza: 100, 70 % |
+| Brazos | Brazales: 25, 45 % | Hombreras: 50, 65 % |
+| Piernas | Rodilleras: 25, 45 % | Grebas: 50, 65 % |
+
+La **barrera de energía** (150, 100 %) va en el torso. Contra balas cuenta la zona exacta donde dan. Contra golpes detienen la mitad que contra balas: los que vienen por alto van a la cabeza, los bajos a las piernas y el resto al torso. Una explosión o un [Relámpago](#progresión-en-las-arenas) los para sobre todo el torso, y las demás piezas ayudan un poco.
+
+Las piezas están en [armor_catalog.gd](scripts/player/armor/armor_catalog.gd), lo que se lleva puesto en [body_armor.gd](scripts/player/armor/body_armor.gd) y los modelos en [armor_models.gd](scripts/player/armor/armor_models.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_armor.gd`.
+
+## Modo ogro
+
+Una mole de 2,6 m: lenta, sobre todo al girarse, y muy fuerte. Se elige en la [arena](#arena-configurable) y en *Último en pie*: **Tú** o **Un bot**.
+
+**Todos contra el ogro.** Los demás forman un solo bando, tú incluido si no eres el ogro, y no se atacan entre ellos (un golpe perdido sí hace daño). Con el ogro, la regla *Rivales* desaparece del menú.
+
+- **Gana** el ogro si llega a la meta de derribos, o los demás si llegan entre todos. Derribar al ogro puntúa a todo el bando, también para mejorar; derribar a un aliado, a nadie.
+- En **Último en pie** se acaba cuando cae el ogro o cuando no queda nadie más. Si caes tú, tu bando todavía puede ganar.
+- **En pantalla,** el nombre del ogro sale en rojo y el de los aliados en turquesa. Bajo la clasificación está el total de cada bando.
+- El ogro aguanta más cuantos más van contra él, y más si hay armas de fuego. Sin progresión parte además con más fuerza y velocidad. Se ajusta en `GRIT_*` y `FULL_LEVELS` de [ogre_catalog.gd](scripts/player/ogre/ogre_catalog.gd).
+
+| | Ogro | Persona |
+| --- | --- | --- |
+| Giro | 86° por segundo; 40° a medio golpe | Sin límite con las manos vacías |
+| Carrera | Un 26 % más lenta | — |
+| Vida, postura y equilibrio | 2,8, 2,4 y 2,6 veces; en la arena, vida y postura cambian con los rivales | — |
+
+- **Clic, zarpazo:** barre a todos los que tiene delante, a la altura de la cabeza. **A** o **D** eligen el lado; sin ellas, alterna de mano. Quien se agacha a tiempo lo esquiva.
+- **V, mazazo:** los dos puños al suelo. Atraviesa buena parte de la guardia y la onda aparta y desequilibra a quien pisa cerca; saltando no llega.
+- Los golpes sueltos no lo interrumpen. Un golpe que quite mucha postura, sí, y un desvío lo deja abierto más tiempo que a una persona.
+- **Espacio, salto alto:** mantenlo. El primer tramo del indicador es el salto normal (1 m); el segundo, 0,6 s más, llega a unos 5 m y gasta hasta 20 puntos más de estamina. En el aire se dirige con el movimiento. Aguanta caídas un 40 % más rápidas que una persona, así que su propio salto no le hace daño. Un bot lo usa para caer junto a quien tiene a entre 4,5 y 8,5 m, o en otro piso, si hay techo de sobra; se le ve encogerse antes.
+- **R, agarre:** alarga la mano libre y levanta por el pecho a quien pille delante. Con alguien en la mano, **mantén el clic** para medir la fuerza (0,8 s hasta el tope) y suéltalo para lanzarlo hacia donde miras, de 5 a 15 m/s. Contra un muro o contra otro rival hace daño a los dos.
+  - Puede fallar dos veces: la mano tarda 0,34 s en cerrarse, tiempo de sobra para apartarse, y el tiro va donde apuntes. La guardia no lo para.
+  - Lo sostiene 3,5 s como mucho y anda más lento. Se le quita al agarrado rompiéndole la postura o derribándolo.
+- No lleva poderes, y no esquiva, rueda, se tumba ni se cubre. Tampoco se lo puede agarrar por la espalda.
+
+**Juggernaut.** Donde hay armas de fuego, el ogro va con una minigun que recarga pero no se acaba, y con la armadura pesada entera: yelmo, coraza, hombreras y grebas, con el doble de puntos cada una. Mientras dispara gira a 54° por segundo. Conserva el mazazo y el agarre, y al quedarse sin placas vuelve a ser el ogro de siempre. Se le gana por los lados, y arrancándole las piezas. Un bot avanza disparando hasta 3 m y ahí agarra o golpea. Está en `GUN`, `PLATING` y `PLATING_FACTOR` de [ogre_catalog.gd](scripts/player/ogre/ogre_catalog.gd), y el agarre, en [ogre_grab.gd](scripts/player/ogre/ogre_grab.gd).
+
+**Animaciones.** Son suyas: no usa los clips de andar ni los puños de una persona. El cuerpo se calcula entero en [ogre_pose.gd](scripts/player/ogre/ogre_pose.gd), y la IK de pies lo adapta después a rampas y escaleras.
+
+- **Pisadas:** cada pie se queda clavado donde pisa hasta que le toca dar el paso, así que no patina. Al girar sobre sí mismo recoloca los pies de uno en uno, y de lado un pie pasa por delante del otro. Están en [ogre_feet.gd](scripts/player/ogre/ogre_feet.gd): largo de zancada, tiempo en el suelo y cuánto aguanta un pie fuera de sitio.
+- **Peso:** el cuerpo cae sobre el pie que pisa y rebota con cada pisada; los brazos cuelgan y llegan tarde. A la carrera se echa encima. Quieto respira con todo el pecho, y cansado resuella.
+- **Zarpazo:** echa atrás la pierna y el brazo, y entra con los dos a la vez, con la garra abierta. **Mazazo:** se encoge, se estira con los puños en alto y cae entero hasta el suelo. La mano sigue el mismo recorrido con el que hiere.
+- **Reacciones:** encoge las piernas al saltar, se hunde al caer y se tambalea si le desvían un golpe. Derribarse, levantarse, trepar y cargar objetos siguen siendo los de una persona.
+
+`_stand`, `_carry_on`, `_fly`, `_reel`, `_maul` y `_slam` dan forma a cada momento, y los muelles `LOOSE`, `ARMING` y `SNAP`, la inercia.
+
+Los números están en [ogre_catalog.gd](scripts/player/ogre/ogre_catalog.gd) y sus golpes, en `Kind.MAUL` y `_MAUL_CUTS` de [melee_catalog.gd](scripts/player/melee/melee_catalog.gd). Para poner un ogro en otra escena, marca **`Is Ogre`** en el nodo Player, y también **`Is Juggernaut`** para darle la minigun. Prueba: `godot --headless --fixed-fps 60 --script tools/test_ogre.gd`; admite secciones, como `-- agarre salto`.
+
+## Personajes
+
+**Personajes**, en el menú principal, cambia cómo eres tú y cómo es cada uno de los ocho bots. A la derecha se ve el resultado; el muñeco se gira arrastrándolo. Se guarda al salir, en `user://personajes.cfg`, y **Como al principio** deja a ese personaje como venía.
+
+- **Aspecto y preferencias.** Trece skins: cinco ropas (entrenamiento, deportiva, de calle, de taller y traje) y ocho especiales (Aprendiz, Shinobi, Oni, Oni azul, Jade, Estatua, Autómata y Brasa). **Color de la ropa**: si no eliges, un bot lleva el suyo, con el que se lo reconoce; Jade, Estatua, Autómata y Brasa son de un solo material y no se tiñen. **Peinado** (ocho y rapado) y **color del pelo**. **Mano favorita**: con cuál empuñas. **Arma favorita**: al recogerla pasa sola a la mano, y los bots se desvían a por ella. **Perfil de progreso**: en qué se especializa (equilibrado, guerrero, tirador, acróbata, sombra, místico o guardián). Los bots compran primero lo de su perfil; a ti, el menú de mejoras te da un botón que gasta los puntos así. Los perfiles son `PROFILES`, en [progression_catalog.gd](scripts/progression/progression_catalog.gd).
+- **Cuerpo.** Sexo, con un modelo para cada uno, y cuatro tonos de piel. Siete tipos ya hechos (medio, delgado, atlético, musculoso, corpulento, gordo y espigado), altura, peso y gordura.
+  - La **altura** (1,60 a 1,96 m) cambia el cuerpo de verdad: alcance, ojos y el blanco que ofreces.
+  - El **peso** (50 a 120 kg) hace más difícil tirarte y más lento arrancar.
+  - La **gordura** solo se ve.
+- **Medidas.** Trece, de −5 a +5: alto y ancho de la cabeza, largo y ancho del cuello, alto y ancho de los hombros, pecho, cintura, tamaño y largo de los brazos, largo de las piernas, muslos y pantorrillas. No cambian la cápsula con la que chocas; la armadura se adapta a ellas.
+- **Comportamiento**, solo de los bots y sobre la dificultad de la partida:
+
+| Ajuste | Qué hace |
+| --- | --- |
+| **Estilo de pelea** | Normal, agresivo, defensivo, escurridizo o por la espalda |
+| **Saltarín** | No deja de saltar mientras pelea |
+| **Destreza** | Lo acerca al nivel de dificultad de arriba o al de abajo |
+| **Puntería** | Cuánto se le van los tiros |
+| **Atención** | Lo que tarda en verte y desde dónde te oye |
+| **Acampar** | Cuánto se queda vigilando en vez de buscarte |
+| **Desplazamiento lateral** | Cuánto se mueve de lado mientras pelea |
+
+El ogro tiene su propio aspecto: ni el tuyo ni el de ningún bot. Sin tocar nada, cada uno sale ya con una cara distinta.
+
+Lo que se puede elegir está en [character_look.gd](scripts/character/character_look.gd): una barra nueva es una fila de `SLIDERS`, y un tipo de cuerpo, una de `BUILDS`. Las skins están en [skin_catalog.gd](scripts/character/skin_catalog.gd), [person.gd](scripts/character/person.gd) las viste y las pinta, las medidas se aplican en [body_shape.gd](scripts/character/body_shape.gd) y la pantalla es [look_menu.gd](scripts/character/look_menu.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_character_look.gd`.
+
+### Los modelos
+
+Estética de PS2: unos 4300 triángulos por personaje (el maniquí tenía 49 000), texturas de 32 a 256 píxeles con pocos colores y luz por vértice. El maniquí de Mixamo sigue dentro, escondido, porque su esqueleto es el de todas las animaciones, el ragdoll y las poses; las personas van sobre él.
+
+- `assets/models/people/`: un archivo por sexo, con una malla por ropa, zapatos y peinado.
+- `assets/textures/people/`: la parte de la ropa que se tiñe y el pelo van en gris; el color lo pone el juego.
+
+Los hace [build_people.py](tools/people/build_people.py) a partir de [MPFB](https://static.makehumancommunity.org/mpfb.html) (MakeHuman para Blender) y su paquete de recursos *system assets*, que no están en el repositorio. Con los dos instalados en una carpeta de Blender aparte:
+
+```bash
+BLENDER_USER_RESOURCES=<carpeta> blender -b --python-exit-code 3 --python tools/people/build_people.py
+```
+
+Una ropa nueva es una fila de `OUTFITS` y otra de `CLOTH` en ese archivo (qué parte se tiñe), y otra de `WEAR` en `person.gd`. **Créditos:** cuerpos, ropa, pelo y pieles de [MakeHuman](http://www.makehumancommunity.org) (Data Collection AB, Joel Palmius y Jonas Hauquier), CC0.
+
+## Último en pie
+
+Una sola vida por cabeza: gana quien queda. Se elige en el menú y se configura como la arena, con sus propias reglas guardadas; no hay progresión ni meta de derribos. De partida se juega en la **Ciudadela**, el mapa más grande, con todas las armas, inventario realista y cinco bots. Las combinaciones son **Último en pie** (Ciudadela), **Al borde** (Barranco, cuerpo a cuerpo y poderes) y **La cima** (Pagoda, armas de fuego y poderes).
+
+- **La zona** empieza cubriendo todo el mapa. Espera, se cierra hacia un círculo más pequeño dentro de ella y vuelve a esperar, cinco veces, hasta desaparecer. En la Ciudadela tarda unos tres minutos; en los mapas menores va más deprisa. Fuera se pierde vida, cada vez más: de 1,5 a 12 por segundo. Solo cuenta la distancia en planta, no la altura.
+- **En pantalla:** el muro violeta es el borde de la zona. El minimapa enseña el mapa (más claro, más alto), la zona en violeta, la siguiente en blanco y dónde estás, pero no a los rivales. Arriba, cuántos quedan y cuánto falta. Fuera de la zona la pantalla se tiñe y una línea de puntos marca por dónde volver.
+- **Lo que hay en el suelo no vuelve a salir.** El arma de quien cae dura 90 s.
+- **Al caer** ves en qué puesto quedaste y la cámara pasa a quien te derribó: el ratón la gira, **clic** cambia de rival y **Espacio** empieza otra partida. Caerse al vacío también elimina. Si caen los últimos a la vez, gana el último en hacerlo.
+- **Los bots** salen hacia el círculo siguiente con tiempo según lo lejos que estén, no van a por cosas que van a quedar fuera y, si ya se queman, dejan la pelea para entrar. Con un rival encima se defienden un momento antes de irse.
+
+Con **más de cinco bots** el juego va más lento al empezar, hasta que caen los primeros: cada personaje cuesta lo mismo esté donde esté.
+
+Los tiempos, radios y daños están en `PHASES`, en [safe_zone.gd](scripts/arena/safe_zone.gd); la partida y la cámara, en [last_standing.gd](scripts/arena/last_standing.gd); los bots, en [survivor_brain.gd](scripts/arena/survivor_brain.gd), y el minimapa, en [zone_map.gd](scripts/arena/zone_map.gd). Las combinaciones se añaden en `LAST_PRESETS`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_last_standing.gd`, que también recorre los mapas nuevos; admite secciones, como `-- partida`.
 
 ## Progresión en las arenas
 
@@ -674,6 +946,15 @@ El menú sale 1,2 s después de caer, si te alcanza para algo, y pausa la partid
 | **Resistencia** | Todas las acciones gastan menos estamina | −11 % a −30 % |
 | **Velocidad** (Atleticismo) | La velocidad máxima del sprint, 4,2 m/s de base | 4,5 a 5 m/s |
 | **Agilidad** | Arrancas y giras antes, recuperas antes la postura y esperas menos entre dos esquivas | +17 % a +50 %; la postura vuelve de un 8 a un 25 % más rápido |
+
+**Combate.** Cuatro ramas aparte. Solo salen las que sirven con las reglas de la partida: sin armas de fuego no se ofrece la suya, ni Armaduras si no las hay.
+
+| Rama | Qué mejora | Del nivel 1 al 5 |
+| --- | --- | --- |
+| **Cuerpo a cuerpo** | Rompes antes la postura ajena, cubrirte cuesta menos y el parry da más margen | +10 a +30 % de postura; −8 a −25 % al cubrirte; ventana +8 a +25 % |
+| **Armas de fuego** | Menos dispersión, recargas y apuntas antes, y las granadas llegan más lejos y abarcan más | −18 a −50 % de dispersión; −13 a −35 % de recarga; +18 a +50 % al apuntar; granadas, +11 a +30 % de alcance y +7 a +20 % de radio |
+| **Armaduras** | Las piezas se gastan menos, pesan menos y paran más de los golpes | −14 a −40 % de desgaste; −18 a −50 % de peso; +11 a +30 % contra golpes |
+| **Sigilo** | Se te oye desde menos lejos y tardan más en reconocerte. Ver *Sigilo* | −12 a −36 % de ruido; +9 a +33 % de tiempo |
 
 Cada nivel cuesta **1 punto** y suma 10 al atributo, así que también trae lo que ese atributo ya daba: postura y equilibrio con Fuerza, estamina y vitalidad con Resistencia, golpes algo más rápidos con Agilidad.
 
@@ -710,6 +991,8 @@ Con los valores iniciales y sin penalización por peso, el salto natural alcanza
 
 El supersalto sigue las reglas normales de caída. Cuenta la velocidad vertical al aterrizar. Por encima de 10 m/s pierdes vitalidad por trauma y por encima de 18 m/s también sufres heridas. El nivel 3 es seguro al volver al mismo suelo con los ajustes iniciales, pero aterrizar más abajo puede superar esos límites. Una rodada a tiempo reduce el daño.
 
+**Súper dash**. Se elige con la **rueda hacia arriba** y va en la mano secundaria. Mantén **F** para cargarlo (0,7 s) y suéltalo: sales disparado en línea recta hacia donde miras, también en el aire. Un toque recorre 3,5 m y la carga completa, 10, 13 y 16 m según el nivel. Gasta de 12 a 40, 34 y 28 de concentración. Aparta a quien pilla y, si hay un muro antes, te estrellas. Un clic durante el impulso suelta un [golpe lanzado](#golpes-lanzados). Está en [super_dash.gd](scripts/player/abilities/super_dash.gd).
+
 **Acrobacias**. Cada nivel conserva las maniobras anteriores. Esta habilidad desbloquea movimientos y el atributo de Destreza del mismo nombre sigue influyendo en el esfuerzo y las caídas.
 
 | Nivel | Maniobra nueva | Cómo probarla |
@@ -744,7 +1027,7 @@ Los rivales usan el cuerpo y las reglas del jugador: su tackle es una zambullida
 | Cazador | Naranja | Va a donde vas a estar. Cambia de rumbo |
 | Toro | Rojo | Corre más que tú y se lanza desde lejos, pero apunta a donde estás |
 
-**Cómo librarse de un tackle:** esquiva lateral, rodada lateral, deslizarse por debajo o un quiebro a tiempo. Aquí tienes todas las [Acrobacias](#habilidades-de-movimiento) desde el principio. También puedes **aguantarlo corriendo agachado** (Shift + C): te lo llevas por delante y puntúa, pero gasta casi la mitad del equilibrio y vas más lento, así que no sirve contra varios seguidos. En guardia y de frente lo aguantas de pie, sin puntos. En las oleadas avanzadas se lanzan de dos en dos y esperan a que termines si te deslizas demasiado pronto.
+**Cómo librarse de un tackle:** esquiva lateral, rodada en carrera, deslizarse por debajo tras un bunny hop o un quiebro a tiempo. Aquí tienes todas las [Acrobacias](#habilidades-de-movimiento) desde el principio. También puedes **aguantarlo corriendo agachado** (Shift + C): te lo llevas por delante y puntúa, pero gasta casi la mitad del equilibrio y vas más lento, así que no sirve contra varios seguidos. En guardia y de frente lo aguantas de pie, sin puntos. En las oleadas avanzadas se lanzan de dos en dos y esperan a que termines si te deslizas demasiado pronto.
 
 **Obstáculos:** vallas para saltar, vigas para pasar por debajo, muros con un hueco, barrida, péndulos y empujadores.
 
@@ -764,11 +1047,24 @@ Tumbado, **Espacio** levanta de un salto: el personaje empuja con los brazos, re
 
 Al levantarte con **Z**, el personaje se apoya en las manos, pone las rodillas en el suelo, adelanta el pie izquierdo y se incorpora. Si mantienes **C**, o si no hay espacio para estar de pie, termina agachado. Mientras dura el gesto no puedes moverte ni hacer acciones: **0,9 s** de pie y **0,7 s** agachado. Ajusta los tiempos en `Prone Get Up Duration` y `Prone Get Up Crouch Duration` del Player. Para regenerar las animaciones usa `godot --headless --script tools/build_character_poses.gd -- --get-up-only`. Prueba: `godot --headless --fixed-fps 60 --script tools/test_prone_get_up.gd` (cubre ambos sentidos).
 
-## Rodada lateral en carrera
+## Rodada en carrera
 
-Corre de lado con **Shift + A** o **Shift + D** y pulsa **C** al superar la velocidad de marcha. El personaje rueda de costado con el pecho al frente. El impulso comienza a **5,72 m/s** y el giro dura **0,60 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.
+Corre con **Shift** y pulsa **C** al superar la velocidad de marcha: el personaje rueda hacia donde iba, también de frente y en diagonal. De lado rueda de costado, con el pecho al frente. Está disponible desde el principio, sin Acrobacias. El impulso comienza a **5,72 m/s** y el giro dura **0,60 s**. En suelo plano, si mantienes la carrera, recorres unos **3,15 m**. En el inspector se ajustan `Sprint Roll Speed` y `Sprint Roll Duration`.
 
 Suelta C para levantarte al terminar o mantenla para seguir agachado. Cada giro consume la misma estamina que una esquiva (8 de base). Si no alcanza, el personaje se agacha. Desde reposo, **Shift + C + dirección** conserva la rodada normal de 0,80 s.
+
+## Deslizamiento y barrida
+
+Correr ya no desliza: solo se llega al slide desde un **bunny hop**. Encadena un salto a tiempo y pulsa **C** al tocar el suelo, o mantenla desde el aire. El slide se lleva la velocidad de la cadena y la gasta: al terminar no queda impulso de bunny hop.
+
+**Barrida.** Durante el slide, el **clic izquierdo** (sin arma de fuego en la mano) o **V** lanza una pierna a ras de suelo.
+
+- Hay **un intento por slide** y la pierna solo hiere durante 0,3 s, 1,1 m por delante. No busca a nadie: hay que medir cuándo llegas.
+- Cuanto más rápido vienes, más equilibrio quita: de 80 a 125. A buena velocidad derriba.
+- Se esquiva **saltando** y se para con la **guardia baja** (C + clic derecho). Si te la paran, te frena en seco.
+- Cuesta 10 de estamina.
+
+Está en [slide_kick.gd](scripts/player/melee/slide_kick.gd) y su pose, en [slide_kick_pose.gd](scripts/player/animation/slide_kick_pose.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_slide.gd`.
 
 ## Esquivas con Espacio
 
@@ -791,6 +1087,16 @@ El salto sale al soltar Espacio. Si al cargar pasas la orilla, sueltas hasta 0,1
 **Con equipo se sube más despacio.** Trepar cornisas, saltar a cajas, moverse colgado, la escalera de mano y recogerse por la cuerda tardan 1,2 veces más, y un 3 % extra por kg, hasta 1,8. Menos de 0,5 kg no cuenta, y lo que se lleva en brazos sí. Se ajusta en `Equipped Climb Time`, `Climb Time Per Kg` y `Climb Time Max` del Player.
 
 Pulsa **E** en el aire frente al borde. Una vez colgado, mantén **A** o **D** para moverte de lado. Suelta la dirección para quedar colgado, pulsa **E** para subir desde el nuevo punto o **S** para soltarte. El personaje se detiene ante obstáculos y al terminar la cornisa. Puede pasar entre bloques contiguos a la misma altura.
+
+**Rampas.** También se trepa por sus costados, desde el suelo o en el aire, mientras la cara de arriba se pueda andar (hasta 45°). Colgado, el cuerpo y las manos siguen la inclinación del borde. Prueba: `godot --headless --fixed-fps 60 --script tools/test_ramp_climb.gd`.
+
+**Colgado con pistola.** Con la pistola en la mano (**1**), una mano se queda en el borde y la otra apunta; **0** la guarda y vuelve a las dos manos. Sirve en cornisas y vigas.
+
+- El ratón gira el cuerpo colgando de esa mano: hasta 165° hacia el lado del arma y 80° hacia el otro. Las armas se disparan y recargan como siempre.
+- De cara a la pared el arma cuelga junto a la cadera. Al apuntar o disparar, el personaje se aúpa 55 cm para asomarla sobre el borde, y queda más expuesto. El tiro sale cuando el cañón ya está arriba.
+- De espaldas la cámara se arrima al hombro. **A** y **D** siguen la pantalla y el desplazamiento es un 30 % más lento. **E** sube y **S** suelta desde cualquier ángulo.
+
+Las armas largas siguen usando las dos manos. Los ajustes están en [ledge_gun.gd](scripts/player/ledge_gun.gd) y [hang_pose.gd](scripts/player/animation/hang_pose.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_ledge_gun.gd`.
 
 El ajuste `Ledge Grab > Ledge Shimmy Speed` controla la velocidad (0,65 m/s por defecto). Los apoyos de las manos se sincronizan con la distancia recorrida. Regenera las animaciones con `godot --headless --script tools/build_character_poses.gd -- --ledge-only`.
 
@@ -905,6 +1211,90 @@ La zona de práctica está al este del mapa, pasada la escalera de escalones: un
 En el mapa de movimiento hay una cuerda al final de la fila de equipo del inicio y otra a la entrada de la zona de práctica. En las arenas y en la carrera de tackles no aparece; para llevarla en otra escena, añade `rope` a *Starting Items* del Player. Los costos están en su grupo **Gancho**. La fuerza (`MIN_SPEED`, `MAX_THROW`, `CHARGE_TIME`), la cuerda y el vuelo están en [swing_hook.gd](scripts/player/swing_hook.gd), la pose y la cuerda en [hook_pose.gd](scripts/player/animation/hook_pose.gd) y la zona en [hook_course.gd](scripts/obstacles/hook_course.gd). Prueba: `godot --headless --fixed-fps 60 --script tools/test_hook.gd`; con nombres al final (`-- item map`) corre solo esas partes.
 
 ## Registro de avances
+
+### 30 de diciembre de 2026 — Equipos, banderas, sigilo y personajes
+
+- **Arena en equipos** y **Capturar la bandera:** dos modos nuevos en el menú, que pasa a dos columnas. Ver *Arena en equipos*.
+- **Bots y NPC:** el bot aprende de sus rivales y manda; el NPC pelea con su equipo y obedece. Ver *Lo que aprende un bot*.
+- **Sigilo:** ruido, distracciones, reconocimiento gradual con aviso en pantalla y una mejora nueva. Ver *Sigilo*.
+- **Personajes:** personas en lugar del maniquí, con ropa, peinado, color y tono de piel a elegir; sexo y perfil de progreso. Ver *Personajes*.
+- **Zurdos:** la guardia, la cámara y el equipo colgado ya salen reflejados; antes se quedaban como los de un diestro.
+- **RTS:** valoración con medidas. Ver *¿Un modo RTS?*.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_teams.gd
+godot --headless --fixed-fps 60 --script tools/test_stealth.gd
+godot --headless --fixed-fps 60 --script tools/test_character_look.gd
+```
+
+### 30 de diciembre de 2026 — Riel cargado y salto alto del ogro
+
+- **Riel:** más grande y largo (1,7 m), y hay que cargarlo antes de disparar. Ver *Arena de armas*.
+- **Ogro:** salta hasta 5 m manteniendo Espacio. Ver *Modo ogro*.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_new_weapons.gd
+godot --headless --fixed-fps 60 --script tools/test_ogre.gd -- salto
+```
+
+### 29 de diciembre de 2026 — Personajes, progresión de combate, barrida y juggernaut
+
+- **Personajes:** skins, cuerpo, mano y arma favoritas, y comportamiento de cada bot. Ver *Personajes*.
+- **Progresión de combate:** ramas de cuerpo a cuerpo, armas de fuego y armaduras. Ver *Progresión en las arenas*.
+- **Correr y C rueda**, en cualquier dirección; el slide sale solo del bunny hop. Ver *Rodada en carrera*.
+- **Barrida** desde el slide. Ver *Deslizamiento y barrida*.
+- **Ogro:** agarra y lanza a sus rivales con R, y con armas de fuego es un juggernaut. Ver *Modo ogro*.
+- **Rendimiento:** cada objeto del suelo se dibuja como una sola malla ([model_bake.gd](scripts/inventory/model_bake.gd)) en vez de caja a caja. En la Ciudadela con ocho bots se pasa de 4.500 a 2.600 dibujos por cuadro.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_character_look.gd
+godot --headless --fixed-fps 60 --script tools/test_slide.gd
+```
+
+### 29 de diciembre de 2026 — Súper dash, armas nuevas, armadura por piezas y modo ogro
+
+- **Súper dash:** poder nuevo de la mano secundaria. Ver *Habilidades de movimiento*.
+- **Armas nuevas:** arco, ballesta, dos carabinas y bastón; el subfusil cabe en una mano. Ver *Arco, ballesta, carabinas y bastón*.
+- **Espada de dos manos, luma, cuchilla y vibrokatana.** Ver *Armas en el suelo*.
+- **Escudo antidisturbios:** transparente, alto y ligero. Ver *Escudo antidisturbios*.
+- **Munición por tipo de arma:** en el mapa de movimiento se gasta del inventario, y en las arenas cada caja trae la de un tipo. Ver *Munición por tipo de arma*.
+- **Armas iguales por pares:** pistolas, katanas, dagas, cuchillas, mazas y lumas. Ver *Dos manos y acceso rápido*.
+- **Golpes lanzados** desde la esquiva, el Súper dash y el bunny hop. Ver *Golpes lanzados*.
+- **Botín:** quien cae en una arena deja todo su inventario. Ver *Armas en el suelo*.
+- **Armadura por piezas** para cabeza, torso, brazos y piernas. Ver *Armadura por piezas*.
+- **Modo ogro**, con su propia forma de andar, girar, pegar y tambalearse, y todos los demás en un bando contra él. Ver *Modo ogro*.
+- **Rampas:** no se podía trepar por el costado de las de más de 20°, como la de acceso del circuito alto. Ver *Rampas* en el agarre de bordes.
+- **Lanzar** el arma o la granada tiene su gesto. Ver *Prueba de armas*.
+- **Tumbado** se puede abrir el inventario y pasar a agachado.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_new_weapons.gd
+godot --headless --fixed-fps 60 --script tools/test_arsenal.gd
+godot --headless --fixed-fps 60 --script tools/test_momentum.gd
+godot --headless --fixed-fps 60 --script tools/test_armor.gd
+godot --headless --fixed-fps 60 --script tools/test_ogre.gd
+```
+
+### 28 de diciembre de 2026 — Mapas con varios pisos y Último en pie
+
+- **Pagoda, Barranco y Ciudadela:** tres mapas con hasta cuatro alturas, puentes y tejados. Los bots también se dejan caer de un piso a otro y se frenan ante un precipicio. Ver *Arena configurable*.
+- **Último en pie:** modo nuevo del menú, con una sola vida y una zona que se cierra. Ver *Último en pie*.
+- **Esquivar contra una valla** cuesta equilibrio, como corriendo o con bunny hop, y ya no postura. Ver *Tropiezo*.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_last_standing.gd
+godot --headless --fixed-fps 60 --script tools/test_stumble.gd
+```
+
+### 28 de diciembre de 2026 — Minigun a la cadera y recarga del redentor
+
+- **Minigun:** se lleva colgando a la altura de la cadera, pesa 28 kg en vez de 12 y no deja correr. Ver *Armas pesadas*.
+- **Recoger con F:** lo que se guarda o se empuña ya no tiene límite de peso; los 15 kg solo cuentan para cargar cosas en brazos.
+- **Redentor:** se recarga metiendo el misil por detrás del tubo.
+
+```bash
+godot --headless --fixed-fps 60 --script tools/test_stealth_heavy.gd
+```
 
 ### 27 de diciembre de 2026 — Recarga y cosas tiradas con el inventario realista
 

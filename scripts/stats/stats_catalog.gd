@@ -45,6 +45,29 @@ const SPRINT_SPEED_BONUS := 0.3
 const TRACTION_BONUS := 1.0
 const DODGE_RECOVERY_REDUCTION := 1.0
 
+## Cuerpo a cuerpo rompe antes la postura ajena, cuida la propia al cubrirse y alarga la
+## ventana del parry: +30 %, −25 % y +25 % en el nivel 50.
+const POSTURE_DAMAGE_BONUS := 0.6
+const GUARD_LOSS_REDUCTION := 0.5
+const PARRY_WINDOW_BONUS := 0.5
+## Armas de fuego: −50 % de dispersión, −35 % de recarga, +50 % al llevarse la mira al ojo y,
+## con las granadas, +30 % de alcance y +20 % de radio en el nivel 50.
+const GUN_SPREAD_REDUCTION := 0.9
+const RELOAD_REDUCTION := 0.63
+const AIM_SPEED_BONUS := 0.9
+const GRENADE_REACH_BONUS := 0.54
+const GRENADE_RADIUS_BONUS := 0.36
+## Armaduras: las piezas se gastan un 40 % menos, pesan la mitad y paran un 30 % más de los
+## golpes cuerpo a cuerpo en el nivel 50.
+const ARMOR_WEAR_REDUCTION := 0.72
+const ARMOR_LOAD_REDUCTION := 0.9
+const ARMOR_MELEE_BONUS := 0.54
+
+## Sigilo: los pasos se oyen un 36 % más cerca y tardan un 33 % más en reconocerte en el
+## nivel 50.
+const NOISE_REDUCTION := 0.72
+const NOTICE_REDUCTION := 0.5
+
 ## [id, nombre, rama, K]
 const _ATTRIBUTES := [
 	[&"fuerza", "Fuerza", &"fisico", 40.0],
@@ -52,6 +75,8 @@ const _ATTRIBUTES := [
 	[&"resistencia", "Resistencia", &"fisico", 40.0],
 	[&"sigilo", "Sigilo", &"destreza", 50.0],
 	[&"cuerpo_a_cuerpo", "Cuerpo a cuerpo", &"destreza", 50.0],
+	[&"armas_de_fuego", "Armas de fuego", &"destreza", 40.0],
+	[&"armaduras", "Armaduras", &"destreza", 40.0],
 	[&"acrobacias", "Acrobacias", &"destreza", 60.0],
 	[&"atleticismo", "Atleticismo", &"destreza", 25.0],
 	[&"parkour", "Parkour", &"destreza", 60.0],

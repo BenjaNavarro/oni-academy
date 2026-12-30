@@ -1,0 +1,3834 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/arena/configured_arena.gd" id="arena"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="player"]
+[ext_resource type="Script" path="res://scripts/shooter/shooter_pickup.gd" id="pickup"]
+[ext_resource type="Script" path="res://scripts/arena/configured_hud.gd" id="hud"]
+[ext_resource type="Script" path="res://scripts/status_panel.gd" id="status"]
+[ext_resource type="Script" path="res://scripts/pause_controller.gd" id="pause"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial"]
+sky_top_color = Color(0.18, 0.3, 0.5, 1)
+sky_horizon_color = Color(0.8, 0.74, 0.68, 1)
+ground_bottom_color = Color(0.16, 0.14, 0.2, 1)
+ground_horizon_color = Color(0.52, 0.481, 0.442, 1)
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMaterial")
+
+[sub_resource type="Environment" id="Environment"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.72, 0.7, 0.85, 1)
+ambient_light_energy = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_grass"]
+albedo_color = Color(0.27, 0.33, 0.22, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="Mat_earth"]
+albedo_color = Color(0.37, 0.3, 0.24, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="Mat_path"]
+albedo_color = Color(0.36, 0.34, 0.36, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_stone"]
+albedo_color = Color(0.45, 0.45, 0.5, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_dark"]
+albedo_color = Color(0.13, 0.12, 0.16, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Mat_wood"]
+albedo_color = Color(0.36, 0.23, 0.15, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_tatami"]
+albedo_color = Color(0.47, 0.47, 0.29, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_red"]
+albedo_color = Color(0.56, 0.1, 0.08, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_plaster"]
+albedo_color = Color(0.68, 0.64, 0.56, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_plank"]
+albedo_color = Color(0.5, 0.35, 0.22, 1)
+roughness = 0.88
+
+[sub_resource type="StandardMaterial3D" id="Mat_gold"]
+albedo_color = Color(0.9, 0.66, 0.25, 1)
+roughness = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_wall"]
+albedo_color = Color(0.52, 0.47, 0.43, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_stone2"]
+albedo_color = Color(0.55, 0.54, 0.56, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_stone3"]
+albedo_color = Color(0.66, 0.64, 0.62, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_lantern"]
+albedo_color = Color(1, 0.78, 0.45, 1)
+emission_enabled = true
+emission = Color(1, 0.62, 0.28, 1)
+emission_energy_multiplier = 1.6
+
+[sub_resource type="StandardMaterial3D" id="Mat_leaf"]
+albedo_color = Color(0.62, 0.3, 0.36, 1)
+roughness = 0.95
+
+[sub_resource type="BoxShape3D" id="LimitX"]
+size = Vector3(0.6, 16, 85.2)
+
+[sub_resource type="BoxShape3D" id="LimitZ"]
+size = Vector3(85.2, 16, 0.6)
+
+[node name="ArenaCitadel" type="Node3D"]
+script = ExtResource("arena")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.85, 0.7, 0)
+light_color = Color(1, 0.93, 0.82, 1)
+light_energy = 1.05
+shadow_enabled = true
+directional_shadow_max_distance = 55.0
+
+[node name="Navigation" type="NavigationRegion3D" parent="."]
+
+[node name="Map" type="Node3D" parent="Navigation"]
+
+[node name="Ground" type="Node3D" parent="Navigation/Map"]
+
+[node name="Walls" type="Node3D" parent="Navigation/Map"]
+
+[node name="Pagoda" type="Node3D" parent="Navigation/Map"]
+
+[node name="River" type="Node3D" parent="Navigation/Map"]
+
+[node name="Village" type="Node3D" parent="Navigation/Map"]
+
+[node name="Quarry" type="Node3D" parent="Navigation/Map"]
+
+[node name="Bridges" type="Node3D" parent="Navigation/Map"]
+
+[node name="Gates" type="Node3D" parent="Navigation/Map"]
+
+[node name="Lanterns" type="Node3D" parent="Navigation/Map"]
+
+[node name="Cover" type="Node3D" parent="Navigation/Map"]
+
+[node name="North" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(0, -1.8, -22.8)
+size = Vector3(85.2, 3.6, 39.6)
+material_override = SubResource("Mat_grass")
+use_collision = true
+
+[node name="South" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(0, -1.8, 22.8)
+size = Vector3(85.2, 3.6, 39.6)
+material_override = SubResource("Mat_grass")
+use_collision = true
+
+[node name="Middle" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(0, -1.8, 0)
+size = Vector3(36, 3.6, 6)
+material_override = SubResource("Mat_grass")
+use_collision = true
+
+[node name="Riverbed" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(30.3, -3.3, 0)
+size = Vector3(24.6, 0.6, 6)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="Riverbed2" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(-30.3, -3.3, 0)
+size = Vector3(24.6, 0.6, 6)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="Plaza" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(0, 0.004, 0)
+size = Vector3(30, 0.008, 30)
+material_override = SubResource("Mat_path")
+
+[node name="RoadNS" type="CSGBox3D" parent="Navigation/Map/Ground"]
+position = Vector3(0, 0.003, 0)
+size = Vector3(3.4, 0.006, 84)
+material_override = SubResource("Mat_path")
+
+[node name="North" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(0, 5, -42.3)
+size = Vector3(85.2, 10, 0.6)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="NorthCap" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(0, 10.1, -42.3)
+size = Vector3(85.2, 0.3, 1)
+material_override = SubResource("Mat_dark")
+
+[node name="South" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(0, 5, 42.3)
+size = Vector3(85.2, 10, 0.6)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="SouthCap" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(0, 10.1, 42.3)
+size = Vector3(85.2, 0.3, 1)
+material_override = SubResource("Mat_dark")
+
+[node name="West" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(-42.3, 5, 0)
+size = Vector3(0.6, 10, 85.2)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="WestCap" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(-42.3, 10.1, 0)
+size = Vector3(1, 0.3, 85.2)
+material_override = SubResource("Mat_dark")
+
+[node name="East" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(42.3, 5, 0)
+size = Vector3(0.6, 10, 85.2)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="EastCap" type="CSGBox3D" parent="Navigation/Map/Walls"]
+position = Vector3(42.3, 10.1, 0)
+size = Vector3(1, 0.3, 85.2)
+material_override = SubResource("Mat_dark")
+
+[node name="Deck1" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 3.025, 0)
+size = Vector3(18, 0.35, 18)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Deck2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 6.225, 0)
+size = Vector3(12.4, 0.35, 12.4)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Deck3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 9.425, 0)
+size = Vector3(6.8, 0.35, 6.8)
+material_override = SubResource("Mat_tatami")
+use_collision = true
+
+[node name="Trim" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 3.03, 9.03)
+size = Vector3(18.12, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(9.03, 3.03, 0)
+size = Vector3(0.06, 0.2, 18.12)
+material_override = SubResource("Mat_red")
+
+[node name="Trim3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 3.03, -9.03)
+size = Vector3(18.12, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim4" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-9.03, 3.03, 0)
+size = Vector3(0.06, 0.2, 18.12)
+material_override = SubResource("Mat_red")
+
+[node name="Trim5" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 6.23, 6.23)
+size = Vector3(12.52, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim6" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(6.23, 6.23, 0)
+size = Vector3(0.06, 0.2, 12.52)
+material_override = SubResource("Mat_red")
+
+[node name="Trim7" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 6.23, -6.23)
+size = Vector3(12.52, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim8" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-6.23, 6.23, 0)
+size = Vector3(0.06, 0.2, 12.52)
+material_override = SubResource("Mat_red")
+
+[node name="Trim9" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 9.43, 3.43)
+size = Vector3(6.92, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim10" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.43, 9.43, 0)
+size = Vector3(0.06, 0.2, 6.92)
+material_override = SubResource("Mat_red")
+
+[node name="Trim11" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 9.43, -3.43)
+size = Vector3(6.92, 0.2, 0.06)
+material_override = SubResource("Mat_red")
+
+[node name="Trim12" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.43, 9.43, 0)
+size = Vector3(0.06, 0.2, 6.92)
+material_override = SubResource("Mat_red")
+
+[node name="Pillar" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-8.5, 1.425, -8.5)
+size = Vector3(0.5, 2.85, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-8.5, 1.425, 8.5)
+size = Vector3(0.5, 2.85, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(8.5, 1.425, -8.5)
+size = Vector3(0.5, 2.85, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar4" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(8.5, 1.425, 8.5)
+size = Vector3(0.5, 2.85, 0.5)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar5" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-5.8, 1.425, -5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar6" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-5.8, 1.425, 5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar7" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-5.8, 4.625, 5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar8" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(5.8, 1.425, -5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar9" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(5.8, 4.625, -5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar10" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(5.8, 1.425, 5.8)
+size = Vector3(0.44, 2.85, 0.44)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Core" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 1.425, 0)
+size = Vector3(2.6, 2.85, 2.6)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Core2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 4.625, 0)
+size = Vector3(2, 2.85, 2)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-8.55, 1.425, -0.75)
+size = Vector3(0.3, 2.85, 6.5)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(8.55, 1.425, 0.75)
+size = Vector3(0.3, 2.85, 6.5)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-4.2, 1.425, 4.35)
+size = Vector3(3.2, 2.85, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall4" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(4.2, 1.425, -4.35)
+size = Vector3(3.2, 2.85, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.35, 4.3, -0.3)
+size = Vector3(0.3, 2.2, 3.8)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.35, 4.3, 0.3)
+size = Vector3(0.3, 2.2, 3.8)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="RampGround" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(-1, 0, 0, 0, 0.9138, 0.4061, 0, 0.4061, -0.9138, 0, 1.3919, 12.699)
+size = Vector3(3.4, 0.3, 8.2291)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampGround2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(1, 0, 0, 0, 0.9138, 0.4061, 0, -0.4061, 0.9138, 0, 1.3919, -12.699)
+size = Vector3(3.4, 0.3, 8.2291)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampFirst" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(-1, 0, 0, 0, 0.8998, 0.4363, 0, 0.4363, -0.8998, -7.7, 4.5887, 1.392)
+size = Vector3(2.2, 0.3, 7.6848)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampFirst2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(1, 0, 0, 0, 0.8998, 0.4363, 0, -0.4363, 0.8998, 7.7, 4.5887, -1.392)
+size = Vector3(2.2, 0.3, 7.6848)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingFirst" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-7.6, 6.225, -3.9)
+size = Vector3(2.8, 0.35, 3.8)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="LandingFirst2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(7.6, 6.225, 3.9)
+size = Vector3(2.8, 0.35, 3.8)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="LandingPost" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-8.6, 4.625, -5.5)
+size = Vector3(0.4, 2.85, 0.4)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(8.6, 4.625, 5.5)
+size = Vector3(0.4, 2.85, 0.4)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="RampSecond" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(0, -0.4586, 0.8886, 0, 0.8886, 0.4586, -1, 0, 0, -2.9867, 7.7864, -4.85)
+size = Vector3(2.2, 0.3, 7.3271)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampSecond2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+transform = Transform3D(0, 0.4586, -0.8886, 0, 0.8886, 0.4586, 1, 0, 0, 2.9867, 7.7864, 4.85)
+size = Vector3(2.2, 0.3, 7.3271)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingSecond" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(1.9, 9.425, -4.75)
+size = Vector3(3.4, 0.35, 2.7)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="LandingSecond2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-1.9, 9.425, 4.75)
+size = Vector3(3.4, 0.35, 2.7)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="LandingPost3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.3, 7.825, -5.8)
+size = Vector3(0.4, 2.85, 0.4)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost4" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.3, 7.825, 5.8)
+size = Vector3(0.4, 2.85, 0.4)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Parapet" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-6, 3.7, 8.775)
+size = Vector3(5.2, 1, 0.35)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(6, 3.7, -8.775)
+size = Vector3(5.2, 1, 0.35)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(6, 6.9, -0.5)
+size = Vector3(0.3, 1, 4.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet4" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-6, 6.9, 0.5)
+size = Vector3(0.3, 1, 4.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet5" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.2, 10.05, 0)
+size = Vector3(0.3, 0.9, 3.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet6" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.2, 10.05, 0)
+size = Vector3(0.3, 0.9, 3.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Pillar11" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.1, 11, -3.1)
+size = Vector3(0.3, 2.8, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar12" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(-3.1, 11, 3.1)
+size = Vector3(0.3, 2.8, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar13" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.1, 11, -3.1)
+size = Vector3(0.3, 2.8, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Pillar14" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(3.1, 11, 3.1)
+size = Vector3(0.3, 2.8, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof1" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 12.58, 0)
+size = Vector3(9.2, 0.36, 9.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Roof2" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 13, 0)
+size = Vector3(6.2, 0.5, 6.2)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof3" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 13.55, 0)
+size = Vector3(3.4, 0.6, 3.4)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Finial" type="CSGBox3D" parent="Navigation/Map/Pagoda"]
+position = Vector3(0, 14.45, 0)
+size = Vector3(0.4, 1.2, 0.4)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="RampIn" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(0, 0.3846, -0.9231, 0, 0.9231, 0.3846, 1, 0, 0, 21.7038, -1.7058, 0)
+size = Vector3(3.2, 0.3, 8.15)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="RampIn2" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(0, -0.3846, 0.9231, 0, 0.9231, 0.3846, -1, 0, 0, -21.7038, -1.7058, 0)
+size = Vector3(3.2, 0.3, 8.15)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="RampOut" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(0, -0.3846, 0.9231, 0, 0.9231, 0.3846, -1, 0, 0, 35.6962, -1.7058, -1.75)
+size = Vector3(2.4, 0.3, 8.15)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="RampOut2" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(0, 0.3846, -0.9231, 0, 0.9231, 0.3846, 1, 0, 0, -35.6962, -1.7058, 1.75)
+size = Vector3(2.4, 0.3, 8.15)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="Exit" type="CSGBox3D" parent="Navigation/Map/River"]
+position = Vector3(40.7, -1.5, -1.75)
+size = Vector3(2.6, 3, 2.5)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="Exit2" type="CSGBox3D" parent="Navigation/Map/River"]
+position = Vector3(-40.7, -1.5, 1.75)
+size = Vector3(2.6, 3, 2.5)
+material_override = SubResource("Mat_earth")
+use_collision = true
+
+[node name="Bridge" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 30, -0.125, 0)
+size = Vector3(3.2, 0.25, 6)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Bridge2" type="CSGBox3D" parent="Navigation/Map/River"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -30, -0.125, 0)
+size = Vector3(3.2, 0.25, 6)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Floor" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.85, -32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Floor2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.85, 32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Roof" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 5.85, -32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Roof2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 5.85, 32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-35.1, 1.35, -35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(35.1, 1.35, 35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.9, 1.35, -35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.9, 1.35, 35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.525, -35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.525, 35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-35.1, 1.35, -28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(35.1, 1.35, 28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall7" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.9, 1.35, -28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall8" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.9, 1.35, 28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.525, -28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.525, 28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall9" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 1.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall10" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 1.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall11" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 1.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall12" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 1.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 2.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 2.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall13" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 1.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall14" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 1.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall15" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 1.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall16" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 1.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel7" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 2.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel8" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 2.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall17" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-33.35, 4.35, -35.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall18" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(33.35, 4.35, 35.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall19" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -35.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall20" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 35.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel9" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.5, 5.525, -35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel10" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.5, 5.525, 35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall21" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-33.35, 4.35, -28.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall22" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(33.35, 4.35, 28.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall23" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -28.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall24" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 28.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel11" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.5, 5.525, -28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel12" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.5, 5.525, 28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall25" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 4.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall26" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 4.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall27" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 4.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall28" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 4.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 3.5, -32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 3.5, 32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel13" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 5.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel14" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 5.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall29" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall30" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall31" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall32" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 3.5, -32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 3.5, 32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel15" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 5.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel16" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 5.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RampUp" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4036, 0.9149, 0, 0.9149, 0.4036, -1, 0, 0, -33.6996, 1.2921, -26.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampUp2" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4036, -0.9149, 0, 0.9149, 0.4036, 1, 0, 0, 33.6996, 1.2921, 26.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.6, 2.85, -26.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.6, 2.85, 26.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.2, 1.35, -26)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.2, 1.35, 26)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Balcony" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.6, 2.85, -37.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Balcony2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.6, 2.85, 37.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.2, 1.35, -38)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.2, 1.35, 38)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="RampRoof" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4997, -0.8662, 0, 0.8662, 0.4997, 1, 0, 0, -32.875, 4.3701, -37.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampRoof2" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4997, 0.8662, 0, 0.8662, 0.4997, -1, 0, 0, 32.875, 4.3701, 37.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofLanding" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.4, 5.85, -37.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RoofLanding2" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.4, 5.85, 37.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="LandingPost5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-37.2, 2.85, -38)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(37.2, 2.85, 38)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Floor3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-17, 2.85, -32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Floor4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(17, 2.85, 32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Roof3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-17, 5.85, -32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Roof4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(17, 5.85, 32)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall33" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-20.1, 1.35, -35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall34" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(20.1, 1.35, 35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall35" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.9, 1.35, -35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall36" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.9, 1.35, 35.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel17" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-17, 2.525, -35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel18" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(17, 2.525, 35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall37" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-20.1, 1.35, -28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall38" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(20.1, 1.35, 28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall39" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.9, 1.35, -28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall40" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.9, 1.35, 28.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel19" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-17, 2.525, -28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel20" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(17, 2.525, 28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall41" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 1.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall42" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 1.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall43" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 1.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall44" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 1.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel21" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 2.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel22" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 2.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall45" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 1.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall46" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 1.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall47" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 1.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall48" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 1.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel23" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 2.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel24" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 2.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall49" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-18.35, 4.35, -35.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall50" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(18.35, 4.35, 35.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall51" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 4.35, -35.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall52" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 4.35, 35.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel25" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.5, 5.525, -35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel26" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.5, 5.525, 35.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall53" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-18.35, 4.35, -28.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall54" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(18.35, 4.35, 28.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall55" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 4.35, -28.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall56" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 4.35, 28.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel27" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.5, 5.525, -28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel28" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.5, 5.525, 28.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall57" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 4.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall58" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 4.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall59" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 4.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall60" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 4.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 3.5, -32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 3.5, 32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel29" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.85, 5.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel30" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.85, 5.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall61" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 4.35, -34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall62" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 4.35, 34.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall63" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 4.35, -29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall64" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 4.35, 29.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill7" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 3.5, -32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill8" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 3.5, 32)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel31" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.15, 5.525, -32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel32" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.15, 5.525, 32)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RampUp3" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4036, 0.9149, 0, 0.9149, 0.4036, -1, 0, 0, -18.6996, 1.2921, -26.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampUp4" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4036, -0.9149, 0, 0.9149, 0.4036, 1, 0, 0, 18.6996, 1.2921, 26.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.6, 2.85, -26.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.6, 2.85, 26.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost7" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.2, 1.35, -26)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost8" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.2, 1.35, 26)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Balcony3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-13.6, 2.85, -37.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Balcony4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(13.6, 2.85, 37.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost9" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-12.2, 1.35, -38)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost10" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(12.2, 1.35, 38)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="RampRoof3" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4997, -0.8662, 0, 0.8662, 0.4997, 1, 0, 0, -17.875, 4.3701, -37.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampRoof4" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4997, 0.8662, 0, 0.8662, 0.4997, -1, 0, 0, 17.875, 4.3701, 37.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofLanding3" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-21.4, 5.85, -37.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RoofLanding4" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(21.4, 5.85, 37.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="LandingPost11" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-22.2, 2.85, -38)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost12" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(22.2, 2.85, 38)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Floor5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.85, -15)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Floor6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.85, 15)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Roof5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 5.85, -15)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Roof6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 5.85, 15)
+size = Vector3(10, 0.3, 8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall65" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-35.1, 1.35, -18.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall66" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(35.1, 1.35, 18.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall67" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.9, 1.35, -18.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall68" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.9, 1.35, 18.85)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel33" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.525, -18.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel34" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.525, 18.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall69" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-35.1, 1.35, -11.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall70" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(35.1, 1.35, 11.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall71" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.9, 1.35, -11.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall72" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.9, 1.35, 11.15)
+size = Vector3(3.8, 2.7, 0.3)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel35" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-32, 2.525, -11.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel36" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(32, 2.525, 11.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall73" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 1.35, -17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall74" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 1.35, 17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall75" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 1.35, -12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall76" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 1.35, 12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel37" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 2.525, -15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel38" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 2.525, 15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall77" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 1.35, -17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall78" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 1.35, 17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall79" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 1.35, -12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Wall80" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 1.35, 12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_wall")
+use_collision = true
+
+[node name="Lintel39" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 2.525, -15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel40" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 2.525, 15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall81" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-33.35, 4.35, -18.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall82" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(33.35, 4.35, 18.85)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall83" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -18.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall84" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 18.85)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel41" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.5, 5.525, -18.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel42" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.5, 5.525, 18.85)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall85" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-33.35, 4.35, -11.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall86" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(33.35, 4.35, 11.15)
+size = Vector3(7.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall87" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -11.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall88" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 11.15)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel43" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.5, 5.525, -11.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel44" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.5, 5.525, 11.15)
+size = Vector3(2.4, 0.35, 0.3)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall89" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 4.35, -17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall90" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 4.35, 17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall91" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 4.35, -12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall92" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 4.35, 12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill9" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 3.5, -15)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill10" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 3.5, 15)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel45" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.85, 5.525, -15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel46" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.85, 5.525, 15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Wall93" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall94" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 17.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall95" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 4.35, -12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Wall96" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 4.35, 12.5)
+size = Vector3(0.3, 2.7, 2.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill11" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 3.5, -15)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Sill12" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 3.5, 15)
+size = Vector3(0.3, 1, 2.6)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Lintel47" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.15, 5.525, -15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lintel48" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.15, 5.525, 15)
+size = Vector3(0.3, 0.35, 2.6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RampUp5" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4036, 0.9149, 0, 0.9149, 0.4036, -1, 0, 0, -33.6996, 1.2921, -9.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampUp6" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4036, -0.9149, 0, 0.9149, 0.4036, 1, 0, 0, 33.6996, 1.2921, 9.9)
+size = Vector3(2.2, 0.3, 7.7824)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.6, 2.85, -9.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Landing6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.6, 2.85, 9.9)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost13" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.2, 1.35, -9)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost14" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.2, 1.35, 9)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Balcony5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-28.6, 2.85, -20.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Balcony6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(28.6, 2.85, 20.1)
+size = Vector3(3.2, 0.3, 2.2)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="LandingPost15" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-27.2, 1.35, -21)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost16" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(27.2, 1.35, 21)
+size = Vector3(0.3, 2.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="RampRoof5" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0.4997, -0.8662, 0, 0.8662, 0.4997, 1, 0, 0, -32.875, 4.3701, -20.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RampRoof6" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, -0.4997, 0.8662, 0, 0.8662, 0.4997, -1, 0, 0, 32.875, 4.3701, 20.1)
+size = Vector3(2.2, 0.3, 6.0033)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofLanding5" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-36.4, 5.85, -20.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="RoofLanding6" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(36.4, 5.85, 20.1)
+size = Vector3(2, 0.3, 2.2)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="LandingPost17" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(-37.2, 2.85, -21)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="LandingPost18" type="CSGBox3D" parent="Navigation/Map/Village"]
+position = Vector3(37.2, 2.85, 21)
+size = Vector3(0.3, 5.7, 0.3)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="RoofBridge" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -24.5, 5.875, -32)
+size = Vector3(2.2, 0.25, 5)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofBridge2" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 24.5, 5.875, 32)
+size = Vector3(2.2, 0.25, 5)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofBridge3" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -36.3, 5.875, -24.6)
+size = Vector3(2, 0.25, 6.8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="RoofBridge4" type="CSGBox3D" parent="Navigation/Map/Village"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 36.3, 5.875, 24.6)
+size = Vector3(2, 0.25, 6.8)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Terrace1" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(31.3, 1.5, -28.3)
+size = Vector3(22.6, 3, 28.6)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Terrace12" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-31.3, 1.5, 28.3)
+size = Vector3(22.6, 3, 28.6)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Terrace2" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(35.3, 4.5, -32.3)
+size = Vector3(14.6, 3, 20.6)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Terrace22" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-35.3, 4.5, 32.3)
+size = Vector3(14.6, 3, 20.6)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Terrace3" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(38.8, 7.5, -36.8)
+size = Vector3(7.6, 3, 11.6)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Terrace32" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-38.8, 7.5, 36.8)
+size = Vector3(7.6, 3, 11.6)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Ramp" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, -0.3846, 0.9231, 0, 0.9231, 0.3846, -1, 0, 0, 16.2962, 1.2942, -35)
+size = Vector3(3.4, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp2" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, 0.3846, -0.9231, 0, 0.9231, 0.3846, 1, 0, 0, -16.2962, 1.2942, 35)
+size = Vector3(3.4, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp3" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(-1, 0, 0, 0, 0.9231, 0.3846, 0, 0.3846, -0.9231, 25, 1.2942, -10.2962)
+size = Vector3(3.4, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp4" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(1, 0, 0, 0, 0.9231, 0.3846, 0, -0.3846, 0.9231, -25, 1.2942, 10.2962)
+size = Vector3(3.4, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp5" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, -0.3846, 0.9231, 0, 0.9231, 0.3846, -1, 0, 0, 24.2962, 4.2942, -28)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Ramp6" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, 0.3846, -0.9231, 0, 0.9231, 0.3846, 1, 0, 0, -24.2962, 4.2942, 28)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Ramp7" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(-1, 0, 0, 0, 0.9231, 0.3846, 0, 0.3846, -0.9231, 38.5, 4.2942, -18.2962)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Ramp8" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(1, 0, 0, 0, 0.9231, 0.3846, 0, -0.3846, 0.9231, -38.5, 4.2942, 18.2962)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Ramp9" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(-1, 0, 0, 0, 0.9231, 0.3846, 0, 0.3846, -0.9231, 38.5, 7.2942, -27.2962)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp10" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(1, 0, 0, 0, 0.9231, 0.3846, 0, -0.3846, 0.9231, -38.5, 7.2942, 27.2962)
+size = Vector3(3, 0.3, 8.15)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp11" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, -0.4087, 0.9127, 0, 0.9127, 0.4087, -1, 0, 0, 31.5516, 7.2916, -39)
+size = Vector3(2.8, 0.3, 7.691)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Ramp12" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+transform = Transform3D(0, 0.4087, -0.9127, 0, 0.9127, 0.4087, 1, 0, 0, -31.5516, 7.2916, 39)
+size = Vector3(2.8, 0.3, 7.691)
+material_override = SubResource("Mat_stone2")
+use_collision = true
+
+[node name="Parapet" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(20.225, 3.5, -23)
+size = Vector3(0.35, 1, 6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet2" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-20.225, 3.5, 23)
+size = Vector3(0.35, 1, 6)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet3" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(28.225, 6.5, -34.5)
+size = Vector3(0.35, 1, 5)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet4" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-28.225, 6.5, 34.5)
+size = Vector3(0.35, 1, 5)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet5" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(35.225, 9.5, -34.1)
+size = Vector3(0.35, 1, 3.8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Parapet6" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-35.225, 9.5, 34.1)
+size = Vector3(0.35, 1, 3.8)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Crate" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(24, 3.55, -18.6)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Crate2" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-24, 3.55, 18.6)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Crate3" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(32, 3.55, -17)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Crate4" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-32, 3.55, 17)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Block" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(24.5, 4.1, -38)
+size = Vector3(2.4, 2.2, 1.2)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Block2" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-24.5, 4.1, 38)
+size = Vector3(2.4, 2.2, 1.2)
+material_override = SubResource("Mat_stone3")
+use_collision = true
+
+[node name="Crate5" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(33, 6.55, -27)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Crate6" type="CSGBox3D" parent="Navigation/Map/Quarry"]
+position = Vector3(-33, 6.55, 27)
+size = Vector3(1.1, 1.1, 1.1)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Quarry" type="CSGBox3D" parent="Navigation/Map/Bridges"]
+transform = Transform3D(-0.6497, 0.0105, 0.7602, 0, 0.9999, -0.0138, -0.7602, -0.009, -0.6496, 17.1987, 6.075, -14.5989)
+size = Vector3(2.4, 0.25, 28.9413)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Quarry2" type="CSGBox3D" parent="Navigation/Map/Bridges"]
+transform = Transform3D(0.6497, -0.0105, -0.7602, 0, 0.9999, -0.0138, 0.7602, 0.009, 0.6496, -17.1987, 6.075, 14.5989)
+size = Vector3(2.4, 0.25, 28.9413)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Village" type="CSGBox3D" parent="Navigation/Map/Bridges"]
+transform = Transform3D(-0.1376, -0.0109, -0.9904, 0, 0.9999, -0.011, 0.9905, -0.0015, -0.1376, -17.9986, 2.975, -8.6498)
+size = Vector3(2.2, 0.25, 18.1739)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Village2" type="CSGBox3D" parent="Navigation/Map/Bridges"]
+transform = Transform3D(0.1376, 0.0109, 0.9904, 0, 0.9999, -0.011, -0.9905, 0.0015, 0.1376, 17.9986, 2.975, 8.6498)
+size = Vector3(2.2, 0.25, 18.1739)
+material_override = SubResource("Mat_plank")
+use_collision = true
+
+[node name="Post" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(-2.6, 2, 20)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Post2" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(2.6, 2, 20)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Tie" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.25, 20)
+size = Vector3(6, 0.3, 0.32)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Lintel" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.1, 20)
+size = Vector3(7.2, 0.34, 0.6)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.36, 20)
+size = Vector3(7.7, 0.18, 0.82)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Plaque" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.68, 20)
+size = Vector3(0.7, 0.55, 0.12)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="Post3" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(-2.6, 2, -20)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Post4" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(2.6, 2, -20)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Tie2" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.25, -20)
+size = Vector3(6, 0.3, 0.32)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Lintel2" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.1, -20)
+size = Vector3(7.2, 0.34, 0.6)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof2" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.36, -20)
+size = Vector3(7.7, 0.18, 0.82)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Plaque2" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.68, -20)
+size = Vector3(0.7, 0.55, 0.12)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="Post5" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(-2.6, 2, 34)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Post6" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(2.6, 2, 34)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Tie3" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.25, 34)
+size = Vector3(6, 0.3, 0.32)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Lintel3" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.1, 34)
+size = Vector3(7.2, 0.34, 0.6)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof3" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.36, 34)
+size = Vector3(7.7, 0.18, 0.82)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Plaque3" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.68, 34)
+size = Vector3(0.7, 0.55, 0.12)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="Post7" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(-2.6, 2, -34)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Post8" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(2.6, 2, -34)
+size = Vector3(0.46, 4, 0.46)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Tie4" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.25, -34)
+size = Vector3(6, 0.3, 0.32)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Lintel4" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.1, -34)
+size = Vector3(7.2, 0.34, 0.6)
+material_override = SubResource("Mat_red")
+use_collision = true
+
+[node name="Roof4" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 4.36, -34)
+size = Vector3(7.7, 0.18, 0.82)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Plaque4" type="CSGBox3D" parent="Navigation/Map/Gates"]
+position = Vector3(0, 3.68, -34)
+size = Vector3(0.7, 0.55, 0.12)
+material_override = SubResource("Mat_gold")
+use_collision = true
+
+[node name="Post" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(14, 1.1, -14)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(14, 2.4, -14)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(14, 2.7, -14)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post2" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-14, 1.1, 14)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern2" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-14, 2.4, 14)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap2" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-14, 2.7, 14)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post3" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-13, 1.1, -15)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern3" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-13, 2.4, -15)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap3" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-13, 2.7, -15)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post4" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(13, 1.1, 15)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern4" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(13, 2.4, 15)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap4" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(13, 2.7, 15)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post5" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-24.5, 1.1, -22)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern5" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-24.5, 2.4, -22)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap5" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-24.5, 2.7, -22)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post6" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(24.5, 1.1, 22)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern6" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(24.5, 2.4, 22)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap6" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(24.5, 2.7, 22)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post7" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(41, 10.1, -41)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern7" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(41, 11.4, -41)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap7" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(41, 11.7, -41)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Post8" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-41, 10.1, 41)
+size = Vector3(0.22, 2.2, 0.22)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Lantern8" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-41, 11.4, 41)
+size = Vector3(0.5, 0.5, 0.5)
+material_override = SubResource("Mat_lantern")
+use_collision = true
+
+[node name="Cap8" type="CSGBox3D" parent="Navigation/Map/Lanterns"]
+position = Vector3(-41, 11.7, 41)
+size = Vector3(0.7, 0.1, 0.7)
+material_override = SubResource("Mat_dark")
+use_collision = true
+
+[node name="Screen" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.9057, 1.1, -28.3758)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.9057, 1.1, 28.3758)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(13.4519, 1.1, -2.4328)
+size = Vector3(3.4, 2.2, 0.35)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-13.4519, 1.1, 2.4328)
+size = Vector3(3.4, 2.2, 0.35)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen5" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-17.4483, 1.1, -1.899)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen6" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(17.4483, 1.1, 1.899)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Rock" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(0.9991, 0, 0.0419, 0, 1, 0, -0.0419, 0, 0.9991, 5.0662, 0.8597, -38.631)
+size = Vector3(2.0382, 1.8195, 1.8282)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Rock2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(-0.9991, 0, -0.0419, 0, 1, 0, 0.0419, 0, -0.9991, -5.0662, 0.8597, 38.631)
+size = Vector3(2.0382, 1.8195, 1.8282)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Screen7" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(15.6617, 1.1, 20.7702)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen8" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-15.6617, 1.1, -20.7702)
+size = Vector3(0.35, 2.2, 3.4)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Trunk" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.4436, 1.6054, 30.7429)
+size = Vector3(0.5, 3.2108, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.4436, 1.6054, -30.7429)
+size = Vector3(0.5, 3.2108, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.4436, 3.9108, 30.7429)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.4436, 3.9108, -30.7429)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.1436, 5.1108, 30.5429)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.1436, 5.1108, -30.5429)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.1863, 1.7593, 22.8351)
+size = Vector3(0.5, 3.5185, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.1863, 1.7593, -22.8351)
+size = Vector3(0.5, 3.5185, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.1863, 4.2185, 22.8351)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.1863, 4.2185, -22.8351)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-2.8863, 5.4185, 22.6351)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(2.8863, 5.4185, -22.6351)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="LowWall" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(24.0567, 0.55, 0.4225)
+size = Vector3(0.6, 1.1, 2.8)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="LowWall2" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-24.0567, 0.55, -0.4225)
+size = Vector3(0.6, 1.1, 2.8)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Trunk5" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(8.0095, 1.6863, 13.5282)
+size = Vector3(0.5, 3.3725, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk6" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-8.0095, 1.6863, -13.5282)
+size = Vector3(0.5, 3.3725, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown5" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(8.0095, 4.0725, 13.5282)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown6" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-8.0095, 4.0725, -13.5282)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop5" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(8.3095, 5.2725, 13.3282)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop6" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-8.3095, 5.2725, -13.3282)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Rock3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(0.9811, 0, 0.1936, 0, 1, 0, -0.1936, 0, 0.9811, -8.9021, 0.6757, -18.1594)
+size = Vector3(1.8208, 1.4514, 1.7085)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Rock4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(-0.9811, 0, -0.1936, 0, 1, 0, 0.1936, 0, -0.9811, 8.9021, 0.6757, 18.1594)
+size = Vector3(1.8208, 1.4514, 1.7085)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Trunk7" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-6.8946, 1.9718, -35.8558)
+size = Vector3(0.5, 3.9436, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk8" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(6.8946, 1.9718, 35.8558)
+size = Vector3(0.5, 3.9436, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown7" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-6.8946, 4.6436, -35.8558)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown8" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(6.8946, 4.6436, 35.8558)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop7" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-6.5946, 5.8436, -36.0558)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop8" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(6.5946, 5.8436, 36.0558)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk9" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-9.274, 2.2442, 27.3245)
+size = Vector3(0.5, 4.4884, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk10" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(9.274, 2.2442, -27.3245)
+size = Vector3(0.5, 4.4884, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown9" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-9.274, 5.1884, 27.3245)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown10" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(9.274, 5.1884, -27.3245)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop9" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-8.974, 6.3884, 27.1245)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop10" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(8.974, 6.3884, -27.1245)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="LowWall3" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.5201, 0.55, 27.7647)
+size = Vector3(0.6, 1.1, 2.8)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="LowWall4" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.5201, 0.55, -27.7647)
+size = Vector3(0.6, 1.1, 2.8)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Trunk11" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-17.5375, 2.1776, 7.5642)
+size = Vector3(0.5, 4.3552, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk12" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(17.5375, 2.1776, -7.5642)
+size = Vector3(0.5, 4.3552, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown11" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-17.5375, 5.0552, 7.5642)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown12" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(17.5375, 5.0552, -7.5642)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop11" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-17.2375, 6.2552, 7.3642)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop12" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(17.2375, 6.2552, -7.3642)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk13" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(21.1683, 2.1905, 2.6154)
+size = Vector3(0.5, 4.381, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk14" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-21.1683, 2.1905, -2.6154)
+size = Vector3(0.5, 4.381, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown13" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(21.1683, 5.081, 2.6154)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown14" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-21.1683, 5.081, -2.6154)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop13" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(21.4683, 6.281, 2.4154)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop14" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-21.4683, 6.281, -2.4154)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk15" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-39.1584, 2.2993, 6.1436)
+size = Vector3(0.5, 4.5985, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk16" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(39.1584, 2.2993, -6.1436)
+size = Vector3(0.5, 4.5985, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown15" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-39.1584, 5.2985, 6.1436)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown16" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(39.1584, 5.2985, -6.1436)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop15" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-38.8584, 6.4985, 5.9436)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop16" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(38.8584, 6.4985, -5.9436)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Screen9" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(6.0869, 1.1, -14.0272)
+size = Vector3(3.4, 2.2, 0.35)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Screen10" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-6.0869, 1.1, 14.0272)
+size = Vector3(3.4, 2.2, 0.35)
+material_override = SubResource("Mat_plaster")
+use_collision = true
+
+[node name="Trunk17" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(4.834, 1.9794, -27.213)
+size = Vector3(0.5, 3.9589, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk18" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-4.834, 1.9794, 27.213)
+size = Vector3(0.5, 3.9589, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown17" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(4.834, 4.6589, -27.213)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown18" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-4.834, 4.6589, 27.213)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop17" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(5.134, 5.8589, -27.413)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop18" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-5.134, 5.8589, 27.413)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Rock5" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(0.9995, 0, 0.0309, 0, 1, 0, -0.0309, 0, 0.9995, -35.3303, 0.4725, 2.1098)
+size = Vector3(1.6244, 1.045, 1.2098)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Rock6" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(-0.9995, 0, -0.0309, 0, 1, 0, 0.0309, 0, -0.9995, 35.3303, 0.4725, -2.1098)
+size = Vector3(1.6244, 1.045, 1.2098)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Trunk19" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.0221, 1.8962, 1.1952)
+size = Vector3(0.5, 3.7923, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk20" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.0221, 1.8962, -1.1952)
+size = Vector3(0.5, 3.7923, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown19" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.0221, 4.4923, 1.1952)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown20" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.0221, 4.4923, -1.1952)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop19" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.3221, 5.6923, 0.9952)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop20" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.3221, 5.6923, -0.9952)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk21" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(9.6555, 1.8511, -39.1658)
+size = Vector3(0.5, 3.7023, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk22" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-9.6555, 1.8511, 39.1658)
+size = Vector3(0.5, 3.7023, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown21" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(9.6555, 4.4023, -39.1658)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown22" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-9.6555, 4.4023, 39.1658)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop21" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(9.9555, 5.6023, -39.3658)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop22" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-9.9555, 5.6023, 39.3658)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk23" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-34.8848, 1.8227, -4.2851)
+size = Vector3(0.5, 3.6453, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk24" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(34.8848, 1.8227, 4.2851)
+size = Vector3(0.5, 3.6453, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown23" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-34.8848, 4.3453, -4.2851)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown24" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(34.8848, 4.3453, 4.2851)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop23" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-34.5848, 5.5453, -4.4851)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop24" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(34.5848, 5.5453, 4.4851)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Trunk25" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-4.2569, 2.0538, -39.3114)
+size = Vector3(0.5, 4.1076, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk26" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(4.2569, 2.0538, 39.3114)
+size = Vector3(0.5, 4.1076, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown25" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-4.2569, 4.8076, -39.3114)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown26" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(4.2569, 4.8076, 39.3114)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop25" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-3.9569, 6.0076, -39.5114)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop26" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(3.9569, 6.0076, 39.5114)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Rock7" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(0.9333, 0, 0.3591, 0, 1, 0, -0.3591, 0, 0.9333, 22.4806, 0.7978, 16.0297)
+size = Vector3(1.8178, 1.6956, 1.6635)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Rock8" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(-0.9333, 0, -0.3591, 0, 1, 0, 0.3591, 0, -0.9333, -22.4806, 0.7978, -16.0297)
+size = Vector3(1.8178, 1.6956, 1.6635)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Trunk27" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.6892, 1.9248, 18.2995)
+size = Vector3(0.5, 3.8495, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Trunk28" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.6892, 1.9248, -18.2995)
+size = Vector3(0.5, 3.8495, 0.5)
+material_override = SubResource("Mat_wood")
+use_collision = true
+
+[node name="Crown27" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.6892, 4.5495, 18.2995)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="Crown28" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.6892, 4.5495, -18.2995)
+size = Vector3(3, 1.8, 3)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop27" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(-12.3892, 5.7495, 18.0995)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="CrownTop28" type="CSGBox3D" parent="Navigation/Map/Cover"]
+position = Vector3(12.3892, 5.7495, -18.0995)
+size = Vector3(1.9, 1, 1.9)
+material_override = SubResource("Mat_leaf")
+
+[node name="Rock9" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(0.9792, 0, -0.2029, 0, 1, 0, 0.2029, 0, 0.9792, -7.8569, 0.8845, -32.2987)
+size = Vector3(1.6557, 1.869, 1.4023)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Rock10" type="CSGBox3D" parent="Navigation/Map/Cover"]
+transform = Transform3D(-0.9792, 0, 0.2029, 0, 1, 0, -0.2029, 0, -0.9792, 7.8569, 0.8845, 32.2987)
+size = Vector3(1.6557, 1.869, 1.4023)
+material_override = SubResource("Mat_stone")
+use_collision = true
+
+[node name="Lights" type="Node3D" parent="."]
+
+[node name="Light1" type="OmniLight3D" parent="Lights"]
+position = Vector3(14, 2.3, -14)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light2" type="OmniLight3D" parent="Lights"]
+position = Vector3(-14, 2.3, 14)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light3" type="OmniLight3D" parent="Lights"]
+position = Vector3(-13, 2.3, -15)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light4" type="OmniLight3D" parent="Lights"]
+position = Vector3(13, 2.3, 15)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light5" type="OmniLight3D" parent="Lights"]
+position = Vector3(-24.5, 2.3, -22)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light6" type="OmniLight3D" parent="Lights"]
+position = Vector3(24.5, 2.3, 22)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light7" type="OmniLight3D" parent="Lights"]
+position = Vector3(41, 11.3, -41)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Light8" type="OmniLight3D" parent="Lights"]
+position = Vector3(-41, 11.3, 41)
+light_color = Color(1, 0.66, 0.36, 1)
+light_energy = 1.4
+omni_range = 7.0
+
+[node name="Limits" type="StaticBody3D" parent="."]
+
+[node name="North" type="CollisionShape3D" parent="Limits"]
+position = Vector3(0, 18, -42.3)
+shape = SubResource("LimitZ")
+
+[node name="South" type="CollisionShape3D" parent="Limits"]
+position = Vector3(0, 18, 42.3)
+shape = SubResource("LimitZ")
+
+[node name="West" type="CollisionShape3D" parent="Limits"]
+position = Vector3(-42.3, 18, 0)
+shape = SubResource("LimitX")
+
+[node name="East" type="CollisionShape3D" parent="Limits"]
+position = Vector3(42.3, 18, 0)
+shape = SubResource("LimitX")
+
+[node name="Drops" type="Node3D" parent="."]
+
+[node name="Drop1" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-2.55, 9.6, 2.4)
+end_position = Vector3(-4.7, 6.4, 2.4)
+
+[node name="Drop2" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(2.55, 9.6, -2.4)
+end_position = Vector3(4.7, 6.4, -2.4)
+
+[node name="Drop3" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-2, 6.4, 5.35)
+end_position = Vector3(-2, 3.2, 7.5)
+
+[node name="Drop4" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(2, 6.4, -5.35)
+end_position = Vector3(2, 3.2, -7.5)
+
+[node name="Drop5" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-8.15, 3.2, 7)
+end_position = Vector3(-10.3, 0, 7)
+
+[node name="Drop6" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(8.15, 3.2, -7)
+end_position = Vector3(10.3, 0, -7)
+
+[node name="Drop7" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(5, 3.2, 8.15)
+end_position = Vector3(5, 0, 10.3)
+
+[node name="Drop8" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-5, 3.2, -8.15)
+end_position = Vector3(-5, 0, -10.3)
+
+[node name="Drop9" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(20.85, 3, -31)
+end_position = Vector3(18.7, 0, -31)
+
+[node name="Drop10" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-20.85, 3, 31)
+end_position = Vector3(-18.7, 0, 31)
+
+[node name="Drop11" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(30.5, 3, -14.85)
+end_position = Vector3(30.5, 0, -12.7)
+
+[node name="Drop12" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-30.5, 3, 14.85)
+end_position = Vector3(-30.5, 0, 12.7)
+
+[node name="Drop13" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(28.85, 6, -30.4)
+end_position = Vector3(26.7, 3, -30.4)
+
+[node name="Drop14" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-28.85, 6, 30.4)
+end_position = Vector3(-26.7, 3, 30.4)
+
+[node name="Drop15" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(33.6, 6, -22.85)
+end_position = Vector3(33.6, 3, -20.7)
+
+[node name="Drop16" type="NavigationLink3D" parent="Drops"]
+bidirectional = false
+start_position = Vector3(-33.6, 6, 22.85)
+end_position = Vector3(-33.6, 3, 20.7)
+
+[node name="BotSpawns" type="Node3D" parent="."]
+
+[node name="Point1" type="Marker3D" parent="BotSpawns"]
+position = Vector3(0, 0.05, -38)
+
+[node name="Point2" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-38, 0.05, -38)
+
+[node name="Point3" type="Marker3D" parent="BotSpawns"]
+position = Vector3(38, 0.05, 38)
+
+[node name="Point4" type="Marker3D" parent="BotSpawns"]
+position = Vector3(38.5, 9.05, -36)
+
+[node name="Point5" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-38.5, 9.05, 36)
+
+[node name="Point6" type="Marker3D" parent="BotSpawns"]
+position = Vector3(23, 3.05, -31.5)
+
+[node name="Point7" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-23, 3.05, 31.5)
+
+[node name="Point8" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-32, 6.05, -15)
+
+[node name="Point9" type="Marker3D" parent="BotSpawns"]
+position = Vector3(32, 6.05, 15)
+
+[node name="Point10" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-12, 0.05, -23.5)
+
+[node name="Point11" type="Marker3D" parent="BotSpawns"]
+position = Vector3(12, 0.05, 23.5)
+
+[node name="Point12" type="Marker3D" parent="BotSpawns"]
+position = Vector3(14, 0.05, -24)
+
+[node name="Point13" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-14, 0.05, 24)
+
+[node name="Point14" type="Marker3D" parent="BotSpawns"]
+position = Vector3(37, 0.05, -8)
+
+[node name="Point15" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-37, 0.05, 8)
+
+[node name="Point16" type="Marker3D" parent="BotSpawns"]
+position = Vector3(-37, 0.05, -6)
+
+[node name="Point17" type="Marker3D" parent="BotSpawns"]
+position = Vector3(37, 0.05, 6)
+
+[node name="PatrolPoints" type="Node3D" parent="."]
+
+[node name="Point1" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(0, 0.05, -24.5)
+
+[node name="Point2" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(0, 0.05, 24.5)
+
+[node name="Point3" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-24.5, 0.05, -26)
+
+[node name="Point4" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(24.5, 0.05, 26)
+
+[node name="Point5" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-17, 3.05, -32)
+
+[node name="Point6" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(17, 3.05, 32)
+
+[node name="Point7" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-17, 6.05, -30)
+
+[node name="Point8" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(17, 6.05, 30)
+
+[node name="Point9" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-32, 0.05, -32)
+
+[node name="Point10" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(32, 0.05, 32)
+
+[node name="Point11" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-32, 6.05, -31)
+
+[node name="Point12" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(32, 6.05, 31)
+
+[node name="Point13" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-32, 3.05, -14)
+
+[node name="Point14" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(32, 3.05, 14)
+
+[node name="Point15" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-20, 0.05, -14)
+
+[node name="Point16" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(20, 0.05, 14)
+
+[node name="Point17" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(13.5, 0.05, -12)
+
+[node name="Point18" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-13.5, 0.05, 12)
+
+[node name="Point19" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(24, 3.05, -23)
+
+[node name="Point20" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-24, 3.05, 23)
+
+[node name="Point21" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(31, 6.05, -34.6)
+
+[node name="Point22" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-31, 6.05, 34.6)
+
+[node name="Point23" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(37.5, 9.05, -34)
+
+[node name="Point24" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-37.5, 9.05, 34)
+
+[node name="Point25" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(34, 3.05, -19)
+
+[node name="Point26" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-34, 3.05, 19)
+
+[node name="Point27" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(33, 0.05, -8.5)
+
+[node name="Point28" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-33, 0.05, 8.5)
+
+[node name="Point29" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(28, -2.95, 1.2)
+
+[node name="Point30" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-28, -2.95, -1.2)
+
+[node name="Point31" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(36, -2.95, 1.4)
+
+[node name="Point32" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-36, -2.95, -1.4)
+
+[node name="Point33" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(0, 3.25, -7.4)
+
+[node name="Point34" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(0, 3.25, 7.4)
+
+[node name="Point35" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(4.7, 6.45, 0.4)
+
+[node name="Point36" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-4.7, 6.45, -0.4)
+
+[node name="Point37" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(0, 9.65, 1.2)
+
+[node name="Point38" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(4, 0.05, -1.5)
+
+[node name="Point39" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-4, 0.05, 1.5)
+
+[node name="Point40" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(9, 0.05, -31)
+
+[node name="Point41" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-9, 0.05, 31)
+
+[node name="Point42" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(12.5, 0.05, 6)
+
+[node name="Point43" type="Marker3D" parent="PatrolPoints"]
+position = Vector3(-12.5, 0.05, -6)
+
+[node name="PlayerSpawn" type="Marker3D" parent="."]
+position = Vector3(0, 0.05, 38)
+
+[node name="Player" parent="." instance=ExtResource("player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 38)
+
+[node name="Bots" type="Node3D" parent="."]
+
+[node name="Pickups" type="Node3D" parent="."]
+
+[node name="Katana1" type="Node3D" parent="Pickups"]
+position = Vector3(0, 9.6, -0.4)
+script = ExtResource("pickup")
+item = "katana"
+
+[node name="Hammer1" type="Node3D" parent="Pickups"]
+position = Vector3(37.8, 9, -37.6)
+script = ExtResource("pickup")
+item = "hammer"
+
+[node name="Rail1" type="Node3D" parent="Pickups"]
+position = Vector3(-37.8, 9, 37.6)
+script = ExtResource("pickup")
+item = "rail"
+
+[node name="Rail2" type="Node3D" parent="Pickups"]
+position = Vector3(-32, 6, -33.6)
+script = ExtResource("pickup")
+item = "rail"
+
+[node name="Launcher1" type="Node3D" parent="Pickups"]
+position = Vector3(32, 6, 33.6)
+script = ExtResource("pickup")
+item = "launcher"
+
+[node name="Launcher2" type="Node3D" parent="Pickups"]
+position = Vector3(-4.6, 6.4, 2.6)
+script = ExtResource("pickup")
+item = "launcher"
+
+[node name="Staff1" type="Node3D" parent="Pickups"]
+position = Vector3(4.6, 6.4, -2.6)
+script = ExtResource("pickup")
+item = "staff"
+
+[node name="Rifle1" type="Node3D" parent="Pickups"]
+position = Vector3(-32, 3, -33)
+script = ExtResource("pickup")
+item = "rifle"
+
+[node name="Katana2" type="Node3D" parent="Pickups"]
+position = Vector3(32, 3, 33)
+script = ExtResource("pickup")
+item = "katana"
+
+[node name="Shotgun1" type="Node3D" parent="Pickups"]
+position = Vector3(-30, 0, -14)
+script = ExtResource("pickup")
+item = "shotgun"
+
+[node name="Hammer2" type="Node3D" parent="Pickups"]
+position = Vector3(30, 0, 14)
+script = ExtResource("pickup")
+item = "hammer"
+
+[node name="Smg1" type="Node3D" parent="Pickups"]
+position = Vector3(-15, 3, -31)
+script = ExtResource("pickup")
+item = "smg"
+
+[node name="Staff2" type="Node3D" parent="Pickups"]
+position = Vector3(15, 3, 31)
+script = ExtResource("pickup")
+item = "staff"
+
+[node name="Rifle2" type="Node3D" parent="Pickups"]
+position = Vector3(-19.5, 0, -32)
+script = ExtResource("pickup")
+item = "rifle"
+
+[node name="Baton1" type="Node3D" parent="Pickups"]
+position = Vector3(19.5, 0, 32)
+script = ExtResource("pickup")
+item = "baton"
+
+[node name="Baton2" type="Node3D" parent="Pickups"]
+position = Vector3(5, 0, 1.2)
+script = ExtResource("pickup")
+item = "baton"
+
+[node name="Shotgun2" type="Node3D" parent="Pickups"]
+position = Vector3(-5, 0, -1.2)
+script = ExtResource("pickup")
+item = "shotgun"
+
+[node name="Staff3" type="Node3D" parent="Pickups"]
+position = Vector3(30.5, 6, -29.8)
+script = ExtResource("pickup")
+item = "staff"
+
+[node name="Smg2" type="Node3D" parent="Pickups"]
+position = Vector3(-30.5, 6, 29.8)
+script = ExtResource("pickup")
+item = "smg"
+
+[node name="Knife1" type="Node3D" parent="Pickups"]
+position = Vector3(22.5, 3, -23.4)
+script = ExtResource("pickup")
+item = "knife"
+
+[node name="Rifle3" type="Node3D" parent="Pickups"]
+position = Vector3(-22.5, 3, 23.4)
+script = ExtResource("pickup")
+item = "rifle"
+
+[node name="Smg3" type="Node3D" parent="Pickups"]
+position = Vector3(34.5, 3, -15.8)
+script = ExtResource("pickup")
+item = "smg"
+
+[node name="Baton3" type="Node3D" parent="Pickups"]
+position = Vector3(-34.5, 3, 15.8)
+script = ExtResource("pickup")
+item = "baton"
+
+[node name="Shotgun3" type="Node3D" parent="Pickups"]
+position = Vector3(33.5, -3, 1.6)
+script = ExtResource("pickup")
+item = "shotgun"
+
+[node name="Knife2" type="Node3D" parent="Pickups"]
+position = Vector3(-33.5, -3, -1.6)
+script = ExtResource("pickup")
+item = "knife"
+
+[node name="Staff4" type="Node3D" parent="Pickups"]
+position = Vector3(10, 0, -19)
+script = ExtResource("pickup")
+item = "staff"
+
+[node name="Rifle4" type="Node3D" parent="Pickups"]
+position = Vector3(-10, 0, 19)
+script = ExtResource("pickup")
+item = "rifle"
+
+[node name="Knife3" type="Node3D" parent="Pickups"]
+position = Vector3(-22.5, 0, -9)
+script = ExtResource("pickup")
+item = "knife"
+
+[node name="Smg4" type="Node3D" parent="Pickups"]
+position = Vector3(22.5, 0, 9)
+script = ExtResource("pickup")
+item = "smg"
+
+[node name="Medkit1" type="Node3D" parent="Pickups"]
+position = Vector3(-34.5, 3, -30.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit2" type="Node3D" parent="Pickups"]
+position = Vector3(34.5, 3, 30.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit3" type="Node3D" parent="Pickups"]
+position = Vector3(36.8, 9, -32.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit4" type="Node3D" parent="Pickups"]
+position = Vector3(-36.8, 9, 32.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit5" type="Node3D" parent="Pickups"]
+position = Vector3(4.6, 3.2, -7.4)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit6" type="Node3D" parent="Pickups"]
+position = Vector3(-4.6, 3.2, 7.4)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit7" type="Node3D" parent="Pickups"]
+position = Vector3(-14, 0, -33.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Medkit8" type="Node3D" parent="Pickups"]
+position = Vector3(14, 0, 33.6)
+script = ExtResource("pickup")
+item = "medkit"
+
+[node name="Vial1" type="Node3D" parent="Pickups"]
+position = Vector3(-34, 0, -34)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial2" type="Node3D" parent="Pickups"]
+position = Vector3(34, 0, 34)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial3" type="Node3D" parent="Pickups"]
+position = Vector3(-29.6, 3, -16.4)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial4" type="Node3D" parent="Pickups"]
+position = Vector3(29.6, 3, 16.4)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial5" type="Node3D" parent="Pickups"]
+position = Vector3(16, 0, -20)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial6" type="Node3D" parent="Pickups"]
+position = Vector3(-16, 0, 20)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial7" type="Node3D" parent="Pickups"]
+position = Vector3(28.6, -3, -1.6)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial8" type="Node3D" parent="Pickups"]
+position = Vector3(-28.6, -3, 1.6)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial9" type="Node3D" parent="Pickups"]
+position = Vector3(35.4, 3, -19.8)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial10" type="Node3D" parent="Pickups"]
+position = Vector3(-35.4, 3, 19.8)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial11" type="Node3D" parent="Pickups"]
+position = Vector3(-9, 0, -27)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Vial12" type="Node3D" parent="Pickups"]
+position = Vector3(9, 0, 27)
+script = ExtResource("pickup")
+item = "vial"
+
+[node name="Ammo1" type="Node3D" parent="Pickups"]
+position = Vector3(-15, 0, -30.4)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo2" type="Node3D" parent="Pickups"]
+position = Vector3(15, 0, 30.4)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo3" type="Node3D" parent="Pickups"]
+position = Vector3(-29.5, 6, -16.6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo4" type="Node3D" parent="Pickups"]
+position = Vector3(29.5, 6, 16.6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo5" type="Node3D" parent="Pickups"]
+position = Vector3(26.4, 3, -39.6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo6" type="Node3D" parent="Pickups"]
+position = Vector3(-26.4, 3, 39.6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo7" type="Node3D" parent="Pickups"]
+position = Vector3(7.4, 0, -6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo8" type="Node3D" parent="Pickups"]
+position = Vector3(-7.4, 0, 6)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo9" type="Node3D" parent="Pickups"]
+position = Vector3(36, 0, -5.4)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo10" type="Node3D" parent="Pickups"]
+position = Vector3(-36, 0, 5.4)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo11" type="Node3D" parent="Pickups"]
+position = Vector3(30.2, 6, -24.2)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Ammo12" type="Node3D" parent="Pickups"]
+position = Vector3(-30.2, 6, 24.2)
+script = ExtResource("pickup")
+item = "ammo"
+
+[node name="Grenades1" type="Node3D" parent="Pickups"]
+position = Vector3(-37, 0, -24)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Grenades2" type="Node3D" parent="Pickups"]
+position = Vector3(37, 0, 24)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Grenades3" type="Node3D" parent="Pickups"]
+position = Vector3(21.6, 3, -40)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Grenades4" type="Node3D" parent="Pickups"]
+position = Vector3(-21.6, 3, 40)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Grenades5" type="Node3D" parent="Pickups"]
+position = Vector3(12, 0, 10)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Grenades6" type="Node3D" parent="Pickups"]
+position = Vector3(-12, 0, -10)
+script = ExtResource("pickup")
+item = "grenades"
+
+[node name="Shield1" type="Node3D" parent="Pickups"]
+position = Vector3(4, 0, -6.8)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Shield2" type="Node3D" parent="Pickups"]
+position = Vector3(-4, 0, 6.8)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Shield3" type="Node3D" parent="Pickups"]
+position = Vector3(-34.4, 0, -13.4)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Shield4" type="Node3D" parent="Pickups"]
+position = Vector3(34.4, 0, 13.4)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Shield5" type="Node3D" parent="Pickups"]
+position = Vector3(40.6, 6, -29.2)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Shield6" type="Node3D" parent="Pickups"]
+position = Vector3(-40.6, 6, 29.2)
+script = ExtResource("pickup")
+item = "shield"
+
+[node name="Vest1" type="Node3D" parent="Pickups"]
+position = Vector3(-19.4, 3, -33.4)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Vest2" type="Node3D" parent="Pickups"]
+position = Vector3(19.4, 3, 33.4)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Vest3" type="Node3D" parent="Pickups"]
+position = Vector3(22, 3, -15.6)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Vest4" type="Node3D" parent="Pickups"]
+position = Vector3(-22, 3, 15.6)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Plate1" type="Node3D" parent="Pickups"]
+position = Vector3(-2.2, 6.4, 2.4)
+script = ExtResource("pickup")
+item = "plate"
+
+[node name="Barrier1" type="Node3D" parent="Pickups"]
+position = Vector3(2.2, 6.4, -2.4)
+script = ExtResource("pickup")
+item = "barrier"
+
+[node name="Plate2" type="Node3D" parent="Pickups"]
+position = Vector3(-14.4, 6, -33.6)
+script = ExtResource("pickup")
+item = "plate"
+
+[node name="Plate3" type="Node3D" parent="Pickups"]
+position = Vector3(14.4, 6, 33.6)
+script = ExtResource("pickup")
+item = "plate"
+
+[node name="Vest5" type="Node3D" parent="Pickups"]
+position = Vector3(-39.4, 0, -10)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Vest6" type="Node3D" parent="Pickups"]
+position = Vector3(39.4, 0, 10)
+script = ExtResource("pickup")
+item = "vest"
+
+[node name="Instructions" type="CanvasLayer" parent="."]
+
+[node name="Controls" type="Label" parent="Instructions"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -640.0
+offset_top = 14.0
+offset_right = -16.0
+offset_bottom = 80.0
+grow_horizontal = 0
+theme_override_colors/font_outline_color = Color(0.06, 0.13, 0.21, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 13
+text = "ARENA"
+horizontal_alignment = 2
+
+[node name="BotHud" type="Control" parent="Instructions"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("hud")
+
+[node name="StatusPanel" type="Control" parent="Instructions"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("status")
+
+[node name="PauseController" type="CanvasLayer" parent="."]
+script = ExtResource("pause")

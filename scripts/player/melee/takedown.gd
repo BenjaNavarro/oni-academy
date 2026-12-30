@@ -22,7 +22,7 @@ const STAMINA := 20.0
 ## Tiempo en colocarse detrás (s).
 const APPROACH := 0.18
 ## Lo que dura según con qué se mata (s), y en qué parte llega la muerte.
-const TIMES := {&"knife": 0.9, &"katana": 1.4, &"baton": 1.4, &"unarmed": 2.4}
+const TIMES := {&"knife": 0.9, &"cleaver": 1.1, &"katana": 1.4, &"vibro": 1.2, &"baton": 1.4, &"luma": 1.4, &"unarmed": 2.4}
 const KILL_AT := 0.6
 
 ## Agarre de frente: alcance (m), coseno para tenerlo delante y distancia al sujetarlo.
@@ -77,9 +77,9 @@ func method() -> Array:
 	if main in body._weapons.GUNS or Melee.is_long(main):
 		return []
 	var other: StringName = body._off_hand.item
-	if other == &"knife" and main != &"knife":
-		return [&"knife", true]
-	if not body._off_hand.hand_free and other not in body._off_hand.BLADES:
+	if other in [&"knife", &"cleaver"] and main not in [&"knife", &"cleaver"]:
+		return [other, true]
+	if not body._off_hand.hand_free and not body._off_hand.is_blade(other):
 		return []
 	return [main, false] if TIMES.has(main) else []
 
@@ -113,7 +113,7 @@ func find_target() -> CharacterBody3D:
 func _can_be_taken(other: CharacterBody3D) -> bool:
 	return other.vitality.is_conscious() and not other.is_knocked_down and not other.is_getting_up \
 		and other.is_on_floor() and not other.is_prone and not other.is_in_takedown \
-		and not other.is_hidden_from(body)
+		and not other.is_hidden_from(body) and not other.is_ogre
 
 
 ## Intenta empezar. Falso si no hay a quién, con qué o con qué aguante.

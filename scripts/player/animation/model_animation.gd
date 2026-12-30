@@ -105,6 +105,8 @@ var _prone_turn := preload("res://scripts/player/animation/prone_turn.gd").new()
 var motion := MotionMatching.new()
 var sprint := SprintCycle.new()
 var _local_velocity := Vector2.ZERO
+## Tamaño del cuerpo: a la misma velocidad, quien es más alto da menos pasos.
+var size := 1.0
 var animation_player: AnimationPlayer
 var active_model_animation: String = ""
 var anim_speed_scale: float = 1.0
@@ -166,7 +168,7 @@ func update(f: Frame, h_speed: float, delta: float) -> void:
 		# puede empezar en cualquier punto de la zancada.
 		if entering and crouch_gait and previous_clip.begins_with("roll_"):
 			blend = 0.12
-		if motion.update(delta, _local_velocity, f.motion_direction, f.motion_speed, f.motion_settings, blend,
+		if motion.update(delta, _local_velocity / size, f.motion_direction, f.motion_speed / size, f.motion_settings, blend,
 				f.crouch_speed if crouch_gait else 0.0, f.crouch_run):
 			if entering:
 				_prone_turn.begin(previous_clip, clip_name)

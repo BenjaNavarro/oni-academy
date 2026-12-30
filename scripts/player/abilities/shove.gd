@@ -67,7 +67,7 @@ func update(body: CharacterBody3D, rank: int, delta: float) -> void:
 ## Corre por el suelo, encadena saltos de bunny hop o esquiva, aunque acabe de recibir un
 ## golpe.
 static func is_charging(body: CharacterBody3D) -> bool:
-	if body.is_stumbling or body._melee.strike.is_busy() or body._melee.is_lunging:
+	if body.is_stumbling or (body._melee.strike.is_busy() and not body._melee.charging) or body._melee.is_lunging:
 		return false
 	if body.is_dashing:
 		return true

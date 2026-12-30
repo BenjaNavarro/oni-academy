@@ -88,6 +88,40 @@ static func _glow(color: Color) -> StandardMaterial3D:
 	return material
 
 
+## Aros que se quedan atrás al salir disparado hacia `direction`.
+static func burst(body: Node3D, direction: Vector3) -> void:
+	if _muted() or not body.is_inside_tree():
+		return
+	for i in 2:
+		_hoop(body, direction, Color(1.0, 0.72, 0.38, 0.9), 0.35, 1.9 - 0.7 * i, 0.30 + 0.08 * i)
+	_play(body, Sound.VEIL, 2.1, body.global_position + Vector3.UP, -4.0)
+
+
+## La estela mientras dura.
+static func wake(body: Node3D, direction: Vector3) -> void:
+	if not _muted() and body.is_inside_tree():
+		_hoop(body, direction, Color(1.0, 0.72, 0.38, 0.45), 0.75, 0.30, 0.28)
+
+
+static func _hoop(body: Node3D, direction: Vector3, color: Color, from: float, to: float, time: float) -> void:
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.47
+	torus.outer_radius = 0.5
+	ring.mesh = torus
+	var material := _glow(color)
+	ring.material_override = material
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.top_level = true
+	body.add_child(ring)
+	ring.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, direction)) if direction.y > -0.99 else Basis(), body.global_position + Vector3.UP)
+	ring.scale = Vector3.ONE * from
+	var tween := ring.create_tween().set_parallel()
+	tween.tween_property(ring, "scale", Vector3.ONE * to, time).set_ease(Tween.EASE_OUT)
+	tween.tween_property(material, "albedo_color:a", 0.0, time)
+	tween.chain().tween_callback(ring.queue_free)
+
+
 ## Al empezar a curarse y, más flojo (`soft`), mientras dura.
 static func heal(body: Node3D, soft := false) -> void:
 	if _muted() or not body.is_inside_tree():

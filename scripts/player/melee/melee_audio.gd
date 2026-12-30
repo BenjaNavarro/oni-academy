@@ -19,7 +19,7 @@ static func contact(body: Node3D, kind: int, result: int, heavy: bool) -> void:
 		sound = Sound.BLOCK
 	elif kind == Catalog.Kind.PUNCH:
 		sound = Sound.PUNCH
-	elif kind in [Catalog.Kind.KICK, Catalog.Kind.BASH, Catalog.Kind.SHOVE]:
+	elif kind in [Catalog.Kind.KICK, Catalog.Kind.BASH, Catalog.Kind.SHOVE, Catalog.Kind.MAUL]:
 		sound = Sound.KICK
 	_play(body, sound, 0.85 if heavy else 1.0, body.global_position + Vector3.UP)
 

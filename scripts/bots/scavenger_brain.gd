@@ -35,7 +35,7 @@ func _best_pickup(within: float) -> Pickup:
 	var best: Pickup
 	var best_score := 0.0
 	for pickup: Pickup in body.get_tree().get_nodes_in_group(Pickup.GROUP):
-		if not pickup.is_available():
+		if not pickup.is_available() or not _is_worth_the_trip(pickup):
 			continue
 		var distance := body.global_position.distance_to(pickup.global_position)
 		var worth := pickup.appeal(body)
@@ -46,6 +46,11 @@ func _best_pickup(within: float) -> Pickup:
 			best = pickup
 			best_score = score
 	return best
+
+
+## Lo que un modo descarta por dónde está, aunque sirva.
+func _is_worth_the_trip(_pickup: Pickup) -> bool:
+	return true
 
 
 func _has_goal() -> bool:

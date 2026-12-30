@@ -378,7 +378,8 @@ func _pause_modifiers() -> void:
 	_paused_modifiers.clear()
 	for child in skeleton.get_children():
 		var modifier := child as SkeletonModifier3D
-		if modifier and modifier != _blend and modifier.active and not modifier.has_meta(&"keep_with_ragdoll"):
+		# Las medidas del cuerpo (body_shape.gd) valen también tirado: siguen, y las primeras.
+		if modifier and modifier != _blend and modifier.active and not modifier.has_meta(&"keep_with_ragdoll") and not modifier.has_meta(&"shapes_body"):
 			modifier.active = false
 			_paused_modifiers.append(modifier)
 
@@ -591,5 +592,7 @@ class PoseBlend extends SkeletonModifier3D:
 				saved = to_skeleton * saved
 			var animated := target.get_bone_pose(i)
 			var blended := animated.basis.get_rotation_quaternion().slerp(saved.basis.orthonormalized().get_rotation_quaternion(), t)
-			target.set_bone_pose(i, Transform3D(Basis(blended).scaled(animated.basis.get_scale()), animated.origin.lerp(saved.origin, t)))
+			# Lo que mide cada hueso no cambia al levantarse: solo la cadera viaja.
+			var origin := animated.origin.lerp(saved.origin, t) if _roots.has(i) else animated.origin
+			target.set_bone_pose(i, Transform3D(Basis(blended).scaled(animated.basis.get_scale()), origin))
 		weight = maxf(0.0, weight - delta / maxf(_duration, 0.001))

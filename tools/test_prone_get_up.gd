@@ -11,6 +11,8 @@ func _run() -> void:
 	await _clips_stay_above_floor()
 	await _stand_up()
 	await _stand_up_to_crouch()
+	await _crouch_key()
+	await _inventory_lying()
 	await _knockdown_interrupts()
 	await _lie_down_animation()
 	await _lie_down_from_crouch()
@@ -128,6 +130,46 @@ func _stand_up_to_crouch() -> void:
 	check(not player.is_rising_from_prone and player.is_crouching, "Queda agachado al terminar")
 	key(KEY_C, false)
 	await frames(10)
+
+
+## C basta para pasar de tumbado a agachado, sin Z. Soltarla antes de acabar no corta el gesto.
+func _crouch_key() -> void:
+	await _lie_down()
+	key(KEY_C, true)
+	player.movement_input.action_pressed.emit(&"crouch")
+	await frames(3)
+	check(not player.is_prone and player.is_crouching and player.active_model_animation == "runtime/prone_get_up_crouch", "C sube de tumbado a agachado (%s)" % player.active_model_animation)
+	await frames(int(player.prone_get_up_crouch_duration * 60.0) + 20)
+	check(player.is_crouching and not player.is_prone, "Y ahí se queda mientras se mantiene")
+	key(KEY_C, false)
+	player.movement_input.action_released.emit(&"crouch")
+	await frames(10)
+	check(not player.is_crouching, "Al soltarla se pone de pie")
+	await _lie_down()
+	key(KEY_C, true)
+	player.movement_input.action_pressed.emit(&"crouch")
+	await frames(3)
+	key(KEY_C, false)
+	player.movement_input.action_released.emit(&"crouch")
+	await frames(3)
+	check(player.is_crouching and player.is_rising_from_prone, "Un toque no corta el gesto a medias")
+	await frames(int(player.prone_get_up_crouch_duration * 60.0) + 10)
+	check(not player.is_crouching and not player.is_prone, "Y después sigue hasta quedar de pie")
+
+
+## Boca abajo se abre el inventario sin cambiar de postura.
+func _inventory_lying() -> void:
+	await _lie_down()
+	check(player.can_open_inventory() and player.set_inventory_open(true), "Tumbado se abre el inventario")
+	key(KEY_W, true)
+	var start: Vector3 = player.global_position
+	await frames(40)
+	key(KEY_W, false)
+	check(player.inventory_open and player.is_prone and not player.is_crouching, "Sigue abierto y sigue tumbado")
+	check(player.global_position.distance_to(start) < 0.05, "Rebuscando no se arrastra")
+	player.set_inventory_open(false)
+	await frames(20)
+	check(player.is_prone and not player.is_crouching, "Al cerrarlo sigue tumbado")
 
 
 func _knockdown_interrupts() -> void:

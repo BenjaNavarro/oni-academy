@@ -11,6 +11,10 @@ const Catalog = preload("res://scripts/progression/progression_catalog.gd")
 const Progress = preload("res://scripts/progression/arena_progress.gd")
 const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 const Brain = preload("res://scripts/bots/bot_brain.gd")
+const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
+const Grenade = preload("res://scripts/player/weapons/grenade.gd")
+const Firearms = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Armor = preload("res://scripts/player/armor/armor_catalog.gd")
 
 var failures := 0
 var checks := 0
@@ -26,7 +30,7 @@ func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
 	# En headless la ventana mide 64 × 64 y las filas quedarían fuera.
 	root.size = Vector2i(1152, 648)
-	var sections := {"cuentas": _ledger, "partida": _weakened, "textos": _texts, "menu": _menu, "bots": _bots, "armas": _gun_arena, "vacio": _off_the_map, "apagado": _disabled}
+	var sections := {"cuentas": _ledger, "partida": _weakened, "textos": _texts, "combate": _combat, "menu": _menu, "bots": _bots, "armas": _gun_arena, "vacio": _off_the_map, "apagado": _disabled}
 	var chosen := OS.get_cmdline_user_args()
 	for section in sections:
 		if chosen.is_empty() or section in chosen:
@@ -117,7 +121,7 @@ func grace() -> void:
 func _ledger() -> void:
 	check(Catalog.points_for(-3) == 0 and Catalog.points_for(0) == 0, "Con más caídas que derribos no hay puntos")
 	check(Catalog.points_for(4) == 4 * Catalog.POINTS_PER_SCORE, "F = derribos − caídas")
-	check(Catalog.ALL == Catalog.ATTRIBUTES + Catalog.ABILITIES, "La lista completa son los atributos y las habilidades")
+	check(Catalog.ALL == Catalog.ATTRIBUTES + Catalog.COMBAT + Catalog.ABILITIES, "La lista completa son los atributos, el combate y las habilidades")
 	await open(Melee, 1, false)
 	var body: CharacterBody3D = player
 	var book := Progress.new()
@@ -138,17 +142,17 @@ func _ledger() -> void:
 	book.apply(body)
 	check(body.stats.level(&"fuerza") == Catalog.LEVELS_PER_RANK and body.abilities.rank(Abilities.LIGHTNING) == 2, "Aplicarlas, sí")
 	check(body._off_hand.learned == [Abilities.LIGHTNING], "La habilidad comprada se puede elegir en la mano secundaria")
-	book.gift(body, 100)
-	check(book.available(body) == 100, "Puntos de regalo")
+	book.gift(body, 120)
+	check(book.available(body) == 120, "Puntos de regalo")
 	check(book.settle(body, 6) == 1, "El regalo no cuenta como marcador")
 	for id in Catalog.ALL:
 		while book.can_buy(body, id):
 			book.buy(body, id)
 		check(book.rank(body, id) == Catalog.max_rank(id), "%s llega al tope" % id)
 		check(not book.buy(body, id), "Y de ahí no pasa (%s)" % id)
-	var price := 4 * 5 * Catalog.ATTRIBUTE_COST + (9 * 3 + 4) * Catalog.ABILITY_COST
+	var price := (4 + 4) * 5 * Catalog.ATTRIBUTE_COST + (10 * 3 + 4) * Catalog.ABILITY_COST
 	check(Catalog.max_rank(Abilities.ACROBATICS) == 4 and Catalog.max_rank(Abilities.SUPER_JUMP) == 3, "Topes de movimiento")
-	check(book.available(body) == 6 + 100 - price, "Todo cuesta %d puntos" % price)
+	check(book.available(body) == 6 + 120 - price, "Todo cuesta %d puntos" % price)
 	check(not book.can_buy_any(body, Catalog.ALL), "Con todo al máximo no queda nada que ofrecer")
 	book.apply(body)
 	check(is_equal_approx(body.stats.level(&"agilidad"), 50.0), "Cinco compras, nivel 50")
@@ -201,6 +205,59 @@ func _weakened() -> void:
 	usual.free()
 
 
+## Lo que hace cada rama de combate en el personaje, no solo en las cuentas.
+func _combat() -> void:
+	check(&"armas_de_fuego" not in Catalog.useful(false, true) and &"armaduras" not in Catalog.useful(true, false), "Lo que no se usa no se ofrece")
+	await open(Guns, 1, false)
+	for id in Catalog.COMBAT:
+		check(id in arena.offered and id in arena.upgrades._offered, "La arena de armas ofrece %s" % id)
+	var body: CharacterBody3D = player
+	var gun = body._weapons
+	# Antes y después de llegar al tope.
+	var measure := func() -> Dictionary:
+		var values := {}
+		var swing := Strikes.technique(Strikes.Kind.PUNCH, Strikes.Cut.RIGHT, false, false, body.stats)
+		values.posture = float(swing.posture)
+		values.time = float(swing.windup) + float(swing.active) + float(swing.recover)
+		body._melee.guard.lockout_left = 0.0
+		body._melee.guard.press(true)
+		values.parry = body._melee.guard.parry_left
+		body._melee.guard.release()
+		seed(5)
+		var wide := 0.0
+		for i in 200:
+			wide = maxf(wide, Vector3.FORWARD.angle_to(gun.scatter(Vector3.ZERO, Vector3.FORWARD * 10.0, 0.05 * body.stats.gun_spread_factor())))
+		values.spread = wide
+		values.reload = gun.reload_time(Firearms.GUNS[&"rifle"])
+		values.grenade = Grenade.trained(body.stats)
+		body.body_armor.clear()
+		body.body_armor.wear(&"plate")
+		values.weight = body.worn_weight()
+		values.passed = body.body_armor.absorb(40.0, Armor.Slot.CHEST)
+		values.left = body.body_armor.points(Armor.Slot.CHEST)
+		values.passed_all = body.body_armor.absorb(1000.0, Armor.Slot.CHEST)
+		check(body.body_armor.piece(Armor.Slot.CHEST).is_empty(), "Sin puntos, la pieza se rompe")
+		return values
+	var before: Dictionary = measure.call()
+	arena.progress.gift(body, 20)
+	for id in Catalog.COMBAT:
+		for i in 5:
+			check(arena.progress.buy(body, id), "%s sube a %d" % [id, i + 1])
+	arena.progress.apply(body)
+	var after: Dictionary = measure.call()
+	check(after.posture > before.posture * 1.25 and after.time < before.time * 0.95, "Cuerpo a cuerpo: más postura y más rápido")
+	check(is_equal_approx(before.parry, 0.20) and is_equal_approx(after.parry, 0.25), "Parry de %.2f a %.2f s" % [before.parry, after.parry])
+	check(after.spread < before.spread * 0.55, "Armas: la mitad de dispersión (%.4f → %.4f)" % [before.spread, after.spread])
+	check(after.reload < before.reload * 0.7, "Recarga de %.2f a %.2f s" % [before.reload, after.reload])
+	check(after.grenade.reach > 32.0 and after.grenade.radius > 5.3 and before.grenade.radius == Grenade.DATA.radius, "Granadas: llegan a %.0f m y abarcan %.1f m" % [after.grenade.reach, after.grenade.radius])
+	check(is_equal_approx(after.weight, before.weight * 0.5), "Armaduras: pesan la mitad")
+	check(is_equal_approx(after.passed, before.passed) and after.left > before.left + 10.0, "Paran lo mismo y se gastan menos (%.0f → %.0f)" % [before.left, after.left])
+	check(after.passed_all < before.passed_all, "Y aguantan más antes de romperse")
+	arena.progress.reset()
+	arena.progress.apply(body)
+	check(body.body_armor.wear_factor == 1.0 and body._melee.guard.practice == 1.0, "Sin mejoras, como al principio")
+
+
 func _texts() -> void:
 	for id in Catalog.ALL:
 		check(Catalog.display_name(id).length() > 3 and Catalog.summary(id).ends_with("."), "%s tiene nombre y descripción" % id)
@@ -215,6 +272,9 @@ func _texts() -> void:
 	check("−30 %" in Catalog.effect(&"resistencia", 5), Catalog.effect(&"resistencia", 5))
 	check("5,0 m/s" in Catalog.effect(&"atleticismo", 5), Catalog.effect(&"atleticismo", 5))
 	check("+50 %" in Catalog.effect(&"agilidad", 5), Catalog.effect(&"agilidad", 5))
+	check("+30 %" in Catalog.effect(&"cuerpo_a_cuerpo", 5), Catalog.effect(&"cuerpo_a_cuerpo", 5))
+	check("−50 %" in Catalog.effect(&"armas_de_fuego", 5), Catalog.effect(&"armas_de_fuego", 5))
+	check("−40 %" in Catalog.effect(&"armaduras", 5), Catalog.effect(&"armaduras", 5))
 	for id in Catalog.ALL:
 		print("  ", Catalog.display_name(id), ": ", Catalog.effect(id, 1), "  →  ", Catalog.effect(id, Catalog.max_rank(id)))
 
@@ -241,7 +301,19 @@ func _menu() -> void:
 	var waited: float = arena._waiting[player]
 	check(waited < arena.player_respawn_delay - 1.0 and waited > arena.player_respawn_delay - 1.5, "A 1,2 s de caer (faltan %.2f)" % waited)
 	var rows: Dictionary = arena.upgrades.rows
-	check(rows.size() == Catalog.ALL.size() and rows[&"fuerza"].has_focus(), "Una fila por mejora, con la primera marcada")
+	# Con todo lo que se puede ofrecer y un perfil elegido, también cabe.
+	player.look = {&"profile": &"shadow"}
+	var full = arena.UpgradePanel.new()
+	full.setup(arena.progress, player, arena.get_node("Instructions"))
+	arena.add_child(full)
+	full.visible = true
+	await frames(3)
+	for control in full.rows.values() + [full.continue_button, full.profile_button]:
+		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(control.get_global_rect()), "Todo ofrecido: cabe en la ventana")
+	check(full.rows.size() == Catalog.ALL.size(), "Y no falta ninguna")
+	full.free()
+	player.look = {}
+	check(rows.size() == arena.offered.size() and rows[&"fuerza"].has_focus(), "Una fila por mejora, con la primera marcada")
 	await drawn(2)
 	var frame: Rect2 = arena.upgrades.continue_button.get_parent().get_parent().get_parent().get_global_rect()
 	check(Rect2(Vector2.ZERO, Vector2(1152, 648)).encloses(frame), "Cabe en la ventana: %s" % frame)
@@ -389,6 +461,20 @@ func _bots() -> void:
 		check(Catalog.ATTRIBUTES.all(func(id: StringName) -> bool: return id in order), "Cada bot pasa por los cuatro atributos")
 		check(order.any(Catalog.is_ability) and Abilities.SUPER_JUMP not in order, "Y por los poderes que sabe usar")
 	check(orders.size() == 8, "Ocho bots, ocho preferencias")
+	# Cada perfil va primero a lo suyo.
+	for id: StringName in Catalog.PROFILES:
+		for wanted: StringName in Catalog.PROFILES[id].order:
+			check(wanted in Catalog.ALL, "%s: %s existe" % [id, wanted])
+	var book := Progress.new()
+	book.add(bodies[0])
+	book.gift(bodies[0], 13)
+	var liked := Catalog.favorites(&"shadow", Catalog.ALL)
+	book.buy_profile(bodies[0], liked, Catalog.BOT_MELEE)
+	check(book.rank(bodies[0], &"sigilo") >= 2 and book.rank(bodies[0], Abilities.INVISIBILITY) >= 1 and book.rank(bodies[0], &"fuerza") == 0, "La sombra, primero sigilo e invisibilidad")
+	check(Catalog.favorites(&"gunner", Catalog.useful(false, false)).find(&"armas_de_fuego") == -1, "Sin armas de fuego en el mapa, no las busca")
+	book.gift(bodies[0], 200)
+	book.buy_profile(bodies[0], liked, Catalog.BOT_MELEE)
+	check(liked.all(func(id: StringName) -> bool: return book.rank(bodies[0], id) == Catalog.max_rank(id)) and book.rank(bodies[0], &"fuerza") > 0, "Con lo suyo al tope, lo demás")
 	# El sprint mejorado necesita más sitio para frenar; sin mejorar, el de siempre.
 	var runner: CharacterBody3D = bodies[4]
 	var wall: CharacterBody3D = bodies[3]

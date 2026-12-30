@@ -27,6 +27,8 @@ var _ledge_drop_requested: bool = false
 var _ledge_wall: Node3D
 var _ledge_edge: Vector3
 var _ledge_normal: Vector3
+## Normal de la cara de arriba: en una rampa, el borde también está inclinado.
+var _ledge_slope := Vector3.UP
 var grab_remaining := 0.0
 var is_ledge_climbing: bool = false
 var _ledge_climb_elapsed: float = 0.0
@@ -39,6 +41,8 @@ var vaulting: bool:
 		return not vault_clip.is_empty()
 var vault_offset := Vector3.ZERO
 var camera_drop := 0.0
+## Lo que se ha aupado sobre la altura de colgado (ver ledge_gun.gd).
+var lift := 0.0
 var _exit_speed := 0.0
 var _land_on_top := false
 
@@ -119,6 +123,7 @@ func _update_shimmy(delta: float, lateral_speed: float) -> void:
 		return
 	var scale_x := _body.global_basis.x.length()
 	var direction := Vector3.UP.cross(_ledge_normal) * signf(lateral_speed)
+	direction = (direction + Vector3.UP * TraversalQueries.rise(_ledge_slope, direction)).normalized()
 	var motion := direction * absf(lateral_speed) * delta
 	var edge := _ledge_edge + motion
 	# La mano que avanza necesita apoyo incluso cuando el centro todavía tiene pared.
@@ -150,8 +155,8 @@ func _try_low_vault(reach: float) -> bool:
 	return _try_vault(ledge.edge, ledge.normal, ledge.wall, width, radius)
 
 func _try_box(ledge: Dictionary, width: float, radius: float) -> bool:
-	var landing := _queries.landing_position(ledge.edge, ledge.normal, radius, width)
-	if not _queries.has_box_support(landing, ledge.normal, ledge.wall):
+	var landing := _queries.landing_position(ledge.edge, ledge.normal, radius, width, ledge.slope)
+	if not _queries.has_box_support(landing, ledge.normal, ledge.wall, ledge.slope):
 		return false
 	return _start_vault(ledge.edge, ledge.normal, ledge.wall, landing, true)
 
@@ -180,8 +185,8 @@ func _try_grab_ledge(reach: float, cross_over: bool) -> bool:
 		return _try_box(ledge, width, radius)
 	if width < TraversalQueries.MIN_BEAM or (cross_over and is_finite(width)):
 		return _try_vault(edge, normal, wall, width, radius)
-	var landing := _queries.landing_position(edge, normal, radius, width)
-	if not _queries.has_clearance(landing, wall):
+	var landing := _queries.landing_position(edge, normal, radius, width, ledge.slope)
+	if not _queries.has_clearance(landing, wall, ledge.slope):
 		return false
 
 	_ledge_wall = wall
@@ -203,12 +208,23 @@ func _try_hang_from_ledge(ledge: Dictionary, radius: float) -> bool:
 	_ledge_wall = ledge.wall
 	_ledge_edge = edge
 	_ledge_normal = normal
+	_ledge_slope = ledge.slope
 	is_ledge_hanging = true
+	lift = 0.0
 	grab_remaining = 0.0
 	if animation_player and animation_player.has_animation("runtime/ledge_grab"):
 		grab_remaining = animation_player.get_animation("runtime/ledge_grab").length
 	_reset_air.call()
 	return true
+
+## Sube o baja el cuerpo colgado hacia `target` metros sobre la altura de agarre.
+func set_lift(target: float, step: float) -> void:
+	var next := move_toward(lift, target, step)
+	var motion := Vector3.UP * (next - lift)
+	if motion.is_zero_approx() or _body.test_move(_body.global_transform, motion):
+		return
+	_body.global_position += motion
+	lift = next
 
 func _try_vault(edge: Vector3, normal: Vector3, wall: Node3D, width: float, radius: float) -> bool:
 	var exit: Variant = _queries.vault_exit(edge, normal, width, radius)
@@ -254,8 +270,8 @@ func _try_climb_ledge(cross_over: bool) -> void:
 	if width < TraversalQueries.MIN_BEAM or (cross_over and is_finite(width)):
 		_try_vault(_ledge_edge, _ledge_normal, _ledge_wall, width, radius)
 		return
-	var landing := _queries.landing_position(_ledge_edge, _ledge_normal, radius, width)
-	if not _queries.has_clearance(landing, _ledge_wall):
+	var landing := _queries.landing_position(_ledge_edge, _ledge_normal, radius, width, _ledge_slope)
+	if not _queries.has_clearance(landing, _ledge_wall, _ledge_slope):
 		return
 
 	if animation_player and animation_player.has_animation("runtime/ledge_climb"):
@@ -267,6 +283,10 @@ func _start_ledge_climb(landing: Vector3, duration: float) -> void:
 	_ledge_drop_requested = false
 	grab_remaining = 0.0
 	shimmy_rate = 0.0
+	# Las animaciones de subida parten de colgado con el brazo estirado.
+	if is_ledge_hanging:
+		_body.global_position.y -= lift
+	lift = 0.0
 	_ledge_climb_from = _body.global_position
 	_ledge_climb_to = landing
 	_ledge_climb_elapsed = 0.0

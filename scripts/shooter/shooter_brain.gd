@@ -6,10 +6,14 @@ extends "res://scripts/bots/melee_brain.gd"
 const RANGES := {
 	&"pistol": Vector2(6.0, 13.0), &"smg": Vector2(5.0, 11.0), &"shotgun": Vector2(3.0, 7.0),
 	&"rifle": Vector2(9.0, 18.0), &"launcher": Vector2(8.0, 15.0), &"rail": Vector2(12.0, 22.0),
+	&"carbine": Vector2(6.0, 15.0), &"lever": Vector2(7.0, 16.0), &"crossbow": Vector2(7.0, 17.0), &"longbow": Vector2(9.0, 20.0),
 	&"redeemer": Vector2(14.0, 24.0), &"minigun": Vector2(5.0, 13.0),
 }
 ## Más cerca, la granada le estallaría encima.
 const ROCKET_MIN := 4.5
+
+## Más cerca de esto (m), el juggernaut deja de disparar: pisa o agarra.
+const OGRE_CLOSE := 2.0
 
 var _burst_left := 0.0
 var _grenade_left := 3.0
@@ -64,6 +68,8 @@ func _best_gun() -> StringName:
 		var score := float(Guns.PRIORITY.size() - i)
 		if distance < ideal.x * 0.7 or distance > ideal.y:
 			score *= 0.5
+		if body.favors(id):
+			score += Guns.PRIORITY.size()
 		if score > best_score:
 			best = id
 			best_score = score
@@ -98,10 +104,11 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 		_go_to(_wanted.global_position if _has_goal() else _last_seen, true, delta)
 		return
 	input.set_held(&"sprint", false)
-	if distance < 1.5 and _pause_left <= 0.0 and body._melee.stagger_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
+	if distance < (OGRE_CLOSE if body.is_ogre else 1.5) and _pause_left <= 0.0 and body._melee.stagger_left <= 0.0 and not target.is_knocked_down and arena.take_turn(self):
 		input.set_held(&"block-aim", false)
 		input.set_held(&"attack", false)
-		_begin_strike(&"kick", Vector2.ZERO)
+		if not (body.is_ogre and _grab_left <= 0.0 and randf() < GRAB_GUARDED and _begin_grab()):
+			_begin_strike(&"kick", Vector2.ZERO)
 		_turn_to(atan2(-gap.x, -gap.z), delta)
 		return
 	if _react():
@@ -124,6 +131,11 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 			point = _point_on(target, 0.12)
 		point += _flat(target.velocity) * distance / float(data.rocket_speed) * 0.8
 		_aim_point = point
+	elif data.has("arrow"):
+		# Lo que cae y lo que tarda en llegar.
+		var time := distance / float(data.pace)
+		point += _flat(target.velocity) * time * 0.7 + Vector3.UP * 4.9 * Guns.ARROW_DROP * time * time
+		_aim_point = _aim_point.lerp(point, 1.0 - exp(-7.0 * delta))
 	else:
 		_aim_point = _aim_point.lerp(point, 1.0 - exp(-5.0 * delta))
 	var error := _aim_at(_aim_point + _aim_error * distance, delta)
@@ -134,9 +146,17 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 			input.set_held(&"attack", false)
 			_strafe_left = minf(_strafe_left, 0.2)
 			_shot_left = 0.3
+		elif Guns.charge_time(id) > 0.0:
+			# Tensa o carga hasta el tope y suelta.
+			_burst_left = Guns.charge_time(id) + randf_range(0.05, 0.3)
+			input.set_held(&"attack", true)
+			_shot_left = _burst_left + randf_range(level.shots[0], level.shots[1]) * 0.6
+			_aim_error = _miss()
 		elif data.get("auto", false):
-			# Ráfagas cortas.
-			_burst_left = randf_range(0.4, 0.9)
+			# Ráfagas cortas; la ametralladora primero tiene que coger vueltas, y la del
+			# juggernaut no afloja tan pronto.
+			_burst_left = randf_range(1.2, 2.6) if body.is_ogre else randf_range(0.4, 0.9)
+			_burst_left += float(data.get("spin", 0.0)) * (1.0 - gun.spin)
 			input.set_held(&"attack", true)
 			_shot_left = _burst_left + float(level.shots[0]) * 0.5
 			_aim_error = _miss()
@@ -149,7 +169,7 @@ func _shoot_it_out(gap: Vector3, distance: float, delta: float) -> void:
 			and distance > GRENADE_RANGE.x and distance < GRENADE_RANGE.y:
 		body.throw_grenade()
 		_grenade_left = randf_range(3.0, 7.0)
-	var ideal: Vector2 = RANGES[id]
+	var ideal: Vector2 = Catalog.Ogre.FIRE_RANGE if body.is_ogre else RANGES[id]
 	_hold_distance(distance, clampf(distance, ideal.x, ideal.y), 0.8, delta)
 	if _has_goal():
 		# Sin dejar de apuntar, se desplaza hacia lo que le falta.

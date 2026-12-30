@@ -4,6 +4,8 @@ extends RefCounted
 ## el equipo sobre el cuerpo y la mochila abierta en el suelo.
 
 const WeaponModel = preload("res://scripts/player/weapons/weapon_model.gd")
+const AmmoModels = preload("res://scripts/inventory/ammo_models.gd")
+const Shields = preload("res://scripts/player/shield_catalog.gd")
 
 const CANVAS := Color("4d5a3c")
 const CANVAS_DARK := Color("38432b")
@@ -25,14 +27,20 @@ static var _materials := {}
 
 static func build(id: StringName) -> Node3D:
 	match id:
-		&"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail", &"redeemer", &"minigun":
+		&"pistol", &"rifle", &"baton", &"staff", &"knife", &"katana", &"hammer", &"shotgun", &"smg", &"launcher", &"rail", &"redeemer", &"minigun", \
+		&"carbine", &"lever", &"crossbow", &"longbow", &"quarterstaff", &"longsword", &"luma", &"cleaver", &"vibro":
 			var model := WeaponModel.new()
 			model.build(id)
 			return model
+		&"cap", &"vest", &"bracers", &"kneepads", &"helm", &"plate", &"pauldrons", &"greaves", &"barrier":
+			# load: los modelos de armadura usan estas mismas primitivas.
+			return load("res://scripts/player/armor/armor_models.gd").build(id)
 		&"backpack":
 			return backpack()
 		&"shield":
 			return shield()
+		&"riot_shield":
+			return riot_shield()
 		&"rope":
 			return rope()
 		&"bandage":
@@ -59,30 +67,20 @@ static func build(id: StringName) -> Node3D:
 			box(sack, Vector3(0.36, 0.06, 0.22), Color("a68b5b"), Vector3(0, 0.1, 0))
 			box(sack, Vector3(0.05, 0.05, 0.12), Color("6e5a3a"), Vector3(0.235, 0.04, 0))
 			return sack
-		&"pistol_ammo", &"rifle_ammo":
-			var big := id == &"rifle_ammo"
-			var crate := Node3D.new()
-			var size := Vector3(0.17, 0.09, 0.1) if big else Vector3(0.11, 0.065, 0.075)
-			box(crate, size, AMMO_GREEN if big else AMMO_DARK, Vector3.ZERO)
-			box(crate, Vector3(size.x + 0.002, 0.016, size.z * 0.55), WeaponModel.BRASS, Vector3(0, size.y * 0.15, 0))
-			return crate
+		&"pistol_ammo", &"rifle_ammo", &"shells", &"bolts", &"arrows", &"cells", &"bombs", &"belt", &"missiles":
+			return AmmoModels.build(id)
 	var unknown := Node3D.new()
 	box(unknown, Vector3.ONE * 0.12, Color.MAGENTA, Vector3.ZERO)
 	return unknown
 
 
-## Escudo de acero. Origen en la empuñadura, +Y hacia arriba y -Z hacia fuera (el
-## frente). Ancho 0,52 m y alto 0,90 m, con la punta abajo.
-## Silueta del escudo: [ancho, alto, centro vertical] de cada franja, de arriba abajo.
-const SHIELD_ROWS := [[0.42, 0.07, 0.425], [0.52, 0.47, 0.155], [0.46, 0.09, -0.125],
-	[0.36, 0.08, -0.21], [0.24, 0.08, -0.29], [0.12, 0.08, -0.37]]
 ## Plano de la plancha, en el eje Z del modelo.
 const SHIELD_PLATE := -0.07
 
 
-## Punto donde el tramo `from`-`to` atraviesa la plancha del escudo colocado en
+## Punto donde el tramo `from`-`to` atraviesa la plancha del escudo `id` colocado en
 ## `placed`, o null si pasa por fuera de su silueta.
-static func shield_crossing(placed: Transform3D, from: Vector3, to: Vector3) -> Variant:
+static func shield_crossing(placed: Transform3D, from: Vector3, to: Vector3, id: StringName = &"shield") -> Variant:
 	var to_model := placed.affine_inverse()
 	var a: Vector3 = to_model * from
 	var b: Vector3 = to_model * to
@@ -92,15 +90,48 @@ static func shield_crossing(placed: Transform3D, from: Vector3, to: Vector3) -> 
 	if t < 0.0 or t > 1.0:
 		return null
 	var at := a.lerp(b, t)
-	for row in SHIELD_ROWS:
+	for row in Shields.SHIELDS[id].rows:
 		if absf(at.x) <= row[0] * 0.5 and absf(at.y - row[2]) <= row[1] * 0.5:
 			return placed * at
 	return null
 
 
+## Escudo antidisturbios: lámina transparente algo curva, con marco negro, franja y mirilla
+## despejada. Mismo origen y ejes que el de acero.
+static func riot_shield() -> Node3D:
+	var model := Node3D.new()
+	var glass := Color(0.72, 0.88, 0.96, 0.28)
+	var rim := Color("20262e")
+	box(model, Vector3(0.36, 1.0, 0.010), glass, Vector3(0, 0.01, SHIELD_PLATE))
+	for side in [-1.0, 1.0]:
+		var wing := box(model, Vector3(0.115, 1.0, 0.010), glass, Vector3(side * 0.232, 0.01, SHIELD_PLATE + 0.018))
+		wing.rotation.y = -side * 0.32
+		box(model, Vector3(0.018, 1.02, 0.026), rim, Vector3(side * 0.287, 0.01, SHIELD_PLATE + 0.036))
+		for y in [0.52, -0.50]:
+			var corner := box(model, Vector3(0.125, 0.024, 0.026), rim, Vector3(side * 0.232, y, SHIELD_PLATE + 0.018))
+			corner.rotation.y = -side * 0.32
+	for y in [0.52, -0.50]:
+		box(model, Vector3(0.36, 0.024, 0.026), rim, Vector3(0, y, SHIELD_PLATE))
+	# Franja con el rótulo, y placa donde se atornilla el agarre.
+	box(model, Vector3(0.35, 0.11, 0.004), rim, Vector3(0, 0.19, SHIELD_PLATE - 0.008))
+	box(model, Vector3(0.27, 0.02, 0.004), WeaponModel.MINT, Vector3(0, 0.19, SHIELD_PLATE - 0.011))
+	box(model, Vector3(0.10, 0.30, 0.012), rim, Vector3(0, 0.0, SHIELD_PLATE + 0.012))
+	for y in [-0.12, 0.12]:
+		for side in [-1.0, 1.0]:
+			tube(model, 0.010, 0.012, STEEL_CLAW, Vector3(side * 0.034, y, SHIELD_PLATE - 0.008), Vector3.BACK)
+	# Empuñadura vertical y brazal acolchado.
+	box(model, Vector3(0.030, 0.15, 0.028), rim, Vector3(0, 0, -0.012))
+	for y in [-0.07, 0.07]:
+		box(model, Vector3(0.034, 0.022, 0.05), rim, Vector3(0, y, -0.035))
+	box(model, Vector3(0.24, 0.05, 0.014), STEEL_DARK, Vector3(0, 0.13, -0.046))
+	return model
+
+
+## Escudo de acero. Origen en la empuñadura, +Y hacia arriba y -Z hacia fuera (el frente).
+## Ancho 0,52 m y alto 0,90 m, con la punta abajo.
 static func shield() -> Node3D:
 	var model := Node3D.new()
-	for row in SHIELD_ROWS:
+	for row in Shields.SHIELDS[&"shield"].rows:
 		box(model, Vector3(row[0], row[1], 0.032), STEEL_BLUE, Vector3(0, row[2], -0.07))
 		# Cantos de latón a los lados de cada franja.
 		for side in [-1.0, 1.0]:
@@ -173,6 +204,10 @@ static func material(color: Color) -> StandardMaterial3D:
 		if color == WeaponModel.MINT:
 			mat.emission_enabled = true
 			mat.emission = color
+		if color.a < 1.0:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			mat.roughness = 0.08
 		_materials[color] = mat
 	return _materials[color]
 

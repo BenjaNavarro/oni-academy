@@ -19,28 +19,40 @@ const PACK_GROUND := Transform3D(Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), 
 
 ## id -> [hueso, desplazamiento desde el hueso en reposo (m, ejes del personaje),
 ## hacia dónde apunta la boca o la punta, hacia dónde mira la parte superior del arma].
-## El personaje mira hacia -Z y +X es su derecha.
+## El personaje mira hacia -Z y +X es su derecha. Son los de un diestro: un zurdo los lleva
+## reflejados, para desenfundar con su mano sin cruzar el cuerpo.
 const MOUNTS := {
 	&"backpack": [&"mixamorig_Spine2", Vector3(0.0, -0.06, 0.19), Vector3.DOWN, Vector3.BACK],
 	&"rifle": [&"mixamorig_Spine2", Vector3(0.0, -0.02, 0.31), Vector3(0.55, 1.0, 0.0), Vector3.BACK],
 	&"shotgun": [&"mixamorig_Spine2", Vector3(-0.04, -0.04, 0.34), Vector3(-0.55, 1.0, 0.0), Vector3.BACK],
 	&"smg": [&"mixamorig_Hips", Vector3(-0.22, -0.02, 0.06), Vector3(0.0, -1.0, 0.15), Vector3.LEFT],
+	&"carbine": [&"mixamorig_Spine2", Vector3(0.05, -0.05, 0.29), Vector3(-0.35, 1.0, 0.0), Vector3.BACK],
+	&"lever": [&"mixamorig_Spine2", Vector3(-0.06, -0.02, 0.33), Vector3(0.38, 1.0, 0.0), Vector3.BACK],
+	&"crossbow": [&"mixamorig_Spine2", Vector3(0.0, -0.06, 0.36), Vector3(0.0, 1.0, 0.0), Vector3.BACK],
+	# El arco cruza la espalda con la cuerda hacia el pecho.
+	&"longbow": [&"mixamorig_Spine2", Vector3(0.02, -0.06, 0.26), Vector3.BACK, Vector3(0.45, 1.0, 0.0)],
+	&"quarterstaff": [&"mixamorig_Spine2", Vector3(0.0, 0.0, 0.28), Vector3(-0.42, 1.0, 0.0), Vector3.RIGHT],
 	&"launcher": [&"mixamorig_Spine2", Vector3(0.1, 0.02, 0.38), Vector3(0.2, 1.0, 0.0), Vector3.BACK],
-	&"rail": [&"mixamorig_Spine2", Vector3(-0.1, 0.0, 0.3), Vector3(-0.15, 1.0, 0.0), Vector3.BACK],
+	&"rail": [&"mixamorig_Spine2", Vector3(-0.02, 0.02, 0.33), Vector3(-0.55, 1.0, 0.0), Vector3.BACK],
 	# Donde las armas pesadas se pueden guardar (las arenas y los demás mapas).
 	&"redeemer": [&"mixamorig_Spine2", Vector3(0.1, 0.02, 0.38), Vector3(0.2, 1.0, 0.0), Vector3.BACK],
-	&"minigun": [&"mixamorig_Spine2", Vector3(-0.05, 0.0, 0.4), Vector3(-0.25, 1.0, 0.0), Vector3.BACK],
+	&"minigun": [&"mixamorig_Spine2", Vector3(-0.05, 0.0, 0.32), Vector3(-0.25, 1.0, 0.0), Vector3.BACK],
 	# El montante cuelga con la empuñadura sobre el hombro derecho.
 	&"staff": [&"mixamorig_Spine2", Vector3(0.0, 0.07, 0.29), Vector3(-0.45, -1.0, 0.0), Vector3.RIGHT],
 	&"pistol": [&"mixamorig_Hips", Vector3(0.2, -0.1, 0.04), Vector3(0.0, -1.0, 0.08), Vector3.FORWARD],
 	&"baton": [&"mixamorig_Hips", Vector3(-0.2, -0.16, 0.02), Vector3(0.0, -1.0, 0.18), Vector3.RIGHT],
 	&"knife": [&"mixamorig_Hips", Vector3(0.2, -0.08, 0.05), Vector3(0.0, -1.0, 0.12), Vector3.FORWARD],
 	&"katana": [&"mixamorig_Hips", Vector3(-0.25, -0.06, 0.12), Vector3(0.0, -0.62, 1.0), Vector3.UP],
+	&"longsword": [&"mixamorig_Spine2", Vector3(0.0, 0.08, 0.28), Vector3(-0.4, -1.0, 0.0), Vector3.RIGHT],
+	&"luma": [&"mixamorig_Hips", Vector3(-0.21, -0.16, 0.0), Vector3(0.0, -1.0, 0.14), Vector3.RIGHT],
+	&"cleaver": [&"mixamorig_Hips", Vector3(0.21, -0.1, 0.09), Vector3(0.0, -1.0, 0.14), Vector3.FORWARD],
+	&"vibro": [&"mixamorig_Hips", Vector3(-0.26, -0.03, 0.14), Vector3(0.0, -0.55, 1.0), Vector3.UP],
 	&"hammer": [&"mixamorig_Spine2", Vector3(0.0, 0.02, 0.33), Vector3(-0.35, 1.0, 0.0), Vector3.RIGHT],
 	# El rollo de cuerda, plano contra la cadera por detrás.
 	&"rope": [&"mixamorig_Hips", Vector3(0.13, -0.04, 0.16), Vector3.UP, Vector3(0.5, 0.0, 1.0)],
 	# Por fuera de la mochila y las armas largas.
 	&"shield": [&"mixamorig_Spine2", Vector3(0.0, -0.08, 0.37), Vector3.BACK, Vector3.UP],
+	&"riot_shield": [&"mixamorig_Spine2", Vector3(0.0, -0.12, 0.38), Vector3.BACK, Vector3.UP],
 }
 
 var pieces := {}  # id -> Node3D
@@ -63,8 +75,9 @@ var _long_vertical := {}  # id -> Transform3D de las armas largas en vertical
 var _bounds := {}  # id -> AABB de lo que va a la espalda
 
 
-## `equipped` devuelve el arma que está en la mano, que no se dibuja en el cuerpo.
-func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callable) -> void:
+## `equipped` devuelve el arma que está en la mano, que no se dibuja en el cuerpo. `side`: la
+## mano que empuña, 1 la derecha y -1 la izquierda.
+func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callable, side := 1) -> void:
 	_body = body
 	_rig = rig
 	_inventory = inventory
@@ -73,8 +86,12 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 	# Sigue moviendo las piezas cuando el ragdoll toma el control de los huesos.
 	set_meta(&"keep_with_ragdoll", true)
 	var to_body := body.global_transform.affine_inverse() * rig.global_transform
+	var mirror := Vector3(side, 1, 1)
 	for id in MOUNTS:
 		var mount: Array = MOUNTS[id]
+		var at: Vector3 = mount[1] * mirror
+		var toward: Vector3 = mount[2] * mirror
+		var top: Vector3 = mount[3] * mirror
 		var bone := rig.find_bone(mount[0])
 		if bone < 0:
 			continue
@@ -83,30 +100,33 @@ func setup(body: Node3D, rig: Skeleton3D, inventory: Inventory, equipped: Callab
 		piece.visible = false
 		body.add_child(piece)
 		var rest := to_body * rig.get_bone_global_rest(bone)
-		var facing := Basis.looking_at(Vector3(mount[2]).normalized(), mount[3])
+		var facing := Basis.looking_at(toward.normalized(), top)
 		# El centro de la pieza, no su empuñadura, queda en el punto de montaje.
 		var bounds := Items.bounds(piece)
 		var center := bounds.get_center()
 		if mount[0] == &"mixamorig_Spine2":
 			_bounds[id] = bounds
-		var origin: Vector3 = rest.origin + mount[1] - facing * center
+		var origin: Vector3 = rest.origin + at - facing * center
 		pieces[id] = piece
 		_bones[id] = bone
 		_rest[id] = rest
 		_placements[id] = Transform3D(facing, origin)
 		if Catalog.is_long(id):
-			var upright := Basis.looking_at(Vector3.UP * signf(mount[2].y), mount[3])
-			_long_vertical[id] = Transform3D(upright, rest.origin + mount[1] - upright * center)
+			var upright := Basis.looking_at(Vector3.UP * signf(toward.y), top)
+			_long_vertical[id] = Transform3D(upright, rest.origin + at - upright * center)
 	rig.add_child(self)
 
 
 func _process_modification_with_delta(delta: float) -> void:
 	pack_out = move_toward(pack_out, 1.0 if pack_out_target else 0.0, delta / PACK_MOVE_TIME)
 	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
-	var held: StringName = _equipped.call()
+	# Una vez por cuadro, no por pieza.
+	var main: StringName = _equipped.call()
+	var off: StringName = off_held.call()
 	for id in pieces:
 		var piece: Node3D = pieces[id]
-		piece.visible = _inventory.has(id) and id != held and not _in_off_hand(id)
+		var held := _inventory.count(id)
+		piece.visible = held > 0 and held > int(main == id) + int(off == id)
 		if not piece.visible:
 			continue
 		piece.transform = _mounted(id, to_body)
@@ -114,8 +134,9 @@ func _process_modification_with_delta(delta: float) -> void:
 			piece.transform = _pack_transform(piece.transform)
 
 
-func _in_off_hand(id: StringName) -> bool:
-	return id != &"pistol" and off_held.call() == id
+## Lleva alguna que no está en las manos: de dos iguales puede colgar la segunda.
+func _on_body(id: StringName) -> bool:
+	return _inventory.count(id) > int(_equipped.call() == id) + int(off_held.call() == id)
 
 
 ## Dónde va la pieza `id` sobre el cuerpo en este momento, en ejes del personaje.
@@ -133,7 +154,7 @@ func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
 	moved.basis = moved.basis.orthonormalized()
 	var placement: Transform3D = _placements[id]
 	# Sin mochila ni armas largas debajo, el escudo apoya en la espalda.
-	if id == &"shield" and not _covers_back():
+	if id in [&"shield", &"riot_shield"] and not _covers_back():
 		placement.origin.z -= SHIELD_PULL_IN
 	if _long_vertical.has(id) and staff_upright > 0.0:
 		placement = placement.interpolate_with(_long_vertical[id], staff_upright)
@@ -142,19 +163,16 @@ func _mounted(id: StringName, to_body: Transform3D) -> Transform3D:
 
 ## Si algo ocupa la espalda por debajo del escudo.
 func _covers_back() -> bool:
-	var held: StringName = _equipped.call()
 	if _inventory.has(&"backpack") and pack_out <= 0.0:
 		return true
-	return [&"rifle", &"staff", &"hammer", &"shotgun", &"launcher", &"rail", &"redeemer", &"minigun"].any(func(id: StringName) -> bool: return _inventory.has(id) and id != held)
+	return [&"rifle", &"staff", &"hammer", &"shotgun", &"launcher", &"rail", &"redeemer", &"minigun", &"carbine", &"lever", &"crossbow", &"longbow", &"quarterstaff", &"longsword"].any(func(id: StringName) -> bool: return _on_body(id))
 
 
 ## Esquinas de lo que lleva a la espalda, en ejes del personaje.
 func contact_points() -> Array[Vector3]:
 	var points: Array[Vector3] = []
-	var held: StringName = _equipped.call()
 	for id in _bounds:
-		if not _inventory.has(id) or id == held or (id == &"backpack" and pack_out > 0.0) \
-				or _in_off_hand(id):
+		if not _on_body(id) or (id == &"backpack" and pack_out > 0.0):
 			continue
 		var placed: Transform3D = mount_transform(id)
 		for i in 8:

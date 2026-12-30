@@ -799,6 +799,36 @@ position = Vector3(-17.7, 0, 9)
 script = ExtResource("13_pickup")
 item = "staff"
 
+[node name="QuarterstaffNorthEast" type="Node3D" parent="Pickups"]
+position = Vector3(9, 0, -16)
+script = ExtResource("13_pickup")
+item = "quarterstaff"
+
+[node name="Longsword" type="Node3D" parent="Pickups"]
+position = Vector3(-9, 0, 14)
+script = ExtResource("13_pickup")
+item = "longsword"
+
+[node name="Vibro" type="Node3D" parent="Pickups"]
+position = Vector3(18.2, 1.8, -3)
+script = ExtResource("13_pickup")
+item = "vibro"
+
+[node name="LumaWest" type="Node3D" parent="Pickups"]
+position = Vector3(-20.3, 0, -12)
+script = ExtResource("13_pickup")
+item = "luma"
+
+[node name="CleaverNorth" type="Node3D" parent="Pickups"]
+position = Vector3(5, 0, -9)
+script = ExtResource("13_pickup")
+item = "cleaver"
+
+[node name="RiotShield" type="Node3D" parent="Pickups"]
+position = Vector3(6, 0, 8)
+script = ExtResource("13_pickup")
+item = "riot_shield"
+
 [node name="BatonSouth" type="Node3D" parent="Pickups"]
 position = Vector3(0, 0, 12.5)
 script = ExtResource("13_pickup")

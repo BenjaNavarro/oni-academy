@@ -61,6 +61,19 @@ func find_ledge(radius: float, min_height: float, max_height: float, reach_extra
 			probe.y -= 0.05
 	return ledge
 
+## Una cara por la que se puede andar también sirve para subirse, aunque sea una rampa.
+func _is_top(normal: Vector3) -> bool:
+	return normal.y >= cos(_body.floor_max_angle)
+
+## Lo que sube una cara de normal `slope` al desplazarse `offset` en horizontal.
+static func rise(slope: Vector3, offset: Vector3) -> float:
+	return -(slope.x * offset.x + slope.z * offset.z) / slope.y
+
+## En pendiente el cilindro se apoya en su canto: el centro queda así de alto sobre la cara.
+func _tilt_lift(slope: Vector3) -> float:
+	var radius: float = collision_shape.shape.radius * _body.global_basis.x.length()
+	return radius * sqrt(maxf(1.0 - slope.y * slope.y, 0.0)) / slope.y
+
 ## Permite juntas entre bloques alineados, pero no huecos, esquinas ni desniveles.
 func ledge_support(edge: Vector3, normal: Vector3) -> Node3D:
 	var probe := edge + normal * 0.20 - Vector3.UP * 0.035
@@ -89,14 +102,14 @@ func _sample_ledge(probe: Vector3, forward: Vector3, reach: float, min_y: float,
 	var top_end := top_sample
 	top_end.y = min_y
 	var top_hit := _cast_movement_ray(top_sample, top_end)
-	if top_hit.is_empty() or top_hit.collider != wall or top_hit.normal.y < 0.94:
+	if top_hit.is_empty() or top_hit.collider != wall or not _is_top(top_hit.normal):
 		return {}
 	var edge: Vector3 = wall_hit.position
 	edge.y = top_hit.position.y
 	if edge.y > max_y:
 		return {}
 
-	return {"wall": wall, "edge": edge, "normal": normal}
+	return {"wall": wall, "edge": edge, "normal": normal, "slope": top_hit.normal}
 
 ## Mide la cara opuesta a la altura del borde. INF deja las terrazas en la ruta normal.
 func top_width(edge: Vector3, normal: Vector3, wall: Node3D) -> float:
@@ -108,9 +121,9 @@ func top_width(edge: Vector3, normal: Vector3, wall: Node3D) -> float:
 	var width := normal.dot(near - far.position) / scale_x
 	return width if width > 0.0 and width <= MAX_BEAM else INF
 
-func landing_position(edge: Vector3, normal: Vector3, radius: float, width := INF) -> Vector3:
+func landing_position(edge: Vector3, normal: Vector3, radius: float, width := INF, slope := Vector3.UP) -> Vector3:
 	var depth := width * _body.global_basis.x.length() * 0.5 if is_finite(width) else radius + LEDGE_CLEARANCE
-	return edge - normal * depth + Vector3.UP * LEDGE_CLEARANCE
+	return edge - normal * depth + Vector3.UP * (LEDGE_CLEARANCE + rise(slope, -normal * depth) + _tilt_lift(slope))
 
 ## El cilindro debe poder subir, cruzar entero y empezar a caer sin rozar el otro lado.
 func vault_exit(edge: Vector3, normal: Vector3, width: float, radius: float) -> Variant:
@@ -160,21 +173,22 @@ func _flat_top(at: Vector3, s: float) -> bool:
 
 ## El centro y las dos plantas necesitan apoyo en la misma cara. No confundir
 ## un cruce bloqueado o la esquina de una caja con una superficie para aterrizar.
-func has_box_support(landing: Vector3, normal: Vector3, wall: Node3D) -> bool:
-	if not has_clearance(landing, wall):
+func has_box_support(landing: Vector3, normal: Vector3, wall: Node3D, slope := Vector3.UP) -> bool:
+	if not has_clearance(landing, wall, slope):
 		return false
 	var s := _body.global_basis.x.length()
 	var side := Vector3.UP.cross(normal)
 	for sign_x in [-1.0, 1.0]:
-		var foot: Vector3 = landing + (side * sign_x * 0.18 - normal * 0.10) * s
-		var hit := _cast_movement_ray(foot, foot - Vector3.UP * LEDGE_CLEARANCE * 3.0)
-		if hit.is_empty() or hit.collider != wall or hit.normal.y < 0.94:
+		var offset: Vector3 = (side * sign_x * 0.18 - normal * 0.10) * s
+		var foot := landing + offset + Vector3.UP * rise(slope, offset)
+		var hit := _cast_movement_ray(foot, foot - Vector3.UP * (LEDGE_CLEARANCE * 3.0 + _tilt_lift(slope)))
+		if hit.is_empty() or hit.collider != wall or not _is_top(hit.normal):
 			return false
 	return true
 
-func has_clearance(landing: Vector3, wall: Node3D) -> bool:
-	var support := _cast_movement_ray(landing, landing - Vector3.UP * LEDGE_CLEARANCE * 3.0)
-	if support.is_empty() or support.collider != wall or support.normal.y < 0.94:
+func has_clearance(landing: Vector3, wall: Node3D, slope := Vector3.UP) -> bool:
+	var support := _cast_movement_ray(landing, landing - Vector3.UP * (LEDGE_CLEARANCE * 3.0 + _tilt_lift(slope)))
+	if support.is_empty() or support.collider != wall or not _is_top(support.normal):
 		return false
 
 	return _clear_path(landing)

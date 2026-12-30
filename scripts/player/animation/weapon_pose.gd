@@ -9,6 +9,8 @@ const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 
+const ThrowPose = preload("res://scripts/player/animation/throw_pose.gd")
+
 const STAFF_GUARD_TIME := 0.20
 
 ## Durante el corte el brazo se va estirando: desde STRETCH_FROM del arco el mango puede
@@ -35,7 +37,7 @@ const CARRY_TIME := 0.025
 
 ## Media espada: al bloquear con un arma larga, la segunda mano deja la empuñadura y toma
 ## la hoja (o el asta) a esta distancia (m) de la mano principal.
-const HALF_SWORD := {&"staff": 0.66, &"hammer": 0.72}
+const HALF_SWORD := {&"staff": 0.66, &"hammer": 0.72, &"quarterstaff": 0.62, &"longsword": 0.56}
 ## Lo que tarda en llevarse el arma de una mano al costado, y en volver.
 const CARRY_BLEND := 0.18
 ## Tras golpear o cubrirse, lo que el arma sigue al frente antes de bajar al costado, y lo
@@ -77,6 +79,31 @@ var side := 1
 var aim := 0.0
 var recoil := 0.0
 var reload_blend := 0.0
+## Cuerda del arco o la ballesta (0..1), y si hay algo puesto en ella.
+var pull := 0.0
+var loaded := false
+## Punto del gesto de lanzar el arma (ver throw_pose.gd); negativo, no la lanza.
+var toss := -1.0
+var _toss_weight := 0.0
+var _toss_at := 0.0
+const TOSS_BLEND := 0.1
+## Arma larga llevada en una sola mano (0..1): el brazo se adelanta como con la pistola.
+var single := 0.0
+const SINGLE_TIME := 0.16
+## Arco: la mano de la cuerda respecto del pecho, bajo y al tensar, y cuánto se ladea.
+const BOW_LOW := Vector3(0.07, -0.27, -0.13)
+const BOW_DRAWN := Vector3(0.115, 0.045, -0.075)
+const BOW_CANT := Vector2(0.75, 0.13)
+## Parte de la recarga que lleva hecha (0..1), o -1 si no recarga.
+var reload_progress := -1.0
+## Recarga por detrás (redentor): cuánto está el tubo vuelto, y la otra mano fuera de él.
+var _breech := 0.0
+var _breech_hand := 0.0
+## Arma de una mano bajada junto a la cadera (0..1): colgado de cara a la pared.
+var tuck := 0.0
+## El pecho tal como quedó posado. Fuera del modificador el esqueleto vuelve a la
+## animación, que colgando de una mano queda lejos de lo que se ve.
+var posed_chest := Vector3.ZERO
 var block := 0.0
 ## Lo mismo para el arma de la mano secundaria, que cubre o golpea por su cuenta.
 var off_block := 0.0
@@ -144,6 +171,25 @@ const LYING_OFFSETS := {
 const LYING_RESPONSE := 14.0
 ## Altura mínima (m) de muñecas, codos y boca del arma sobre el suelo.
 const FLOOR_CLEARANCE := 0.06
+## Armas a la cadera: el asa trasera respecto del punto medio de los hombros, sin apuntar y
+## apuntando, y hacia dónde se abren los codos.
+const HIP_OFFSET := Vector3(0.17, -0.50, -0.16)
+const HIP_AIM := Vector3(0.16, -0.46, -0.20)
+const HIP_ELBOW := Vector3(0.75, -0.25, 0.8)
+## Recarga del redentor: el tubo baja con la boca trasera hacia arriba, la otra mano saca un
+## misil de la cadera, lo deja caer dentro como en un mortero y lo empuja hasta el fondo.
+## Asa respecto del punto medio de los hombros, e inclinación.
+const BREECH_OFFSET := Vector3(0.10, -0.36, -0.40)
+const BREECH_PITCH := -1.22
+## Tiempo en volver el tubo si algo corta la recarga (s).
+const BREECH_BLEND := 0.22
+## Momentos de la recarga, en partes del total: la mano llega a la cadera, tiene el misil
+## sobre la boca, lo suelta dentro, lo empuja al fondo y vuelve a su sitio.
+const BREECH_GRAB := 0.24
+const BREECH_OVER := 0.48
+const BREECH_DROP := 0.62
+const BREECH_PUSH := 0.72
+const BREECH_BACK := 0.88
 ## Altura mínima de la punta de un arma cuerpo a cuerpo durante el golpe (m): roza el suelo,
 ## así que el golpe todavía rebota en él, sin hundirse.
 const TIP_CLEARANCE := 0.025
@@ -247,12 +293,20 @@ func _in_hand() -> Transform3D:
 	var hand := _rig.get_bone_global_pose(_hands[main])
 	var to_body := _body.global_transform.affine_inverse() * _rig.global_transform
 	var hand_body := to_body * Transform3D(hand.basis.orthonormalized(), hand.origin)
-	var fingers := Vector3.FORWARD if gun else Vector3.DOWN
+	var fingers := _gun_hand(true, side)[0] if gun else Vector3.DOWN
 	var palm := Vector3(-side, 0, 0)
 	# En este rig +Y apunta a los dedos y +Z a la palma.
 	var grip_axes := Basis(fingers.cross(palm), fingers, palm)
 	var orientation := hand_body.basis.orthonormalized() * grip_axes.inverse()
 	return Transform3D(orientation, hand_body.origin - orientation * _wrist(true))
+
+
+## Hacia dónde van los dedos y la palma en un arma de fuego, en sus ejes. A la cadera las dos
+## manos cuelgan de un asa: la trasera, inclinada; la de delante, por encima.
+func _gun_hand(main: bool, s: int) -> Array[Vector3]:
+	if Guns.is_hip(weapon):
+		return [(Vector3.DOWN + Vector3.FORWARD).normalized() if main else Vector3.DOWN, Vector3(-s, 0, 0)]
+	return [Vector3.FORWARD, Vector3(-s, 0, 0) if main or Guns.is_drawn(weapon) else Vector3.UP]
 
 
 func _shoulder(i: int) -> Vector3:
@@ -261,6 +315,49 @@ func _shoulder(i: int) -> Vector3:
 
 func chest() -> Vector3:
 	return (_shoulder(0) + _shoulder(1)) * 0.5
+
+
+## La recarga por detrás necesita el cuerpo erguido; tumbado se recarga como las demás.
+func _breech_loading() -> bool:
+	return Guns.GUNS.has(weapon) and Guns.GUNS[weapon].get("breech", false) and lying == &""
+
+
+func _follow_breech(delta: float) -> void:
+	var t := reload_progress if _breech_loading() else -1.0
+	var tube := 0.0 if t < 0.0 else smoothstep(0.0, 0.16, t) * (1.0 - smoothstep(0.80, 1.0, t))
+	var hand := 0.0 if t < 0.0 else smoothstep(0.04, 0.12, t) * (1.0 - smoothstep(BREECH_PUSH, BREECH_BACK, t))
+	_breech = move_toward(_breech, tube, delta / BREECH_BLEND)
+	_breech_hand = move_toward(_breech_hand, hand, delta / BREECH_BLEND)
+
+
+## Dónde está el misil mientras la mano lo lleva, en el espacio del cuerpo.
+func _missile_at(t: float) -> Transform3D:
+	var half := Model.MISSILE_LENGTH * 0.5
+	var out := Model.BREECH.z + half + 0.05
+	var depth := lerpf(out, Model.BREECH.z, smoothstep(BREECH_OVER, BREECH_DROP, t))
+	depth = lerpf(depth, Model.BREECH.z - half, smoothstep(BREECH_DROP + 0.03, BREECH_PUSH, t))
+	var lined := model.transform * Transform3D(Basis.IDENTITY, Vector3(0, Model.BREECH.y, depth))
+	var raise := smoothstep(BREECH_GRAB, BREECH_OVER, t)
+	if raise >= 1.0:
+		return lined
+	# Colgado al costado, con la punta hacia abajo; al subir rodea la cara por fuera.
+	var pouch := Transform3D(Basis(Vector3.RIGHT, -1.35), chest() + Vector3(-side * 0.30, -0.46, 0.10))
+	var path := pouch.interpolate_with(lined, raise)
+	path.origin += Vector3(-side * 0.10, 0.0, -0.14) * sin(PI * raise)
+	return path
+
+
+## Mano que carga el misil: primero lo agarra por el costado y al final empuja la cola.
+func _breech_wrist(t: float) -> Transform3D:
+	var held := _missile_at(t)
+	var push := smoothstep(BREECH_DROP - 0.04, BREECH_DROP + 0.04, t)
+	var palm := Vector3(side, 0, 0).slerp(Vector3.FORWARD, push).normalized()
+	var fingers := Vector3.UP
+	var tail := Model.MISSILE_LENGTH * 0.5
+	var at := Vector3(-side * 0.082, -0.075, 0.07).lerp(Vector3(0, -0.085, tail + 0.03), push)
+	# Al soltarlo la mano se aparta un poco antes de volver a empujar.
+	at += Vector3(-side * 0.05, 0, 0.05) * sin(PI * push)
+	return held * Transform3D(Basis(fingers.cross(palm), fingers, palm), at)
 
 
 func firearm_grip() -> Transform3D:
@@ -272,27 +369,54 @@ func firearm_grip() -> Transform3D:
 	var lift := Basis(Vector3.RIGHT, pitch)
 	var offset := Vector3(0.13, -0.075, -0.24) if rifle else Vector3(0.19, -0.14, -0.39)
 	var raised := Vector3(0.118, 0.036, -0.248) if rifle else Vector3(0.108, 0.068, -0.608)
+	if single > 0.0:
+		offset = offset.lerp(Vector3(0.20, -0.13, -0.33), single)
+		raised = raised.lerp(Vector3(0.13, 0.03, -0.44), single)
+	var bow := Guns.is_drawn(weapon)
+	if bow:
+		offset = BOW_LOW
+		raised = BOW_DRAWN
 	offset = offset.lerp(raised, aim)
+	var at_hip := Guns.is_hip(weapon) and lying == &""
+	if at_hip:
+		# El peso va abajo: apuntar solo la sube un poco, y al andar se mece.
+		offset = HIP_OFFSET.lerp(HIP_AIM, aim) + Vector3(0.0, -0.012 * absf(stride), 0.018 * stride)
+		lift = Basis(Vector3.RIGHT, pitch * 0.25)
 	if lying != &"":
 		offset = _lying_offset
 	offset.x *= side
-	offset.z += recoil * (0.063 if rifle else 0.04) + 0.09 * reload_blend
-	offset.y -= 0.11 * reload_blend
+	var tilt := 0.0 if _breech_loading() else reload_blend
+	offset.z += recoil * (0.063 if rifle else 0.04) + 0.09 * tilt
+	offset.y -= 0.11 * tilt
 	var center := pivot + lift * offset
 	center.x = _beside_shield(center.x)
 	var bore := center + lift.y * Model.BORE
 	var direction := bore.direction_to(aim_point)
 	var orientation := Basis.looking_at(direction, Vector3.UP) if direction.z < -0.01 else lift
-	orientation *= Basis(Vector3.RIGHT, recoil * (0.11 if rifle else 0.22) + 0.44 * reload_blend)
-	orientation *= Basis(Vector3.BACK, side * 0.55 * reload_blend)
+	orientation *= Basis(Vector3.RIGHT, recoil * (0.11 if rifle else 0.22) + 0.44 * tilt)
+	orientation *= Basis(Vector3.BACK, side * 0.55 * tilt)
+	if bow:
+		# Ladeado, y tumbado del todo atravesado, que el palo no quepa en el suelo no estorba.
+		var cant := lerpf(BOW_CANT.x, BOW_CANT.y, aim) if lying == &"" else 1.35
+		orientation = Basis(orientation * Vector3.FORWARD, side * cant) * orientation
+		if lying == &"":
+			orientation = Basis(Vector3.RIGHT, -0.5 * (1.0 - aim)) * orientation
 	if lying != &"":
 		return _above_floor(_fit(_above_floor(Transform3D(orientation, center))))
 	var held := Transform3D(orientation, center)
+	if _breech > 0.0:
+		var low := pivot + BREECH_OFFSET * Vector3(side, 1.0, 1.0)
+		held = held.interpolate_with(Transform3D(Basis(Vector3.RIGHT, BREECH_PITCH), low), _breech)
+		_let_go[0 if side > 0 else 1] = _breech_hand
+		return _above_floor(_fit(held))
 	if carry > 0.0 and not rifle:
 		var swing := stride * side
 		var low := pivot + Vector3(side * 0.31, -0.47, -0.04 - 0.10 * swing)
 		held = held.interpolate_with(Transform3D(Basis(Vector3.RIGHT, -1.15 - 0.15 * swing), low), smoothstep(0.0, 1.0, carry))
-	return _fit(held)
+	if tuck > 0.0:
+		var hip := pivot + Vector3(side * 0.30, -0.44, 0.02)
+		held = held.interpolate_with(Transform3D(Basis(Vector3.RIGHT, -1.35), hip), smoothstep(0.0, 1.0, tuck))
+	return _above_floor(_fit(held)) if at_hip else _fit(held)
 
 
 ## Lleva `x` hacia el lado del arma lo que haga falta para librar el escudo levantado.
@@ -312,6 +436,9 @@ func _above_floor(grip: Transform3D) -> Transform3D:
 	var low := minf((grip * model.muzzle).y, (grip * _wrist(true)).y)
 	if not _one_handed():
 		low = minf(low, (grip * _wrist(false)).y)
+	if Guns.is_hip(weapon):
+		# La caja de munición cuelga por debajo de las manos y apoya en el suelo.
+		low = minf(low, (grip * Model.HIP_BOX).y + FLOOR_CLEARANCE)
 	grip.origin.y += maxf(0.0, FLOOR_CLEARANCE - low)
 	return grip
 
@@ -838,7 +965,7 @@ func _clear_rod(grip: Transform3D) -> Transform3D:
 ## Una sola mano: las armas cortas siempre; la pistola si la otra mano lleva algo.
 func _one_handed() -> bool:
 	return (Catalog.is_weapon(weapon) and not Catalog.is_long(weapon) and both <= 0.0) \
-		or (weapon == &"pistol" and (not support_free or carry >= 1.0))
+		or (weapon == &"pistol" and (not support_free or carry >= 1.0)) or single >= 1.0 or _toss_weight >= 1.0
 
 
 ## En bloqueo a dos manos cada palma rodea el mango desde su lado.
@@ -852,6 +979,12 @@ func _wrist(main: bool) -> Vector3:
 	if weapon == &"pistol" and not main:
 		# Agarre a dos manos: la segunda mano envuelve la empuñadura por debajo.
 		return Vector3(-side * 0.040, -0.045, 0.070)
+	if Guns.is_hip(weapon):
+		return Vector3(side * GRIP_OFFSET.x, 0.057, 0.057) if main else Model.HIP_HANDLE + Vector3(-side * GRIP_OFFSET.x, 0.08, 0.0)
+	if Guns.is_drawn(weapon):
+		# Una mano tira de la cuerda; la otra sujeta el arco.
+		return Vector3(side * 0.02, Model.BORE - 0.012, model.nock.z + 0.095) if main \
+			else Vector3(-side * 0.033, Model.BORE - 0.078, Model.BOW_GRIP + 0.077)
 	if Guns.is_gun(weapon):
 		return Vector3(side * 0.033, -0.008, 0.077) if main else Vector3(-side * 0.017, -0.028, -Model.SUPPORT + 0.068)
 	var hand_side := side if main else -side
@@ -878,14 +1011,28 @@ func _fit(grip: Transform3D) -> Transform3D:
 	return grip
 
 
+## Dónde va el arma mientras se lanza: la mano hace el recorrido y la punta la sigue.
+func _toss_grip() -> Transform3D:
+	var orientation := Basis.looking_at(ThrowPose.pointing(_toss_at, side), Vector3(0.0, 0.5, 0.86))
+	var hand := _shoulder(1 if side > 0 else 0) + ThrowPose.wrist(_toss_at, side)
+	return Transform3D(orientation, hand - orientation * _wrist(true))
+
+
 ## La segunda mano entra y sale poco a poco de la empuñadura de un arma de una mano.
 func _support_weight() -> float:
+	return (1.0 - smoothstep(0.0, 1.0, _toss_weight)) * _support_grip()
+
+
+func _support_grip() -> float:
 	if weapon == &"pistol":
 		return 1.0 - smoothstep(0.0, 1.0, carry)
+	if single > 0.0:
+		return 1.0 - smoothstep(0.0, 1.0, single)
 	return smoothstep(0.0, 1.0, both) if Catalog.is_weapon(weapon) and not Catalog.is_long(weapon) else 1.0
 
 
 func _process_modification_with_delta(delta: float) -> void:
+	posed_chest = chest()
 	both = move_toward(both, 1.0 if both_target and draw >= 1.0 else 0.0, delta / BOTH_TIME)
 	for i in 2:
 		_settle[i] = maxf(0.0, _settle[i] - delta / SETTLE_TIME)
@@ -895,6 +1042,12 @@ func _process_modification_with_delta(delta: float) -> void:
 	_flip_weight = 1.0 if flipping else maxf(0.0, _flip_weight - delta / FLIP_RELEASE)
 	var turned := tumble
 	_follow_stride(delta)
+	_follow_breech(delta)
+	_toss_weight = move_toward(_toss_weight, 1.0 if toss >= 0.0 else 0.0, delta / TOSS_BLEND)
+	if toss >= 0.0:
+		_toss_at = toss
+	single = move_toward(single, 1.0 if Guns.is_single(weapon) and not support_free else 0.0, delta / SINGLE_TIME)
+	model.pull_string(pull, loaded)
 	_ready_left = READY_HOLD if _shown.is_busy() or block > 0.0 or off_block > 0.0 else maxf(0.0, _ready_left - delta)
 	var relaxed := upright and _ready_left <= 0.0 and Catalog.is_weapon(weapon) and not Catalog.is_long(weapon)
 	var lowered := (running or relaxed) and aim <= 0.0 and lying == &""
@@ -914,11 +1067,14 @@ func _process_modification_with_delta(delta: float) -> void:
 	else:
 		_last_chest = chest()
 		grip = _clear_rod(_body.global_transform.affine_inverse() * rod_grip(_shown))
+	if _toss_weight > 0.0:
+		grip = grip.interpolate_with(_toss_grip(), smoothstep(0.0, 1.0, _toss_weight))
 	if loose > 0.0:
 		var weight := smoothstep(0.0, 1.0, loose)
 		model.transform = grip.interpolate_with(_in_hand(), weight)
 	else:
 		model.transform = grip
+	_show_missile()
 	var mount: Variant = mount_of.call(weapon) if draw < 1.0 and mount_of.is_valid() else null
 	if mount != null and loose < 1.0:
 		_draw_motion(mount, gun)
@@ -932,16 +1088,20 @@ func _process_modification_with_delta(delta: float) -> void:
 	for i in 2:
 		var s := -1 if i == 0 else 1
 		var main := s == side
+		if gun and not main and _breech_hand > 0.0:
+			_load_missile(i, s, to_rig)
+			continue
 		var wanted := 0.0 if gun else _let_go[i]
 		_rejoin[i] = move_toward(_rejoin[i], 1.0 if wanted < _free[i] else 0.0, delta / (LET_GO_TIME * 0.5))
 		_free[i] = move_toward(_free[i], wanted, delta / LET_GO_TIME)
 		_grips[i].delta = delta
 		if not main and (_one_handed() or loose > 0.5):
 			continue
-		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
-		var fingers := Vector3.FORWARD if gun else Vector3.DOWN
+		var hold := _gun_hand(main, s)
+		var palm := hold[1] if gun else Vector3(-s, 0, 0)
+		var fingers := hold[0] if gun else Vector3.DOWN
 		var wrist := to_rig * (model.transform * _wrist(main))
-		var elbow := Vector3(0.58 * s, -0.95, 0.32)
+		var elbow := HIP_ELBOW * Vector3(s, 1.0, 1.0) if Guns.is_hip(weapon) else Vector3(0.58 * s, -0.95, 0.32)
 		if not gun and rod_pose and rod_pose.elbow_lift > 0.0:
 			# Abrir el codo al cargar, manteniendo el brazo de apoyo más
 			# recogido. La orientación del codo no altera ningún agarre.
@@ -954,6 +1114,8 @@ func _process_modification_with_delta(delta: float) -> void:
 			elbow = elbow.lerp(Vector3(0.40 * s, -0.48, 1.0), drawn)
 		# Corriendo, el codo va atrás y abajo, no abierto hacia arriba.
 		elbow = elbow.lerp(carry_elbow(s), 0.0 if gun else _carried())
+		if main and _toss_weight > 0.0:
+			elbow = elbow.lerp(ThrowPose.elbow(_toss_at, s), smoothstep(0.0, 1.0, _toss_weight))
 		var pole := to_rig.basis * turned * elbow.lerp(Vector3(0.34 * s, -1.0, 0.45), staff_guard)
 		var hand_frame := frame
 		if not gun and not Catalog.is_long(weapon) and block > 0.0:
@@ -978,6 +1140,30 @@ func _process_modification_with_delta(delta: float) -> void:
 				pose.speed = (pose.wrist - _left_at[i].wrist) / delta
 			_left_at[i] = pose
 		_curl(i, gun, main, _free[i])
+
+
+## La mano libre entre el tubo, la cadera y el misil.
+func _load_missile(i: int, s: int, to_rig: Transform3D) -> void:
+	var t := reload_progress if reload_progress >= 0.0 else 1.0
+	var goal := _breech_wrist(clampf(t, BREECH_GRAB, BREECH_PUSH))
+	var hold := _gun_hand(false, s)
+	var support := model.transform * Transform3D(Basis(hold[0].cross(hold[1]), hold[0], hold[1]), _wrist(false))
+	var reach := smoothstep(0.04, BREECH_GRAB, t) * (1.0 - smoothstep(BREECH_PUSH, BREECH_BACK, t))
+	var hand := support.interpolate_with(goal, reach)
+	hand.origin += Vector3(s * 0.10, 0.0, 0.0) * sin(PI * reach)
+	var pole := to_rig.basis * Vector3(0.8 * s, -0.7, 0.15)
+	ArmIK.solve(_rig, _hands[i], to_rig * hand.origin, pole, to_rig.basis * hand.basis, Vector3.UP, Vector3.BACK)
+	# Abierta al soltar el misil y al empujarlo.
+	_curl(i, true, false, maxf(smoothstep(BREECH_DROP - 0.05, BREECH_DROP, t), 1.0 - smoothstep(0.1, BREECH_GRAB, t)) * reach)
+
+
+func _show_missile() -> void:
+	if model.missile == null:
+		return
+	var held := _breech_loading() and reload_progress >= BREECH_GRAB and reload_progress < BREECH_PUSH
+	model.missile.visible = held
+	if held:
+		model.missile.transform = model.transform.affine_inverse() * _missile_at(reload_progress)
 
 
 ## Con el brazo estirándose el codo ya no se abre: que se vea extenderse.
@@ -1036,16 +1222,17 @@ func _draw_motion(mount: Transform3D, gun: bool) -> void:
 	model.transform = moving
 	var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
 	var frame := to_rig.basis * model.basis
-	var fingers := Vector3.FORWARD if gun else Vector3.DOWN
 	for i in 2:
 		var s := -1 if i == 0 else 1
 		var main := s == side
 		var weight := reach if main else smoothstep(SUPPORT_FROM, 1.0, draw)
 		if weight <= 0.0 or (not main and _one_handed()):
 			continue
-		var palm := Vector3(-s, 0, 0) if main or not gun else Vector3.UP
+		var hold := _gun_hand(main, s)
+		var palm := hold[1] if gun else Vector3(-s, 0, 0)
+		var fingers := hold[0] if gun else Vector3.DOWN
 		var wrist := to_rig * (model.transform * _wrist(main))
-		var elbow := Vector3(0.58 * s, -0.95, 0.32)
+		var elbow := HIP_ELBOW * Vector3(s, 1.0, 1.0) if Guns.is_hip(weapon) else Vector3(0.58 * s, -0.95, 0.32)
 		if main and not gun:
 			elbow = elbow.lerp(carry_elbow(s), _carried())
 		var pole := to_rig.basis * elbow

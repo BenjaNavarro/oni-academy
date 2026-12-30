@@ -530,6 +530,7 @@ material_override = SubResource("Mat_amber")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.2, 0, 12)
 starting_items = {}
 heavy_in_hands_only = true
+ammo_from_inventory = true
 
 [node name="LooseGear" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.1, 0, 10.4)
@@ -574,6 +575,77 @@ items = {
 &"knife": 1
 }
 spacing = 0.62
+turn = 0.0
+
+[node name="NewGear" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.3, 0, 7.4)
+script = ExtResource("10_item_spawner")
+items = {
+&"quarterstaff": 1,
+&"carbine": 1,
+&"lever": 1,
+&"crossbow": 1,
+&"longbow": 1
+}
+spacing = 0.62
+turn = 0.0
+
+[node name="TwinGear" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.1, 0, 7.4)
+script = ExtResource("10_item_spawner")
+items = {
+&"pistol": 1,
+&"katana": 1,
+&"knife": 1,
+&"baton": 1
+}
+spacing = 0.62
+turn = 0.0
+
+[node name="EdgeGear" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.9, 0, 7.3)
+script = ExtResource("10_item_spawner")
+items = {
+&"longsword": 1,
+&"luma": 1,
+&"cleaver": 1,
+&"vibro": 1,
+&"riot_shield": 1
+}
+spacing = 0.62
+turn = 0.0
+
+[node name="AmmoGear" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.9, 0, 8.3)
+script = ExtResource("10_item_spawner")
+items = {
+&"pistol_ammo": 60,
+&"rifle_ammo": 40,
+&"shells": 24,
+&"bolts": 12,
+&"arrows": 24,
+&"cells": 12,
+&"bombs": 12,
+&"belt": 300,
+&"missiles": 2
+}
+spacing = 0.42
+turn = 0.0
+
+[node name="ArmorGear" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.1, 0, 12.1)
+script = ExtResource("10_item_spawner")
+items = {
+&"helm": 1,
+&"plate": 1,
+&"pauldrons": 1,
+&"greaves": 1,
+&"cap": 1,
+&"vest": 1,
+&"bracers": 1,
+&"kneepads": 1
+}
+spacing = 0.6
 turn = 0.0
 
 [node name="HookGear" type="Node3D" parent="."]

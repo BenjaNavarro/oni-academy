@@ -5,7 +5,6 @@ extends Node3D
 
 const Character = preload("res://scenes/player.tscn")
 const BotKeys = preload("res://scripts/bots/bot_input.gd")
-const BotArena = preload("res://scripts/bots/bot_arena.gd")
 const Catalog = preload("res://scripts/tackle_run/wave_catalog.gd")
 const Technique = preload("res://scripts/tackle_run/technique.gd")
 const Brain = preload("res://scripts/tackle_run/tackler_brain.gd")
@@ -122,7 +121,7 @@ func _start_wave() -> void:
 			continue
 		var tackler: Dictionary = wave.tacklers[i]
 		body.respawn(to_global(tackler.place), PI)
-		BotArena.paint(body, Catalog.KINDS[tackler.kind].color)
+		body.tint(Catalog.KINDS[tackler.kind].color)
 		brains[i].reset(tackler, wave.sharpness)
 	runner.respawn(to_global(SPAWN), 0.0)
 	_enter(State.RUNNING)

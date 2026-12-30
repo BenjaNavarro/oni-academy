@@ -344,6 +344,8 @@ func _turns() -> void:
 		var body: CharacterBody3D = arena.brains[i].body
 		body.global_position = Vector3.FORWARD.rotated(Vector3.UP, i * TAU / 5.0) * 4.0
 		arena.brains[i]._engage(player)
+		# Quieto, acabarían agarrándolo por la espalda y ya no habría a quién pegar.
+		arena.brains[i]._sneaks = false
 	var most := 0
 	var strikes := 0
 	var mutiny := false

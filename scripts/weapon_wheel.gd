@@ -27,7 +27,7 @@ const DEAD_ZONE := 34.0
 const REACH := 120.0
 const ICON_SIZE := Vector2i(256, 128)
 ## Desde dónde se miran los objetos que no van en silueta, si no sirve el tres cuartos.
-const ICON_VIEWS := {&"shield": Vector3(0.25, 0.1, -1.0), &"rope": Vector3(0.0, 1.0, 0.35), &"grenade": Vector3(0.3, 0.25, 1.0)}
+const ICON_VIEWS := {&"shield": Vector3(0.25, 0.1, -1.0), &"riot_shield": Vector3(0.25, 0.1, -1.0), &"rope": Vector3(0.0, 1.0, 0.35), &"grenade": Vector3(0.3, 0.25, 1.0)}
 
 var is_open := false
 var page := Page.MAIN
@@ -185,7 +185,7 @@ func _fill() -> void:
 					continue
 				var detail := ""
 				if id in weapons.GUNS:
-					detail = "%d / %d" % [weapons.ammo[id], weapons.spare.get(id, 0) if weapons.magazines and id != &"pistol" else weapons.magazine(id)]
+					detail = weapons.count_text(id)
 				if OffHand.two_handed(id):
 					detail += ("  ·  " if detail else "") + "Dos manos"
 				_add(id, "Puños" if id == &"unarmed" else Catalog.display_name(id), detail,
@@ -201,7 +201,7 @@ func _fill() -> void:
 					continue
 				var detail := ""
 				if id == &"pistol":
-					detail = "%d / %d" % [hand.ammo, OffHand.GUN.capacity]
+					detail = "%d / %s" % [hand.ammo, "∞" if weapons.stock(id) < 0 else str(weapons.stock(id))]
 				elif id in [&"medkit", &"bandage", &"grenade"]:
 					detail = "×%d" % inventory.count(id)
 				_add(id, OffHand.display_name(id), detail, player.off_hand_blocker(id), id == hand.item)
@@ -283,7 +283,7 @@ func _render_icon(id: StringName) -> SubViewport:
 
 
 func _is_silhouette(id: StringName) -> bool:
-	return Catalog.kind(id) == Catalog.Kind.WEAPON and id != &"shield"
+	return Catalog.kind(id) == Catalog.Kind.WEAPON and not OffHand.is_shield(id)
 
 
 # --- DIBUJO ---
@@ -363,10 +363,16 @@ func _short(entry: Dictionary) -> String:
 	match entry.id:
 		&"rifle":
 			title = "Rifle"
+		&"lever":
+			title = "Palanca"
 		&"launcher":
 			title = "Lanzagran."
 		&"rope":
 			title = "Cuerda"
+		&"longsword":
+			title = "Espada"
+		&"riot_shield":
+			title = "Antidist."
 		&"pistol_ammo":
 			title = "Munición"
 	if entry.detail.begins_with("×"):

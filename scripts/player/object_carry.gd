@@ -50,6 +50,8 @@ const KEEP_CLOSE := 0.7
 
 ## Lo que llevaba sale lanzado de las manos.
 signal thrown
+## El mismo aviso, ya en el aire y con lo que lanzó.
+signal launched(item: RigidBody3D)
 
 var held: RigidBody3D
 var candidate: RigidBody3D
@@ -107,6 +109,8 @@ var _set_blend := 0.0
 ## Guarda en el inventario lo que se recoge en vez de llevarlo en brazos.
 ## Recibe el cuerpo y devuelve true si lo guardó.
 var stow := Callable()
+## Callable(cuerpo) -> bool: cabe en el inventario, así que el límite de peso no cuenta.
+var stowable := Callable()
 
 
 func setup(body: CharacterBody3D, camera: Camera3D, rig: Skeleton3D, reach: float, charge_time: float, limit: float, quick_power: float) -> void:
@@ -220,7 +224,7 @@ func _find_candidate(origin: Vector3, strength: float) -> RigidBody3D:
 		var item := hit.collider as RigidBody3D
 		if not item or item.freeze or not item.is_in_group(PICKUP) or item.has_meta(CLAIM):
 			continue
-		if item == _released or item.mass > _weight_limit * (1.0 + strength) or item.is_queued_for_deletion():
+		if item == _released or (item.mass > _weight_limit * (1.0 + strength) and not (stowable.is_valid() and stowable.call(item))) or item.is_queued_for_deletion():
 			continue
 		var offset := item.global_position - origin
 		var distance := offset.length()
@@ -407,6 +411,7 @@ func _throw(strength: float, spend: Callable) -> void:
 	_detach(0.13)
 	item.linear_velocity = aim * speed + _carrier.velocity
 	ThrownImpact.arm(item, _carrier)
+	launched.emit(item)
 	if not item.lock_rotation:
 		item.angular_velocity = _carrier.global_basis.x.normalized() * (lerpf(5.0, 12.0, power) if ball else -2.5)
 

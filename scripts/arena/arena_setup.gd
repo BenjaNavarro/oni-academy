@@ -48,9 +48,10 @@ func open() -> void:
 ## Pone los valores al día y explica el de la fila `id`.
 func refresh(id: StringName) -> void:
 	var preset := Rules.preset()
-	rows[PRESET].show_value(Rules.CUSTOM if preset < 0 else Rules.PRESETS[preset].name)
+	rows[PRESET].show_value(Rules.CUSTOM if preset < 0 else Rules.presets()[preset].name)
 	for option: Dictionary in Rules.OPTIONS:
 		rows[option.id].show_value(Rules.choice(option)[1])
+		rows[option.id].visible = Rules.applies(option.id)
 	_explain(id)
 
 

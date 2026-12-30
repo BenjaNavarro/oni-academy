@@ -1,6 +1,8 @@
 extends "res://tools/test_object_carry.gd"
 ## godot --headless --fixed-fps 60 --script tools/test_inventory.gd
 
+const ThrowPose = preload("res://scripts/player/animation/throw_pose.gd")
+const OffHand = preload("res://scripts/player/off_hand.gd")
 const Inventory = preload("res://scripts/inventory/inventory.gd")
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const Stats = preload("res://scripts/stats/character_stats.gd")
@@ -32,7 +34,7 @@ func _rules() -> void:
 	var signals := [0]
 	inv.changed.connect(func() -> void: signals[0] += 1)
 	check(near(inv.total_weight(), 4.7), "El peso suma los objetos")
-	check(inv.add(&"pistol") == 0 and inv.count(&"pistol") == 1, "Un arma no se apila")
+	check(inv.add(&"rifle") == 0 and inv.count(&"rifle") == 1, "Un arma no se apila")
 	check(inv.add(&"granada_inventada") == 0, "Un id fuera del catálogo se rechaza")
 	check(signals[0] == 0, "Sin cambios no se emite la señal")
 	check(inv.remove(&"rifle") == 1 and not inv.has(&"rifle") and signals[0] == 1, "Quitar avisa del cambio")
@@ -115,6 +117,8 @@ func _throwing() -> void:
 	check(not player._melee.strike.is_busy(), "Cargando, el clic no golpea")
 	key(KEY_G, false)
 	await frames(2)
+	check(_pickups().is_empty() and w.equipped == &"baton", "Al soltar G, primero va el gesto")
+	await frames(ceili(ThrowPose.RELEASE * 60.0) + 2)
 	var thrown := _pickups()
 	check(thrown.size() == 1 and thrown[0].item_id == &"baton", "Soltar G lanza la vara")
 	check(not inv.has(&"baton") and w.equipped == &"unarmed", "El arma lanzada sale del inventario y de la mano")
@@ -142,7 +146,7 @@ func _throwing() -> void:
 	await frames(10)
 	check(w.equipped == &"baton", "La vara recogida se vuelve a equipar")
 
-	# Con el arma ya en el inventario, otra igual se lleva en brazos.
+	# Caben dos pistolas, una para cada mano; la tercera se lleva en brazos.
 	tap(KEY_0)
 	var spare := ItemPickup.create(&"pistol")
 	stage.add_child(spare)
@@ -150,7 +154,15 @@ func _throwing() -> void:
 	await frames(40)
 	tap(KEY_F)
 	await frames(25)
-	check(player.held_object == spare and inv.count(&"pistol") == 1, "Una pistola repetida se lleva en brazos")
+	check(player.held_object == null and inv.count(&"pistol") == 2, "La segunda pistola se guarda")
+	spare = ItemPickup.create(&"pistol")
+	stage.add_child(spare)
+	spare.global_position = player.global_position + (-player.global_basis.z) * 1.0 + Vector3.UP * 0.1
+	await frames(40)
+	tap(KEY_F)
+	await frames(25)
+	check(player.held_object == spare and inv.count(&"pistol") == 2, "La tercera se lleva en brazos")
+	inv.remove(&"pistol")
 
 
 func _gear() -> void:
@@ -289,7 +301,8 @@ func _bare_start() -> void:
 	check(player.inventory.items().is_empty() and player._weapons.equipped == &"unarmed", "En el mapa se aparece sin objetos")
 	await frames(60)
 	var gear := get_tree_items().filter(func(item) -> bool: return ItemCatalog.is_equipment(item.item_id))
-	check(gear.size() == ItemCatalog.EQUIPMENT.size(), "Cada pieza del equipo está en el suelo, una vez")
+	var twins := gear.filter(func(item) -> bool: return item.item_id in OffHand.TWINS).size()
+	check(gear.size() - twins / 2 == ItemCatalog.EQUIPMENT.size(), "Cada pieza del equipo está en el suelo, y de las que van por pares, dos")
 	check(gear.all(func(item) -> bool: return item.global_position.y > 0.0 and item.global_position.y < 0.3 and item.linear_velocity.length() < 0.05), "El equipo reposa sobre el suelo")
 	# F recoge lo que está en el centro de la vista: mirar cada pieza, como un jugador.
 	var start: Vector3 = player.global_position

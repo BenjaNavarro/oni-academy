@@ -6,14 +6,14 @@ extends Node3D
 ## reaparecer a quien cae.
 
 const Character = preload("res://scenes/player.tscn")
+const Look = preload("res://scripts/character/character_look.gd")
 const Catalog = preload("res://scripts/bots/bot_catalog.gd")
 const Brain = preload("res://scripts/bots/bot_brain.gd")
 const BotKeys = preload("res://scripts/bots/bot_input.gd")
 const MeleeBrain = preload("res://scripts/bots/melee_brain.gd")
 const Pickup = preload("res://scripts/shooter/shooter_pickup.gd")
 const FloorItems = preload("res://scripts/shooter/shooter_catalog.gd")
-const Strikes = preload("res://scripts/player/melee/melee_catalog.gd")
-const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Spoils = preload("res://scripts/bots/spoils.gd")
 const Progress = preload("res://scripts/progression/arena_progress.gd")
 const UpgradePanel = preload("res://scripts/progression/upgrade_panel.gd")
 const WORLD := 1
@@ -26,8 +26,6 @@ const VOID_HEIGHT := -8.0
 const CREDIT_TIME := 8.0
 ## Pasos de física que se espera a la malla antes de avisar de que algo va mal.
 const NAVIGATION_STEPS := 180
-## Segundos que dura en el suelo el arma de un caído.
-const DROP_TIME := 15.0
 ## Lo que tarda en salir el menú de mejoras desde que caes (s): antes se te ve caer.
 const UPGRADE_DELAY := 1.2
 ## Segundos entre que alguien gana y empieza la siguiente partida.
@@ -42,6 +40,10 @@ signal picked_up(text: String, color: Color)
 @export var difficulty: Catalog.Level = Catalog.Level.NORMAL
 ## Cada uno pelea contra todos los demás. Sin marcar, todos los bots van a por ti.
 @export var free_for_all := true
+## Con modo ogro, los demás son un solo bando contra él (y `free_for_all` es falso).
+var ogre: CharacterBody3D
+## Dos bandos (scripts/arena/teams.gd), o null.
+var teams: Node3D
 ## Gana el primero que llega a estos derribos y empieza otra partida.
 @export_range(1, 99) var frag_limit := 30
 ## Armas cuerpo a cuerpo en el suelo (los nodos de Pickups). Sin marcar, solo puños y
@@ -80,7 +82,7 @@ var restart_left := 0.0
 ## Menú para gastarlos; sin `progression` no hay.
 var upgrades: UpgradePanel
 ## Lo que se puede mejorar en este modo.
-var offered: Array[StringName] = Progress.Catalog.ALL
+var offered: Array[StringName] = Progress.Catalog.useful(false, false)
 ## Todavía no se le ha ofrecido el menú por esta caída.
 var _offer := false
 var player_wait := 0.0
@@ -96,6 +98,8 @@ var _clock := 0.0
 var scavenging := false
 ## Las cosas del suelo están tiradas, en vez de flotar sobre una base.
 var litter := false
+## Segundos que dura en el suelo lo que deja un caído.
+var drop_time := 20.0
 ## Luchador -> arma que llevaba antes de caer.
 var _held := {}
 
@@ -121,7 +125,7 @@ func _ready() -> void:
 		progress.gift(player, test_points)
 		upgrades = UpgradePanel.new()
 		upgrades.name = "Upgrades"
-		upgrades.setup(progress, player, $Instructions, offered)
+		upgrades.setup(progress, player, $Instructions, offers_for(player))
 		add_child(upgrades)
 	# Las líneas más largas crecen hacia la izquierda, sin salirse de la ventana.
 	$Instructions/Controls.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -220,15 +224,20 @@ func _add_bot(index: int) -> void:
 	keys.name = "BotInput"
 	bot.add_child(keys)
 	bot.movement_input = keys
+	_assign_side(bot, index)
 	var place := _free_spawn(bot)
 	bot.position = place
 	bot.rotation.y = _yaw_to_center(place)
 	_prepare_bot(bot)
+	if bot.is_ogre:
+		look = Catalog.Ogre.JUGGERNAUT_LOOK if bot.is_juggernaut else Catalog.Ogre.LOOK
+	else:
+		bot.look = _character_of(index)
 	$Bots.add_child(bot)
 	# El teclado del jugador no debe llegar a los bots (panel F3, tecla K...).
 	bot.set_process_input(false)
 	bot.get_node("BhopDebugger").set_process_input(false)
-	paint(bot, look.color)
+	bot.tint(look.color)
 	_add_fighter(bot)
 	var brain := _make_brain()
 	brain.name = "Brain"
@@ -242,6 +251,16 @@ func _add_bot(index: int) -> void:
 
 
 # Lo que otros modos cambian de sus luchadores.
+## A qué bando va, antes de elegir dónde aparece.
+func _assign_side(_body: CharacterBody3D, _index: int) -> void:
+	pass
+
+
+## Cómo es (character_look.gd).
+func _character_of(index: int) -> Dictionary:
+	return Look.of(index % Look.BOTS + 1)
+
+
 ## Con qué valores parte. Antes de entrar en el árbol.
 func _weaken(body: CharacterBody3D) -> void:
 	Progress.Catalog.weaken(body)
@@ -263,15 +282,6 @@ func _make_brain() -> Brain:
 ## Nombre y color.
 func _look(index: int, data: Dictionary) -> Dictionary:
 	return data if armed else Catalog.COLORS[index % Catalog.COLORS.size()]
-
-
-## Para reconocerlos de lejos.
-static func paint(bot: Node, color: Color) -> void:
-	for part in [["Beta_Surface", color], ["Beta_Joints", color.darkened(0.55)]]:
-		var mesh := bot.get_node("visuals/mixamo_base/Armature/Skeleton3D/" + part[0]) as MeshInstance3D
-		var material := mesh.get_active_material(0).duplicate() as StandardMaterial3D
-		material.albedo_color = part[1]
-		mesh.set_surface_override_material(0, material)
 
 
 func brain_of(body: Node) -> Brain:
@@ -337,10 +347,9 @@ func _on_state_changed(state: int, body: CharacterBody3D) -> void:
 		player_defeated.emit()
 	else:
 		end_turn(brain_of(body))
-		if not free_for_all:
-			player.vitality.trauma = maxf(0.0, player.vitality.trauma - recovery_per_knockout)
-	if scavenging:
-		_drop_weapon.call_deferred(body)
+	if not free_for_all and teams == null and body != loner():
+		loner().vitality.trauma = maxf(0.0, loner().vitality.trauma - recovery_per_knockout)
+	_drop_items.call_deferred(body)
 	# Un desmayo sin derribo (por ejemplo, de un disparo) también lo deja en el suelo.
 	_collapse.call_deferred(body)
 	# El golpe se anuncia después del daño: esperar a saber quién fue.
@@ -348,7 +357,8 @@ func _on_state_changed(state: int, body: CharacterBody3D) -> void:
 
 
 func _collect_pickups() -> void:
-	var pickups := get_tree().get_nodes_in_group(Pickup.GROUP)
+	# Lo que está recogido y esperando a volver ni se mira.
+	var pickups := get_tree().get_nodes_in_group(Pickup.GROUP).filter(func(pickup: Pickup) -> bool: return pickup.is_available())
 	for body in fighters:
 		if not body.vitality.is_conscious() or body.is_knocked_down:
 			continue
@@ -358,33 +368,20 @@ func _collect_pickups() -> void:
 				picked_up.emit(pickup.data.name, pickup.data.color)
 
 
-## El arma que llevaba queda en el suelo un rato, con la munición que le sobraba.
-func _drop_weapon(body: CharacterBody3D) -> void:
-	var id: StringName = _held.get(body, &"unarmed")
-	if not FloorItems.ITEMS.has(id) or not body.inventory.has(id):
-		return
-	var rounds: int = body._weapons.rounds(id) if Guns.is_gun(id) else 0
-	if Guns.is_gun(id) and rounds <= 0:
-		return
-	var query := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP, body.global_position + Vector3.DOWN * 20.0, WORLD, _bodies)
-	var floor_hit := get_world_3d().direct_space_state.intersect_ray(query)
-	if floor_hit.is_empty():
-		return
-	var pickup := Pickup.new()
-	pickup.item = String(id)
-	pickup.dropped_ammo = rounds
-	pickup.lying = litter
-	pickup.position = to_local(floor_hit.position)
-	add_child(pickup)
-	pickup.expires = DROP_TIME
-	body.inventory.remove(id)
+## Todo lo que llevaba queda en el suelo un rato: quien lo tumbó, o cualquiera que pase, se
+## lo puede llevar. Con armas fijas (`armed`) solo sueltan los bots, y el jugador conserva
+## las suyas.
+func _drop_items(body: CharacterBody3D) -> void:
+	if scavenging or body != player:
+		Spoils.scatter(self, body, _held.get(body, body._knockdown_weapon), drop_time, litter, not scavenging)
 
 
-## Quien reaparece pierde lo que recogió.
+## Quien reaparece pierde lo que recogió y vuelve con lo de su tipo.
 func _lose_items(body: CharacterBody3D) -> void:
-	for id in Strikes.WEAPONS:
-		body.inventory.remove(id)
-	body.inventory.remove(&"shield")
+	for id in body.inventory.items():
+		body.inventory.remove(id, body.inventory.count(id))
+	for id in body.starting_items:
+		body.inventory.add(id, int(body.starting_items[id]))
 
 
 func _note_hit(target: Node3D, by: CharacterBody3D) -> void:
@@ -399,22 +396,68 @@ func _credit(body: CharacterBody3D) -> void:
 	if winner:
 		return
 	var by := attacker_of(body, CREDIT_TIME)
-	if by:
+	# Tumbar a uno de los suyos no puntúa.
+	if by and are_rivals(by, body):
 		knockouts[by] += 1
+		for pair in [[body, by, false], [by, body, true]]:
+			var brain := brain_of(pair[0])
+			if brain:
+				brain.remember_fall(pair[1], pair[2])
 		# Su granada estalló cuando ya se le había ofrecido el menú: si le da algo, otra vez.
-		if by == player and _waiting.has(player) and progress.expected(player, score_of(player)) > progress.available(player):
+		if by in side_of(player) and _waiting.has(player) and progress.expected(player, score_of(player)) > progress.available(player):
 			_offer = progression
 	for other in fighters:
-		if knockouts[other] >= frag_limit:
-			winner = other
-			restart_left = RESTART_TIME
+		if tally(other) >= frag_limit:
+			declare_winner(other)
 			break
+	score_changed.emit()
+
+
+func declare_winner(body: CharacterBody3D) -> void:
+	winner = body
+	restart_left = RESTART_TIME
 	score_changed.emit()
 
 
 ## Lo que vale su marcador para las mejoras: a cuántos derribó menos las veces que cayó.
 func score_of(body: CharacterBody3D) -> int:
-	return knockouts[body] - falls[body]
+	var total := 0
+	for ally in _shares(body):
+		total += knockouts[ally]
+	return total - falls[body]
+
+
+## De quiénes cobra los derribos. Contra el ogro, de todo su bando; por equipos, los suyos.
+func _shares(body: CharacterBody3D) -> Array[CharacterBody3D]:
+	var own: Array[CharacterBody3D] = [body]
+	return own if teams else side_of(body)
+
+
+## Derribos con los que se gana: los de cada uno o, si hay bandos, los de todo el suyo.
+func tally(body: CharacterBody3D) -> int:
+	var total := 0
+	for ally in side_of(body):
+		total += knockouts[ally]
+	return total
+
+
+## Con quiénes comparte los derribos, él incluido.
+func side_of(body: CharacterBody3D) -> Array[CharacterBody3D]:
+	var side: Array[CharacterBody3D] = [body]
+	if ogre or teams:
+		side = fighters.filter(func(other: CharacterBody3D) -> bool: return not are_rivals(body, other))
+	return side
+
+
+## Quien va solo cuando no es un todos contra todos.
+func loner() -> CharacterBody3D:
+	return ogre if ogre else player
+
+
+func are_rivals(a: CharacterBody3D, b: CharacterBody3D) -> bool:
+	if teams:
+		return teams.are_rivals(a, b)
+	return a != b and (free_for_all or (a == loner()) != (b == loner()))
 
 
 ## Cobra lo que vale su marcador. Aquí la baja de quien lo tumbó, y la suya si cayeron a la
@@ -425,7 +468,9 @@ func _settle(body: CharacterBody3D) -> void:
 	progress.settle(body, score_of(body))
 	var brain := brain_of(body)
 	if brain:
-		progress.buy_all(body, _bot_upgrades(brains.find(brain)))
+		var liked: Array[StringName] = Progress.Catalog.favorites(body.look.get(&"profile", Progress.Catalog.BALANCED), offers_for(body)).filter(
+			func(id: StringName) -> bool: return id not in Progress.Catalog.NOT_FOR_BOTS)
+		progress.buy_profile(body, liked, _bot_upgrades(brains.find(brain)))
 
 
 ## En qué gastan los bots, del primero al último.
@@ -433,9 +478,18 @@ func _upgrade_order() -> Array[StringName]:
 	return Progress.Catalog.BOT_MELEE
 
 
+## Un ogro no aprende habilidades: solo atributos y combate. Sin blindaje que cuidar, su rama
+## no le sirve.
+func offers_for(body: CharacterBody3D) -> Array[StringName]:
+	if not body.is_ogre:
+		return offered
+	return offered.filter(func(id: StringName) -> bool: return id in Progress.Catalog.ATTRIBUTES or id == &"cuerpo_a_cuerpo" or id in Progress.Catalog.COMBAT and body.is_juggernaut)
+
+
 ## Los bots se reparten por cuál empiezan; cada uno, siempre por la misma.
 func _bot_upgrades(index: int) -> Array[StringName]:
-	var order: Array[StringName] = _upgrade_order().filter(func(id: StringName) -> bool: return id in offered)
+	var allowed := offers_for(brains[index].body) if index < brains.size() else offered
+	var order: Array[StringName] = _upgrade_order().filter(func(id: StringName) -> bool: return id in allowed)
 	var first := posmod(index, order.size())
 	return order.slice(first) + order.slice(0, first)
 
@@ -446,7 +500,7 @@ func _offer_upgrades() -> void:
 		_offer = true
 		return
 	_settle(player)
-	if _can_upgrade() and progress.can_buy_any(player, offered):
+	if _can_upgrade() and progress.can_buy_any(player, offers_for(player)):
 		upgrades.open(score_of(player) + falls[player], falls[player])
 
 
@@ -477,7 +531,7 @@ func _revive(body: CharacterBody3D) -> void:
 	_waiting.erase(body)
 	_last_hits.erase(body)
 	# Antes de reaparecer: respawn vuelve a sacar el arma que todavía tenga.
-	if scavenging:
+	if scavenging or body != player:
 		_lose_items(body)
 	if body == player:
 		_offer = false
@@ -485,7 +539,7 @@ func _revive(body: CharacterBody3D) -> void:
 		# Entero antes de cambiarle los máximos: ni despierta a medias ni muere al bajarlos.
 		body.vitality.revive()
 		progress.apply(body)
-	var place: Vector3 = $PlayerSpawn.global_position if body == player and not free_for_all else _free_spawn(body)
+	var place: Vector3 = $PlayerSpawn.global_position if body == player and not free_for_all and not ogre and not teams else _free_spawn(body)
 	body.respawn(place, _yaw_to_center(place))
 	var brain := brain_of(body)
 	if brain:
@@ -510,13 +564,19 @@ func restart() -> void:
 	score_changed.emit()
 
 
-## El punto libre más lejos de los rivales, con algo de azar para que no se repita.
-func _free_spawn(body: CharacterBody3D) -> Vector3:
+## Dónde puede aparecer.
+func _spawn_places(_body: CharacterBody3D) -> Array[Vector3]:
 	var places: Array[Vector3] = []
 	for marker: Marker3D in $BotSpawns.get_children():
 		places.append(marker.global_position)
-	if free_for_all:
+	if free_for_all or ogre or teams:
 		places.append($PlayerSpawn.global_position)
+	return places
+
+
+## El punto libre más lejos de los rivales, con algo de azar para que no se repita.
+func _free_spawn(body: CharacterBody3D) -> Vector3:
+	var places := _spawn_places(body)
 	var rivals := rivals_of(body)
 	var best := places[0]
 	var best_score := -INF
@@ -546,7 +606,7 @@ func _yaw_to_center(place: Vector3) -> float:
 func rivals_of(body: CharacterBody3D) -> Array[CharacterBody3D]:
 	var rivals: Array[CharacterBody3D] = []
 	for other in fighters:
-		if other != body and (free_for_all or (other == player) != (body == player)) and other.vitality.is_conscious():
+		if are_rivals(body, other) and other.vitality.is_conscious():
 			rivals.append(other)
 	return rivals
 
@@ -575,7 +635,9 @@ func take_turn(brain: Brain) -> bool:
 	for other: Brain in _turns:
 		if other.target == brain.target:
 			busy += 1
-	if busy >= int(Catalog.LEVELS[difficulty].attackers):
+	# Alrededor de un ogro cabe uno más.
+	var room := int(Catalog.LEVELS[difficulty].attackers) + int(ogre != null and brain.target == ogre)
+	if busy >= room:
 		return false
 	_turns[brain] = TURN_TIME
 	return true
@@ -594,7 +656,7 @@ func raise_alarm(from: Brain, place: Vector3) -> void:
 	if free_for_all:
 		return
 	for brain in brains:
-		if brain != from and brain.body.vitality.is_conscious() \
+		if brain != from and not are_rivals(brain.body, from.body) and brain.body.vitality.is_conscious() \
 				and brain.body.global_position.distance_to(from.body.global_position) < ALARM_RADIUS:
 			brain.investigate(place)
 

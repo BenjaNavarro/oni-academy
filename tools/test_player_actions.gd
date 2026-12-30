@@ -100,6 +100,8 @@ func _run() -> void:
 	var saw_slide := false
 	for frame in 120:
 		if frame == 40:
+			# Solo el impulso del bunny hop desliza.
+			p.bhop_speed_bonus = 3.0
 			p.movement_input.held.assign([&"crouch"])
 			p.movement_input.move = Vector2.ZERO
 			p.movement_input.action_pressed.emit(&"crouch")

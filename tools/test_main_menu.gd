@@ -5,6 +5,7 @@ extends SceneTree
 const MainMenu = preload("res://scripts/main_menu.gd")
 const Pause = preload("res://scripts/pause_controller.gd")
 const Rules = preload("res://scripts/arena/arena_rules.gd")
+const Look = preload("res://scripts/character/character_look.gd")
 
 var failures := 0
 var checks := 0
@@ -18,6 +19,7 @@ func _run() -> void:
 	seed(11)
 	# Sin leer ni pisar la arena que tenga configurada quien juega.
 	Rules.path = "user://arena_menu_test.cfg"
+	Look.path = "user://personajes_menu_test.cfg"
 	# En headless la ventana mide 64 × 64 y los botones quedarían fuera.
 	root.size = Vector2i(1152, 648)
 	# Si un paso falla y el resto no puede seguir, terminar igualmente.
@@ -37,8 +39,8 @@ func _run() -> void:
 	check(current_scene.get_node_or_null("Bots") == null, "Sin bots")
 	await back_to_menu()
 
-	# Flecha abajo y Enter: la arena.
-	tap(KEY_DOWN)
+	# Flecha derecha y Enter: la arena.
+	tap(KEY_RIGHT)
 	await frames(2)
 	check(current_scene.map_buttons[1].has_focus(), "Las flechas cambian de mapa")
 	tap(KEY_ENTER)
@@ -69,7 +71,7 @@ func _run() -> void:
 	check(Rules.current.bots == 4 and setup.rows[&"bots"].has_focus(), "Flecha derecha, uno más, sin cambiar de fila")
 	tap(KEY_UP)
 	await frames(1)
-	check(setup.rows[&"realistic"].has_focus(), "Arriba cambia de fila")
+	check(setup.rows[&"armor"].has_focus(), "Arriba cambia de fila")
 	await click(setup.rows[setup.PRESET])
 	check(Rules.preset() == 1 and Rules.current.bots == 4, "La combinación cambia las reglas y respeta los bots")
 	await click(setup.play_button)
@@ -90,19 +92,57 @@ func _run() -> void:
 	check(Rules.current.bots == 4, "Recuerda lo elegido")
 	await click(current_scene.setup.rows[&"place"])
 	await click(current_scene.setup.play_button)
-	check(await arrives(Rules.SCENES[Rules.Place.PATIO]), "La arena se puede volver a abrir en otro mapa")
+	check(await arrives(Rules.SCENES[Rules.Place.PAGODA]), "La arena se puede volver a abrir en otro mapa")
 	await bots_move()
 	await back_to_menu()
 
-	# La carrera de tackles, y salir en plena cámara lenta.
+	# Último en pie: las mismas filas, menos las que no le tocan, y sus propias reglas.
 	await click(current_scene.map_buttons[2])
-	check(await arrives(MainMenu.MAPS[2].scene), "Un clic abre la carrera de tackles")
+	await frames(2)
+	setup = current_scene.setup
+	check(Rules.current.mode == Rules.Mode.LAST and Rules.current.bots == 5, "Último en pie se configura aparte")
+	check(not setup.rows[&"frags"].visible and not setup.rows[&"progression"].visible, "Sin meta de derribos ni progresión")
+	for row in setup.rows.values() + [setup.play_button, setup.back_button]:
+		check(not row.visible or Rect2(Vector2.ZERO, Vector2(root.size)).encloses(row.get_global_rect()), "%s cabe en la ventana" % row.name)
+	tap(KEY_ESCAPE)
+	await frames(2)
+	check(current_scene.map_buttons[2].has_focus(), "Escape vuelve a su sitio de la lista")
+	await click(current_scene.map_buttons[2])
+	await click(setup.play_button)
+	check(await arrives(Rules.SCENES[Rules.Place.CITADEL]), "Se juega en la Ciudadela")
+	check(current_scene.survival != null and current_scene.brains.size() == 5, "Con la zona y cinco bots")
+	await bots_move()
+	await back_to_menu()
+
+	# Por equipos: cada modo con sus filas, y todo dentro de la ventana.
+	for button in current_scene.map_buttons + [current_scene.looks_button]:
+		check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(button.get_global_rect()), "%s cabe en la ventana" % button.name)
+	for entry in [[3, Rules.Mode.TEAMS], [4, Rules.Mode.FLAG]]:
+		await click(current_scene.map_buttons[entry[0]])
+		await frames(2)
+		setup = current_scene.setup
+		check(Rules.current.mode == entry[1] and setup.rows[&"size"].visible and not setup.rows[&"bots"].visible, "Se configura el equipo, no los bots")
+		check(setup.rows[&"captures"].visible == (entry[1] == Rules.Mode.FLAG), "Las capturas, solo con banderas")
+		for row in setup.rows.values() + [setup.play_button, setup.back_button]:
+			check(not row.visible or Rect2(Vector2.ZERO, Vector2(root.size)).encloses(row.get_global_rect()), "%s cabe en la ventana" % row.name)
+		tap(KEY_ESCAPE)
+		await frames(2)
+	await click(current_scene.map_buttons[4])
+	await click(current_scene.setup.play_button)
+	check(await arrives(Rules.scene()), "Se juega a capturar la bandera")
+	check(current_scene.flags != null and current_scene.teams != null, "Con sus dos equipos y sus banderas")
+	await back_to_menu()
+
+	# La carrera de tackles, y salir en plena cámara lenta.
+	await click(current_scene.map_buttons[5])
+	check(await arrives(MainMenu.MAPS[5].scene), "Un clic abre la carrera de tackles")
 	check(current_scene.is_running() and current_scene.lives == 3, "Y empieza la primera oleada")
 	current_scene.runner.knock_down(Vector3.ZERO)
 	await back_to_menu()
 	check(Engine.time_scale == 1.0, "Al volver, el juego va a su velocidad")
 	current_scene.free()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Rules.path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Look.path))
 	await process_frame
 	print("Menú. Comprobaciones: ", checks, ". Fallos: ", failures)
 	quit(1 if failures else 0)

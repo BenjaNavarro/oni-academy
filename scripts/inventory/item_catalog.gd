@@ -1,8 +1,9 @@
 extends RefCounted
 ## Definiciones de objetos del inventario. Pesos en kilogramos, valores iniciales para balancear.
-## Las armas usan el mismo id que su acción de selección en weapon_controller.gd.
+## Las armas usan el mismo id que su acción de selección en weapon_controller.gd. De las que se
+## pueden llevar en las dos manos caben dos.
 
-enum Kind { WEAPON, CONTAINER, SUPPLY }
+enum Kind { WEAPON, CONTAINER, SUPPLY, ARMOR }
 
 ## Niveles de carga según la fracción de la capacidad ocupada.
 enum Load { LIGHT, MEDIUM, HEAVY, OVERLOADED }
@@ -31,32 +32,60 @@ const OVERLOADED_NAME := "Sobrecarga"
 ## Los contenedores suman `capacity` kg. Las armas `heavy` frenan el giro (turn_weight.gd)
 ## y en el mapa de movimiento no se guardan: solo van en las manos.
 const ITEMS := {
-	&"pistol": {"name": "Pistola", "weight": 0.9, "kind": Kind.WEAPON, "stack": 1},
+	&"pistol": {"name": "Pistola", "weight": 0.9, "kind": Kind.WEAPON, "stack": 2},
 	&"rifle": {"name": "Rifle semiautomático", "weight": 3.8, "kind": Kind.WEAPON, "stack": 1},
-	&"baton": {"name": "Maza", "weight": 0.9, "balance": 0.40, "kind": Kind.WEAPON, "stack": 1},
+	&"baton": {"name": "Maza", "weight": 0.9, "balance": 0.40, "kind": Kind.WEAPON, "stack": 2},
 	&"staff": {"name": "Montante", "weight": 2.6, "balance": 0.42, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	# En la arena con bots y en el mapa de movimiento. El peso y el balance también marcan el ritmo del golpe.
-	&"knife": {"name": "Daga", "weight": 0.3, "balance": 0.10, "kind": Kind.WEAPON, "stack": 1},
-	&"katana": {"name": "Katana", "weight": 1.2, "balance": 0.36, "kind": Kind.WEAPON, "stack": 1},
+	&"knife": {"name": "Daga", "weight": 0.3, "balance": 0.10, "kind": Kind.WEAPON, "stack": 2},
+	&"katana": {"name": "Katana", "weight": 1.2, "balance": 0.36, "kind": Kind.WEAPON, "stack": 2},
+	&"quarterstaff": {"name": "Bastón", "weight": 1.5, "balance": 0.34, "kind": Kind.WEAPON, "stack": 1},
+	# El balance cerca de la mano la hace tan rápida como la katana.
+	&"longsword": {"name": "Espada de dos manos", "weight": 1.5, "balance": 0.248, "kind": Kind.WEAPON, "stack": 1},
+	&"luma": {"name": "Luma", "weight": 0.7, "balance": 0.28, "kind": Kind.WEAPON, "stack": 2},
+	&"cleaver": {"name": "Cuchilla", "weight": 0.8, "balance": 0.22, "kind": Kind.WEAPON, "stack": 2},
+	&"vibro": {"name": "Vibrokatana", "weight": 1.2, "balance": 0.36, "kind": Kind.WEAPON, "stack": 1},
 	&"hammer": {"name": "Alabarda", "weight": 2.8, "balance": 0.90, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	# En la arena de armas y en el mapa de movimiento.
 	&"shotgun": {"name": "Escopeta", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
+	&"carbine": {"name": "Carabina", "weight": 2.7, "kind": Kind.WEAPON, "stack": 1},
+	&"lever": {"name": "Carabina de palanca", "weight": 3.1, "kind": Kind.WEAPON, "stack": 1},
+	&"crossbow": {"name": "Ballesta", "weight": 3.4, "kind": Kind.WEAPON, "stack": 1},
+	&"longbow": {"name": "Arco", "weight": 1.2, "kind": Kind.WEAPON, "stack": 1},
 	&"smg": {"name": "Subfusil", "weight": 2.5, "kind": Kind.WEAPON, "stack": 1},
 	&"launcher": {"name": "Lanzagranadas", "weight": 5.0, "kind": Kind.WEAPON, "stack": 1},
-	&"rail": {"name": "Riel", "weight": 4.5, "kind": Kind.WEAPON, "stack": 1},
+	&"rail": {"name": "Riel", "weight": 6.0, "kind": Kind.WEAPON, "stack": 1},
 	# Solo en el mapa de movimiento.
 	&"redeemer": {"name": "Redentor", "weight": 10.0, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
-	&"minigun": {"name": "Minigun", "weight": 12.0, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
+	&"minigun": {"name": "Minigun", "weight": 28.0, "kind": Kind.WEAPON, "stack": 1, "heavy": true},
 	&"grenade": {"name": "Granada", "weight": 0.4, "kind": Kind.SUPPLY, "stack": 6},
 	# Van en la mano secundaria (ver off_hand.gd).
 	&"shield": {"name": "Escudo", "weight": 3.5, "kind": Kind.WEAPON, "stack": 1},
+	&"riot_shield": {"name": "Escudo antidisturbios", "weight": 2.6, "kind": Kind.WEAPON, "stack": 1},
 	&"rope": {"name": "Cuerda con gancho", "weight": 1.6, "kind": Kind.SUPPLY, "stack": 1},
 	&"backpack": {"name": "Mochila", "weight": 1.4, "kind": Kind.CONTAINER, "stack": 1, "capacity": 15.0},
-	# Suministros: por ahora solo ocupan peso.
+	# Suministros. La munición es de un tipo de arma (`ammo` en gun_catalog.gd).
 	&"bandage": {"name": "Venda", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 20},
 	&"medkit": {"name": "Botiquín", "weight": 0.6, "kind": Kind.SUPPLY, "stack": 3},
 	&"pistol_ammo": {"name": "Munición de pistola", "weight": 0.012, "kind": Kind.SUPPLY, "stack": 120},
 	&"rifle_ammo": {"name": "Munición de rifle", "weight": 0.025, "kind": Kind.SUPPLY, "stack": 90},
+	&"shells": {"name": "Cartuchos", "weight": 0.045, "kind": Kind.SUPPLY, "stack": 48},
+	&"bolts": {"name": "Virotes", "weight": 0.05, "kind": Kind.SUPPLY, "stack": 30},
+	&"arrows": {"name": "Flechas", "weight": 0.03, "kind": Kind.SUPPLY, "stack": 48},
+	&"cells": {"name": "Celdas de riel", "weight": 0.12, "kind": Kind.SUPPLY, "stack": 24},
+	&"bombs": {"name": "Granadas de lanzador", "weight": 0.23, "kind": Kind.SUPPLY, "stack": 24},
+	&"belt": {"name": "Cinta de minigun", "weight": 0.012, "kind": Kind.SUPPLY, "stack": 450},
+	&"missiles": {"name": "Misiles", "weight": 1.8, "kind": Kind.SUPPLY, "stack": 3},
+	# Armadura: no se guarda, se lleva puesta (ver scripts/player/armor/).
+	&"cap": {"name": "Casco ligero", "weight": 0.6, "kind": Kind.ARMOR, "stack": 1},
+	&"vest": {"name": "Chaleco", "weight": 3.0, "kind": Kind.ARMOR, "stack": 1},
+	&"bracers": {"name": "Brazales", "weight": 0.8, "kind": Kind.ARMOR, "stack": 1},
+	&"kneepads": {"name": "Rodilleras", "weight": 0.8, "kind": Kind.ARMOR, "stack": 1},
+	&"helm": {"name": "Yelmo", "weight": 2.2, "kind": Kind.ARMOR, "stack": 1},
+	&"plate": {"name": "Coraza", "weight": 8.0, "kind": Kind.ARMOR, "stack": 1},
+	&"pauldrons": {"name": "Hombreras", "weight": 3.0, "kind": Kind.ARMOR, "stack": 1},
+	&"greaves": {"name": "Grebas", "weight": 3.2, "kind": Kind.ARMOR, "stack": 1},
+	&"barrier": {"name": "Barrera de energía", "weight": 1.5, "kind": Kind.ARMOR, "stack": 1},
 	# Lastre para probar la carga en el mapa.
 	&"sandbag": {"name": "Saco de arena", "weight": 8.0, "kind": Kind.SUPPLY, "stack": 4},
 }

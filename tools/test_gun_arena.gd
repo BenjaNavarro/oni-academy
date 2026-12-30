@@ -7,6 +7,7 @@ const Keys = preload("res://scripts/bots/bot_input.gd")
 const Pickup = preload("res://scripts/shooter/shooter_pickup.gd")
 const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const Upgrades = preload("res://scripts/progression/progression_catalog.gd")
+const ThrowPose = preload("res://scripts/player/animation/throw_pose.gd")
 
 var failures := 0
 var checks := 0
@@ -22,6 +23,7 @@ func _run() -> void:
 	seed(int(OS.get_environment("BOT_SEED")) if OS.has_environment("BOT_SEED") else 11)
 	await _loadout()
 	await _weapons()
+	await _bot_rail()
 	await _moving()
 	await _throwing()
 	await _shield_and_head()
@@ -159,6 +161,30 @@ func _weapons() -> void:
 
 
 ## Disparar deslizándose y andar más lento al recargar.
+## Un bot carga el riel hasta el tope antes de soltarlo.
+func _bot_rail() -> void:
+	var bot := await duel(9.0)
+	bot.inventory.add(&"rail")
+	bot.equip(&"rail")
+	var gun = bot._weapons
+	await until(func() -> bool: return gun.equipped == &"rail" and not gun.switching, 2.0)
+	arena.brains[0].process_mode = Node.PROCESS_MODE_INHERIT
+	player.vitality.max_vitality = 9999.0
+	player.vitality.revive()
+	var powers := []
+	var ammo: int = gun.ammo[&"rail"]
+	var last := 0.0
+	for i in 60 * 14:
+		if gun.ammo[&"rail"] < ammo:
+			powers.append(snappedf(last, 0.01))
+		ammo = gun.ammo[&"rail"]
+		last = gun.bend
+		await physics_frame
+		if powers.size() == 2:
+			break
+	check(powers.size() == 2 and powers.min() > 0.95, "Un bot dispara el riel a plena carga: %s" % [powers])
+
+
 func _moving() -> void:
 	await duel(22.0)
 	player.rotation.y = PI / -2.0
@@ -167,6 +193,8 @@ func _moving() -> void:
 	keys.set_held(&"sprint", true)
 	await frames(60)
 	keys.set_held(&"sprint", false)
+	# El slide sale del bunny hop, no de la carrera.
+	player.bhop_speed_bonus = 4.0
 	keys.set_held(&"crouch", true)
 	await frames(6)
 	check(player.is_sliding, "Se desliza")
@@ -238,7 +266,8 @@ func _throwing() -> void:
 	check(player._off_hand.item == &"grenade" and player._weapons.equipped == &"pistol", "La rueda la pone en la otra mano sin guardar la pistola (%s)" % player._off_hand.item)
 	check(player._off_hand_pose.model.visible, "La granada se ve en la mano")
 	player.movement_input.tap(&"function")
-	await frames(10)
+	# El brazo la suelta al final del gesto.
+	await frames(ceili(ThrowPose.RELEASE * 60.0) + 4)
 	check(player.inventory.count(&"grenade") == 1 and player._weapons.equipped == &"pistol", "F lanza una")
 	await frames(150)
 	check(bot.vitality.available() < health - 10.0, "La granada daña (%.0f)" % (health - bot.vitality.available()))

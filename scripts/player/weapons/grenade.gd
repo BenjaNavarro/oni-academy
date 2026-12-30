@@ -13,6 +13,16 @@ const DEFLECT_SPEED := 6.0
 var _fuse := FUSE
 
 
+## La de quien tiene esos atributos: con práctica llega más lejos y abarca más.
+static func trained(stats: RefCounted) -> Dictionary:
+	var data := DATA.duplicate()
+	var reach: float = stats.grenade_reach_multiplier()
+	data.radius *= stats.grenade_radius_multiplier()
+	data.reach = REACH * reach
+	data.pace = PACE * reach
+	return data
+
+
 ## Sale de `from` para caer sobre `target`.
 func toss(shooter: CharacterBody3D, from: Vector3, target: Vector3, mask: int, landed: Callable, data := DATA) -> void:
 	_shooter = shooter

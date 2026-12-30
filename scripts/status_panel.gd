@@ -65,8 +65,10 @@ func _draw_jump_charge(font: Font) -> void:
 	draw_rect(Rect2(origin - Vector2(6, 23), Vector2(212, 36)), Color(INK, 0.82))
 	var label := "Salto natural"
 	if extra > 0.0:
-		label = "Supersalto  ·  %d %%" % roundi(extra * 100.0)
+		label = "%s  ·  %d %%" % ["Salto alto" if player.is_ogre else "Supersalto", roundi(extra * 100.0)]
+	# El del ogro es estamina; el poder, concentración.
+	var tint: Color = STAMINA if player.is_ogre else CONCENTRATION
 	draw_string(font, origin - Vector2(0, 6), label, HORIZONTAL_ALIGNMENT_CENTER, 200, 14, Color.WHITE)
 	draw_rect(Rect2(origin, Vector2(98 * natural, 7)), STAMINA)
-	draw_rect(Rect2(origin + Vector2(102, 0), Vector2(98, 7)), Color(CONCENTRATION, 0.25))
-	draw_rect(Rect2(origin + Vector2(102, 0), Vector2(98 * extra, 7)), CONCENTRATION)
+	draw_rect(Rect2(origin + Vector2(102, 0), Vector2(98, 7)), Color(tint, 0.25))
+	draw_rect(Rect2(origin + Vector2(102, 0), Vector2(98 * extra, 7)), tint)

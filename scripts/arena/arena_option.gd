@@ -12,6 +12,7 @@ const ARROW := 34.0
 signal stepped(dir: int)
 
 var _value: Label
+var _fraction := -1.0
 ## Lo último que se pulsó sobre la fila: dónde hizo clic el ratón (px; negativo, fue el
 ## teclado) y si fue con el botón derecho.
 var _clicked_at := -1.0
@@ -31,8 +32,19 @@ func setup(title: String) -> void:
 	_value = _label("", 18, VALUE_AT + ARROW, SIZE.x - ARROW, HORIZONTAL_ALIGNMENT_CENTER, Color.WHITE)
 
 
-func show_value(text: String) -> void:
+## `fraction`: dónde queda entre su mínimo y su máximo, si es una barra (0..1).
+func show_value(text: String, fraction := -1.0) -> void:
 	_value.text = text
+	_fraction = fraction
+	queue_redraw()
+
+
+func _draw() -> void:
+	if _fraction < 0.0:
+		return
+	var bar := Rect2(VALUE_AT + ARROW + 8.0, SIZE.y - 7.0, SIZE.x - VALUE_AT - ARROW * 2.0 - 16.0, 3.0)
+	draw_rect(bar, Color(1, 1, 1, 0.15))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * _fraction, bar.size.y)), MenuOption.ACCENT)
 
 
 func _pressed() -> void:

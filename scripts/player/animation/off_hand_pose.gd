@@ -9,6 +9,7 @@ const ArmIK = preload("res://scripts/player/animation/arm_ik.gd")
 const WeaponModel = preload("res://scripts/player/weapons/weapon_model.gd")
 const ItemModels = preload("res://scripts/inventory/item_models.gd")
 const OffHand = preload("res://scripts/player/off_hand.gd")
+const ThrowPose = preload("res://scripts/player/animation/throw_pose.gd")
 const Strike = preload("res://scripts/player/melee/melee_strike.gd")
 const Catalog = preload("res://scripts/player/melee/melee_catalog.gd")
 const ForceShield = preload("res://scripts/player/abilities/force_shield.gd")
@@ -41,6 +42,8 @@ var reach_point := Vector3.ZERO
 ## ocupa las dos manos, flota solo delante del cuerpo.
 var projecting := false
 var arm_spare := true
+## Cargando el Súper dash (0..1): el puño se recoge atrás, junto a la cadera. Negativo, no carga.
+var coil := -1.0
 var force := ForceShield.new()
 ## Muñeca y ejes del escudo de energía; vacío si no lo sostiene el brazo.
 var _forced := {}
@@ -101,8 +104,13 @@ func _shoulder() -> Vector3:
 	return _body.to_local(_rig.to_global(_rig.get_bone_global_pose(_shoulders[_index()]).origin))
 
 
+## Lanzando una granada. Con un arma o un escudo en esa mano no hay gesto.
+func _tossing() -> bool:
+	return hand.toss >= 0.0 and lying == &"" and (hand.item == &"grenade" or hand.hand_free)
+
+
 func _holds_blade() -> bool:
-	return hand.item in OffHand.BLADES
+	return OffHand.is_blade(hand.item)
 
 
 ## La daga va invertida, con la hoja por el lado del meñique.
@@ -136,8 +144,8 @@ func _rebuild() -> void:
 	for child in model.get_children():
 		child.queue_free()
 	muzzle = Vector3.ZERO
-	if hand.item == &"shield":
-		model.add_child(ItemModels.shield())
+	if OffHand.is_shield(hand.item):
+		model.add_child(ItemModels.build(hand.item))
 	elif _holds_blade():
 		var blade := WeaponModel.new()
 		blade.build(hand.item)
@@ -165,7 +173,13 @@ func _target(delta: float) -> Dictionary:
 	var s := float(side)
 	var shoulder := _shoulder()
 	var forward := Vector3.FORWARD
-	if hand.item == &"shield":
+	if _tossing():
+		# La palma mira al frente al cargar y hacia abajo al terminar.
+		var u := hand.toss
+		var fingers := ThrowPose.pointing(minf(u, 2.0), side).slerp(Vector3(0, -0.4, -0.92).normalized(), clampf(u - 2.0, 0.0, 1.0))
+		var palm := Vector3(-s * 0.25, 0.25, -1.0).slerp(Vector3(-s * 0.3, -1.0, 0.0), clampf(u - 1.0, 0.0, 1.0))
+		return {"wrist": shoulder + ThrowPose.wrist(u, side), "frame": Basis(), "fingers": fingers, "palm": palm.slide(fingers).normalized()}
+	if OffHand.is_shield(hand.item):
 		return _shield_target(shoulder, delta)
 	if not _forced.is_empty():
 		return _forced
@@ -195,6 +209,12 @@ func _target(delta: float) -> Dictionary:
 		var thrust := sin(PI * minf(c * 1.3, 1.0))
 		var wrist := shoulder + Vector3(s * 0.02, -0.06, 0.0) + forward * (0.22 + 0.34 * thrust)
 		return {"wrist": wrist, "frame": Basis(), "fingers": Vector3.UP, "palm": Vector3.FORWARD}
+	if coil >= 0.0:
+		# Cuanto más cargado, más atrás y más tiembla.
+		var strain := sin(Time.get_ticks_msec() * 0.045) * 0.007 * coil
+		var pulled := Vector3(s * 0.13, -0.36, 0.02).lerp(Vector3(s * 0.17, -0.30, 0.24), smoothstep(0.0, 1.0, coil))
+		return {"wrist": shoulder + pulled + Vector3(0, strain, 0), "frame": Basis(),
+			"fingers": Vector3(-s * 0.1, -0.25, -1.0).normalized(), "palm": Vector3(-s, 0, 0)}
 	if hand.channeling:
 		# La palma sobre el pecho, con el vaivén de la respiración.
 		var breath := 0.012 * sin(Time.get_ticks_msec() * 0.006)
@@ -273,7 +293,7 @@ func _strapped(hand_xf: Transform3D) -> Transform3D:
 
 func _place_model(i: int) -> void:
 	var hand_xf := (_rig.global_transform * _rig.get_bone_global_pose(_hands[i])).orthonormalized()
-	if hand.item != &"shield":
+	if not OffHand.is_shield(hand.item):
 		var turned := _holds_blade() and _held != Transform3D.IDENTITY
 		model.global_transform = hand_xf * (_held if turned else _grip_in_hand())
 		return
@@ -300,7 +320,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	# La cuerda cuelga del puño: el brazo sigue con su balanceo al andar.
 	var hanging := hand.item == OffHand.ROPE
 	_update_force(delta)
-	var posing := not _forced.is_empty() or (OffHand.occupies(hand.item) and not hanging) or hand.cast_left > 0.0 or hand.channeling or reaching
+	var posing := not _forced.is_empty() or (OffHand.occupies(hand.item) and not hanging) or hand.cast_left > 0.0 or hand.channeling or reaching or coil >= 0.0 or _tossing()
 	# Cabeza abajo solo la segunda arma tiene pose propia; lo demás va con el brazo animado.
 	var tumbling: bool = melee.flipping and not _holds_blade()
 	weight = move_toward(weight, 1.0 if posing and allowed and not tumbling else 0.0, delta / BLEND_TIME)
@@ -311,8 +331,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		_grip_memory.fresh = true
 	if weight > 0.0:
 		var target := _target(delta)
-		var shielding := hand.item == &"shield" or not _forced.is_empty()
-		_posed_facing = target.frame if hand.item == &"shield" else Basis()
+		var shielding := OffHand.is_shield(hand.item) or not _forced.is_empty()
+		_posed_facing = target.frame if OffHand.is_shield(hand.item) else Basis()
 		var to_rig := _rig.global_transform.affine_inverse() * _body.global_transform
 		var local: Vector3 = target.wrist
 		if lying != &"":
@@ -325,6 +345,8 @@ func _process_modification_with_delta(delta: float) -> void:
 			pole = pole.lerp(to_rig.basis * weapon_pose.carry_elbow(side), weapon_pose._carried())
 			pole = pole.lerp(frame.y, smoothstep(0.0, 1.0, weapon_pose.off_block))
 			pole = pole.lerp(to_rig.basis * Vector3(1.0 * side, 0.15, 0.10), smoothstep(0.0, 1.0, weapon_pose.off_lift))
+		if _tossing():
+			pole = to_rig.basis * ThrowPose.elbow(hand.toss, side)
 		if lying != &"":
 			pole = WeaponPose.lying_pole(_rig, _body, _hands[i], wrist)
 		var grip: Transform3D = target.get("grip", Transform3D.IDENTITY)
@@ -332,7 +354,8 @@ func _process_modification_with_delta(delta: float) -> void:
 		_curl(i)
 	elif hanging and allowed and show_item:
 		_curl(i)
-	model.visible = show_item and OffHand.occupies(hand.item)
+	# La siguiente granada no aparece hasta acabar el gesto.
+	model.visible = show_item and OffHand.occupies(hand.item) and not (hand.toss >= 2.0 and hand.item == &"grenade")
 	if model.visible:
 		_place_model(i)
 
@@ -340,7 +363,7 @@ func _process_modification_with_delta(delta: float) -> void:
 ## Coloca el escudo de energía y, con la mano libre, le da al brazo su sitio detrás.
 func _update_force(delta: float) -> void:
 	_forced = {}
-	if hand.item == &"shield":
+	if OffHand.is_shield(hand.item):
 		force.visible = false
 		return
 	if not projecting or not allowed or melee.flipping:
@@ -382,7 +405,7 @@ func _solve_weighted(i: int, wrist: Vector3, pole: Vector3, frame: Basis, finger
 
 ## Cierra los dedos alrededor del objeto (abiertos al empujar).
 func _curl(i: int) -> void:
-	if not OffHand.occupies(hand.item):
+	if not OffHand.occupies(hand.item) and coil < 0.0:
 		return
 	var prefix := "mixamorig_Left" if i == 0 else "mixamorig_Right"
 	for finger in ["Index", "Middle", "Ring", "Pinky"]:
@@ -391,7 +414,7 @@ func _curl(i: int) -> void:
 			if bone < 0:
 				continue
 			var curl: float = [0.18, 1.0, 0.8][joint - 1] * (1.0 if hand.item == &"pistol" or _holds_blade() else 0.6)
-			if hand.item in [&"shield", OffHand.ROPE]:
+			if OffHand.is_shield(hand.item) or hand.item == OffHand.ROPE:
 				curl = [1.0, 1.35, 0.9][joint - 1]
 			var rest := _rig.get_bone_rest(bone).basis.get_rotation_quaternion()
 			_rig.set_bone_pose_rotation(bone, rest * Quaternion(Vector3.RIGHT, curl))

@@ -44,7 +44,7 @@ const WAVES := [
 	{"title": "Primer contacto", "tip": "Espacio + A o D esquiva a los lados", "tacklers": [G, G], "obstacles": []},
 	{"title": "Vallas", "tip": "Mantén Espacio un instante y suelta para saltarlas", "tacklers": [G, H, G], "obstacles": [Obstacle.HURDLE]},
 	{"title": "El hueco", "tip": "Corre agachado (Shift + C) para aguantar un tackle de frente", "tacklers": [G, H, H], "obstacles": [Obstacle.GATE]},
-	{"title": "Por debajo", "tip": "Suelta Shift y pulsa C para deslizarte, también bajo un tackle", "tacklers": [H, G, H, G], "obstacles": [Obstacle.BEAM, Obstacle.HURDLE]},
+	{"title": "Por debajo", "tip": "Tras un bunny hop, C te desliza por debajo, también de un tackle", "tacklers": [H, G, H, G], "obstacles": [Obstacle.BEAM, Obstacle.HURDLE]},
 	{"title": "Suelta al toro", "tip": "El toro corre más que tú, pero gira mal", "tacklers": [B, G, H, B], "obstacles": [Obstacle.GATE]},
 	{"title": "Barrida", "tip": "Salta la barra o pasa cuando se aleje", "tacklers": [H, G, B, H], "obstacles": [Obstacle.SWEEPER]},
 	{"title": "Péndulos", "tip": "Ya se lanzan de dos en dos, y esperan si te deslizas pronto", "tacklers": [G, H, B, H, G], "obstacles": [Obstacle.HURDLE, Obstacle.PENDULUMS]},

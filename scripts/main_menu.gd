@@ -5,10 +5,12 @@ extends Control
 const MenuOption = preload("res://scripts/menu_option.gd")
 const ArenaRules = preload("res://scripts/arena/arena_rules.gd")
 const ArenaSetup = preload("res://scripts/arena/arena_setup.gd")
+const Look = preload("res://scripts/character/character_look.gd")
+const LookMenu = preload("res://scripts/character/look_menu.gd")
 const INK := Color("102136")
 const ACCENT := Color("7ff3de")
-## Para añadir un mapa al menú basta con otra entrada. La arena no tiene `scene`: abre su
-## configuración, que decide el mapa.
+## Para añadir un mapa al menú basta con otra entrada. Las que no tienen `scene` son modos de
+## la arena (`mode`): abren su configuración, que decide el mapa.
 const MAPS := [
 	{
 		"name": "Mapa de movimiento",
@@ -18,6 +20,22 @@ const MAPS := [
 	{
 		"name": "Arena",
 		"detail": "Contra bots y con tus reglas: armas, poderes, peso…",
+		"mode": ArenaRules.Mode.FRAGS,
+	},
+	{
+		"name": "Último en pie",
+		"detail": "Una sola vida, un mapa enorme y una zona que se cierra.",
+		"mode": ArenaRules.Mode.LAST,
+	},
+	{
+		"name": "Arena en equipos",
+		"detail": "Tu escuadra contra la suya, cada una con su capitán.",
+		"mode": ArenaRules.Mode.TEAMS,
+	},
+	{
+		"name": "Capturar la bandera",
+		"detail": "Roba la suya y llévala a tu base, con la tuya en su sitio.",
+		"mode": ArenaRules.Mode.FLAG,
 	},
 	{
 		"name": "Carrera de tackles",
@@ -26,9 +44,6 @@ const MAPS := [
 	},
 ]
 
-## Sitio de la arena en MAPS.
-const ARENA := 1
-
 ## Un botón por mapa, en el orden de MAPS.
 var map_buttons: Array[Button] = []
 var _quit_button: Button
@@ -36,13 +51,19 @@ var _title: Label
 var _status: Label
 ## Configuración de la arena; ocupa el sitio de la lista de mapas.
 var setup: ArenaSetup
+## Los personajes, tú y los bots; también ocupa el sitio de la lista.
+var looks: LookMenu
+var looks_button: Button
 var _list: VBoxContainer
+## Botón desde el que se abrió la configuración.
+var _opener: Button
 
 
 func _ready() -> void:
 	# Los mapas capturan el ratón.
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	ArenaRules.load_saved()
+	Look.load_saved()
 	_build()
 	map_buttons[0].grab_focus()
 
@@ -73,15 +94,27 @@ func _build() -> void:
 	_list.add_theme_constant_override(&"separation", 12)
 	column.add_child(_list)
 	_list.add_child(_gap(10))
+	# De dos en dos: en una sola columna no caben.
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override(&"h_separation", 12)
+	grid.add_theme_constant_override(&"v_separation", 12)
+	_list.add_child(grid)
 	for map in MAPS:
 		var button := MenuOption.create(map.name, map.detail)
-		button.pressed.connect(open_map.bind(map.scene, map.name) if map.has("scene") else show_setup.bind(true))
-		_list.add_child(button)
+		button.pressed.connect(open_map.bind(map.scene, map.name) if map.has("scene") else _configure.bind(map, button))
+		grid.add_child(button)
 		map_buttons.append(button)
 	_list.add_child(_gap(10))
+	var last := HBoxContainer.new()
+	last.add_theme_constant_override(&"separation", 12)
+	_list.add_child(last)
+	looks_button = MenuOption.create("Personajes")
+	looks_button.pressed.connect(show_looks.bind(true))
 	_quit_button = MenuOption.create("Salir")
 	_quit_button.pressed.connect(func() -> void: get_tree().quit())
-	_list.add_child(_quit_button)
+	for button: Button in [looks_button, _quit_button]:
+		last.add_child(button)
 	setup = ArenaSetup.new()
 	setup.visible = false
 	setup.back.connect(show_setup.bind(false))
@@ -91,19 +124,48 @@ func _build() -> void:
 	column.add_child(setup)
 
 
+## Abre los personajes o vuelve a la lista de mapas, guardándolos. El muñeco solo existe
+## mientras se ve.
+func show_looks(shown: bool) -> void:
+	_list.visible = not shown
+	_title.visible = not shown
+	_status.visible = not shown
+	if shown:
+		looks = LookMenu.new()
+		looks.back.connect(show_looks.bind(false))
+		_list.get_parent().add_child(looks)
+		looks.open()
+	else:
+		Look.save()
+		looks.queue_free()
+		looks = null
+		looks_button.grab_focus()
+
+
+func _configure(map: Dictionary, button: Button) -> void:
+	_opener = button
+	ArenaRules.use_mode(map.mode)
+	show_setup(true)
+	_status.text = "Configura: %s" % map.name
+
+
 ## Cambia entre la lista de mapas y la configuración de la arena.
 func show_setup(shown: bool) -> void:
 	setup.visible = shown
 	_list.visible = not shown
 	_title.visible = not shown
-	_status.text = "Configura la arena" if shown else "Elige un mapa"
 	if shown:
 		setup.open()
 	else:
-		map_buttons[ARENA].grab_focus()
+		_status.text = "Elige un mapa"
+		_opener.grab_focus()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if looks and event.is_action_pressed(&"freeze"):
+		get_viewport().set_input_as_handled()
+		show_looks(false)
+		return
 	if setup.visible and not setup.play_button.disabled and event.is_action_pressed(&"freeze"):
 		get_viewport().set_input_as_handled()
 		show_setup(false)
@@ -136,5 +198,5 @@ func open_map(scene: String, map_name: String) -> void:
 
 
 func _lock(locked: bool) -> void:
-	for button: Button in map_buttons + [_quit_button, setup.play_button, setup.back_button] + setup.rows.values():
+	for button: Button in map_buttons + [_quit_button, looks_button, setup.play_button, setup.back_button] + setup.rows.values():
 		button.disabled = locked

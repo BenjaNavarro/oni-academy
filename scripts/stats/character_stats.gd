@@ -124,6 +124,66 @@ func fall_damage_factor() -> float:
 	return 1.0 - Catalog.FALL_DAMAGE_REDUCTION * efficiency(&"acrobacias")
 
 
+# --- COMBATE ---
+
+## Postura que quitan los golpes propios.
+func posture_damage_multiplier() -> float:
+	return 1.0 + Catalog.POSTURE_DAMAGE_BONUS * efficiency(&"cuerpo_a_cuerpo")
+
+
+## Factor sobre la postura que cuesta parar un golpe con la guardia.
+func guard_loss_factor() -> float:
+	return 1.0 - Catalog.GUARD_LOSS_REDUCTION * efficiency(&"cuerpo_a_cuerpo")
+
+
+func parry_window_multiplier() -> float:
+	return 1.0 + Catalog.PARRY_WINDOW_BONUS * efficiency(&"cuerpo_a_cuerpo")
+
+
+func gun_spread_factor() -> float:
+	return 1.0 - Catalog.GUN_SPREAD_REDUCTION * efficiency(&"armas_de_fuego")
+
+
+func reload_factor() -> float:
+	return 1.0 - Catalog.RELOAD_REDUCTION * efficiency(&"armas_de_fuego")
+
+
+## Lo deprisa que se lleva el arma al ojo.
+func aim_speed_multiplier() -> float:
+	return 1.0 + Catalog.AIM_SPEED_BONUS * efficiency(&"armas_de_fuego")
+
+
+func grenade_reach_multiplier() -> float:
+	return 1.0 + Catalog.GRENADE_REACH_BONUS * efficiency(&"armas_de_fuego")
+
+
+## A qué parte de la distancia normal se le oye.
+func noise_factor() -> float:
+	return 1.0 - Catalog.NOISE_REDUCTION * efficiency(&"sigilo")
+
+
+## Con qué rapidez, respecto de lo normal, lo reconoce quien lo ve.
+func notice_factor() -> float:
+	return 1.0 - Catalog.NOTICE_REDUCTION * efficiency(&"sigilo")
+
+
+func grenade_radius_multiplier() -> float:
+	return 1.0 + Catalog.GRENADE_RADIUS_BONUS * efficiency(&"armas_de_fuego")
+
+
+## Factor sobre los puntos que pierde la armadura por lo que detiene.
+func armor_wear_factor() -> float:
+	return 1.0 - Catalog.ARMOR_WEAR_REDUCTION * efficiency(&"armaduras")
+
+
+func armor_load_factor() -> float:
+	return 1.0 - Catalog.ARMOR_LOAD_REDUCTION * efficiency(&"armaduras")
+
+
+func armor_melee_multiplier() -> float:
+	return 1.0 + Catalog.ARMOR_MELEE_BONUS * efficiency(&"armaduras")
+
+
 ## Fija el nivel de un atributo, sin experiencia de por medio (mejoras de las arenas).
 func set_level(id: StringName, value: float) -> void:
 	if not _attributes.has(id) or is_equal_approx(_attributes[id].level, maxf(value, 0.0)):

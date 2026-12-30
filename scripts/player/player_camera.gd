@@ -13,6 +13,8 @@ var _body_rid: RID
 var _base_fov := 65.0
 var _fov_tween: Tween
 var _return_tween: Tween
+## Cuánto más se abre el hombro (m).
+var spread := 0.0
 
 func setup(host: Node3D, mount: Node3D, arm: SpringArm3D, camera: Camera3D, body_rid: RID) -> void:
 	_host = host
@@ -34,6 +36,7 @@ func set_shoulder_side(side: int) -> void:
 # libre lateralmente cuando el hombro derecho pasa al lado de una pared.
 func update_shoulder(delta: float, wall_side: int) -> void:
 	var target := -absf(_shoulder) * wall_side if wall_side != 0 and not orbit_active else _shoulder
+	target += signf(target) * spread
 	var x := move_toward(_arm.position.x, target, 5.5 * delta)
 	if not is_zero_approx(x):
 		var clearance := _arm.margin + 0.04
@@ -58,6 +61,16 @@ func take_orbit_yaw() -> float:
 	var yaw := _mount.rotation.y
 	_mount.rotation.y = 0.0
 	return yaw
+
+## El cuerpo ha girado de golpe `yaw` radianes hacia atrás: la vista se queda donde
+## estaba y lo sigue suavemente.
+func absorb_yaw(yaw: float) -> void:
+	if _return_tween and _return_tween.is_valid():
+		_return_tween.kill()
+	_mount.rotation.y = wrapf(_mount.rotation.y + yaw, -PI, PI)
+	if not orbit_active:
+		_return_tween = _host.create_tween().set_trans(Tween.TRANS_SINE)
+		_return_tween.tween_property(_mount, "rotation:y", 0.0, 0.25)
 
 func handle_input(event: InputEvent, uses_device: bool, sensitivity: float, can_rotate: bool) -> float:
 	if not uses_device:

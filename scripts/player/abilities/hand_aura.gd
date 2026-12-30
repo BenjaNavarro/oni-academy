@@ -128,6 +128,10 @@ func _redraw() -> void:
 			# Un hexágono que gira despacio con otro más pequeño dentro.
 			for size: float in [0.13, 0.075]:
 				_ribbon(_hexagon(size), 0.006, Color(color, 0.85 * _power))
+		Catalog.SUPER_DASH:
+			# Rachas que pasan de largo, más juntas cuanto más cargado.
+			for i in 5:
+				_ribbon(_gust(i, 1.0 + _body.abilities.dash.charge), 0.007, Color(color, 0.85 * _power))
 		Catalog.TELEKINESIS:
 			for tilt: float in [0.55, -0.85]:
 				_ribbon(_ring(tilt), 0.0055, Color(color, 0.85 * _power))
@@ -172,6 +176,17 @@ func _spiral(phase: float) -> PackedVector3Array:
 		var t := i / 11.0
 		var angle := phase + t * 3.6 - _time * 2.6
 		points.append(Vector3(cos(angle), 0.45 * sin(angle * 0.5 + phase), sin(angle)) * lerpf(0.03, 0.125, t))
+	return points
+
+
+func _gust(i: int, pace: float) -> PackedVector3Array:
+	var at := fposmod(_time * 2.2 * pace + i * 0.37, 1.0)
+	var around := i * 2.5
+	var forward: Vector3 = -_body.global_basis.z.normalized()
+	var aside := forward.cross(Vector3.UP).normalized() * cos(around) * 0.07 + Vector3.UP * sin(around) * 0.07
+	var points := PackedVector3Array()
+	for step in 4:
+		points.append(aside + forward * (0.20 - 0.36 * at - 0.05 * step))
 	return points
 
 

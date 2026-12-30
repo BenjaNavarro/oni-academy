@@ -8,7 +8,8 @@ extends RefCounted
 const Items = preload("res://scripts/inventory/item_catalog.gd")
 const CharacterStats = preload("res://scripts/stats/character_stats.gd")
 
-enum Kind { PUNCH, KICK, BATON, STAFF, BASH, SHOVE }
+## MAUL son los golpes del ogro: zarpazo a un lado, y mazazo al suelo con los dos puños.
+enum Kind { PUNCH, KICK, BATON, STAFF, BASH, SHOVE, MAUL }
 ## Sentido en que viaja el golpe, visto desde el personaje (izquierda = su izquierda).
 enum Cut { STRAIGHT, UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT, THRUST }
 
@@ -68,6 +69,15 @@ const _BASE := {
 		"reach": 0.92, "radius": 0.26, "height": 1.22,
 		"lunge_speed": 0.0, "lunge_time": 0.0,
 	},
+	# Zarpazo del ogro: se ve venir, barre a todos los que alcanza y pasa por encima de quien
+	# se agacha.
+	Kind.MAUL: {
+		"windup": 0.62, "active": 0.24, "recover": 0.62,
+		"stamina": 12.0, "trauma": 26.0, "posture": 42.0, "topple": 24.0,
+		"knockback": 5.4, "hitstun": 0.46,
+		"reach": 1.24, "radius": 0.22, "height": 1.26,
+		"lunge_speed": 0.0, "lunge_time": 0.0, "cleave": true, "rush": 0.0,
+	},
 }
 
 ## Armas cuerpo a cuerpo. Cada una golpea con los gestos de su tipo (BATON: una mano;
@@ -77,7 +87,8 @@ const _BASE := {
 ## entra entero; hasta `root` (el palo, o la hoja junto a la guarda) solo hace la parte
 ## `weak`, y entre los dos sube poco a poco.
 ## Los ids son también los de su tecla: baton es la maza, staff el montante y hammer la
-## alabarda.
+## alabarda; quarterstaff es el bastón, longsword la espada de dos manos, cleaver la cuchilla y
+## vibro la vibrokatana. `pierce`: parte de lo que pararía la armadura que el filo se salta.
 const WEAPONS := {
 	# La cabeza rompe guardias; el mango apenas molesta.
 	&"baton": {"kind": Kind.BATON, "root": 0.46, "sweet": 0.52, "weak": 0.4},
@@ -89,6 +100,21 @@ const WEAPONS := {
 	# La que más hiere de una mano; rompe poco la guardia.
 	&"katana": {"kind": Kind.BATON, "stamina": 9.0, "trauma": 17.0, "posture": 20.0, "topple": 5.0,
 		"knockback": 1.6, "hitstun": 0.26, "reach": 0.98, "root": 0.15, "sweet": 0.60, "weak": 0.5},
+	# Más barata y ligera que la maza: hiere poco, aturde y desequilibra. Pega con casi todo el palo.
+	&"luma": {"kind": Kind.BATON, "stamina": 5.5, "trauma": 9.0, "posture": 24.0, "topple": 13.0,
+		"knockback": 1.8, "hitstun": 0.34, "reach": 0.66, "root": 0.16, "sweet": 0.30, "weak": 0.5},
+	# Hoja ancha y pesada en la punta: abre heridas hondas, pero de muy cerca.
+	&"cleaver": {"kind": Kind.BATON, "stamina": 7.0, "trauma": 16.0, "posture": 15.0, "topple": 5.0,
+		"knockback": 1.2, "hitstun": 0.24, "reach": 0.50, "root": 0.08, "sweet": 0.16, "weak": 0.4},
+	# El filo vibra: corta la armadura y cansa más a quien se cubre.
+	&"vibro": {"kind": Kind.BATON, "stamina": 10.0, "trauma": 18.0, "posture": 27.0, "topple": 5.0,
+		"knockback": 1.6, "hitstun": 0.26, "reach": 0.98, "root": 0.15, "sweet": 0.50, "weak": 0.5, "pierce": 0.7},
+	# Tan rápida como la katana, pero siempre a dos manos: más larga y con más peso detrás.
+	&"longsword": {"kind": Kind.STAFF, "stamina": 10.5, "trauma": 19.0, "posture": 27.0, "topple": 8.0,
+		"knockback": 2.4, "hitstun": 0.29, "reach": 1.14, "root": 0.30, "sweet": 0.70, "weak": 0.5},
+	# Ligero y largo: poco daño y mucho equilibrio. Pega con casi todo el palo.
+	&"quarterstaff": {"kind": Kind.STAFF, "stamina": 9.0, "trauma": 13.0, "posture": 29.0, "topple": 21.0,
+		"knockback": 3.4, "hitstun": 0.32, "reach": 1.34, "root": 0.30, "sweet": 0.55, "weak": 0.6},
 	# Lenta y agotadora, y la que más lejos llega: rompe guardias y tira al suelo. Todo el
 	# peso va en la punta; de cerca solo se pega con el palo.
 	&"hammer": {"kind": Kind.STAFF, "stamina": 18.0, "trauma": 30.0, "posture": 52.0, "topple": 30.0,
@@ -115,6 +141,14 @@ const _PUNCH_CUTS := {
 	Cut.DOWN_LEFT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "stamina": 1.15}, "height": 1.1},
 	Cut.DOWN_RIGHT: {"mul": {"windup": 1.15, "recover": 1.1, "trauma": 1.3, "posture": 1.3, "reach": 0.95, "stamina": 1.15}, "height": 1.1},
 	Cut.THRUST: {"mul": {"windup": 1.25, "recover": 1.7, "trauma": 1.5, "posture": 1.25, "reach": 1.12, "stamina": 1.7}, "lunge_speed": 6.5, "lunge_time": 0.2},
+}
+
+## El mazazo: más lento, casi rompe la guardia él solo y sacude el suelo alrededor.
+const _MAUL_CUTS := {
+	Cut.DOWN: {"mul": {"windup": 1.45, "active": 0.8, "recover": 1.35, "trauma": 1.5, "posture": 1.5, "topple": 1.5, "stamina": 1.6},
+		"trample": 0.6, "radius": 0.30, "quake": true},
+	Cut.LEFT: {"trample": 0.35},
+	Cut.RIGHT: {"trample": 0.35},
 }
 
 const _KICK_CUTS := {
@@ -157,6 +191,22 @@ const RUSH_FULL := 11.0
 const RUSH_BONUS := 0.5
 
 
+## Golpe lanzado: sale en plena esquiva, Súper dash o bunny hop y se lleva el impulso. Arma
+## antes, pega y desequilibra más (y cuanto más rápido se va, más; ver `rush`) y pasa parte
+## de la guardia. A cambio hay que frenar después, y si falla se queda vendido.
+const _CHARGE := {
+	"mul": {"windup": 0.75, "recover": 1.35, "trauma": 1.15, "posture": 1.2, "topple": 1.7, "knockback": 1.35, "stamina": 1.3},
+	"rush": 0.9,
+}
+const CHARGE_TRAMPLE := 0.35
+
+
+static func to_charge(tech: Dictionary) -> void:
+	_apply(tech, _CHARGE)
+	tech["trample"] = maxf(float(tech.trample), CHARGE_TRAMPLE)
+	tech["charge"] = true
+
+
 ## Golpes con vuelta entera. El cuerpo gira hacia donde viaja el golpe: tardan más en
 ## recorrer el arco y pegan más. El montante y la alabarda los dan al encadenar un segundo
 ## lateral pulsando solo A o D; las patadas, al encadenar una segunda.
@@ -179,6 +229,14 @@ const LEAPS := {
 		"mul": {"trauma": 1.7, "posture": 1.8, "topple": 3.4, "knockback": 1.3, "stamina": 1.5},
 		"plunge": true, "trample": 0.6, "windup": 0.26, "active": 0.15, "recover": 1.05, "rush": 1.0,
 	},
+	&"quarterstaff": {
+		"mul": {"trauma": 1.6, "posture": 1.7, "topple": 2.4, "knockback": 1.3, "stamina": 1.5},
+		"plunge": true, "trample": 0.5, "windup": 0.22, "active": 0.14, "recover": 0.8, "rush": 1.0,
+	},
+	&"longsword": {
+		"mul": {"trauma": 1.6, "posture": 1.7, "topple": 2.8, "knockback": 1.3, "stamina": 1.5},
+		"plunge": true, "trample": 0.5, "windup": 0.24, "active": 0.14, "recover": 0.85, "rush": 1.0,
+	},
 	&"hammer": {
 		"mul": {"trauma": 1.35, "posture": 1.4, "topple": 1.8, "knockback": 1.15, "stamina": 1.35},
 		"plunge": true, "trample": 0.7, "windup": 0.32, "active": 0.17, "recover": 1.25, "rush": 1.0,
@@ -186,6 +244,18 @@ const LEAPS := {
 	&"baton": {
 		"mul": {"trauma": 1.8, "posture": 2.0, "topple": 3.4, "knockback": 1.4, "stamina": 1.6},
 		"plunge": true, "trample": 0.5, "windup": 0.22, "active": 0.14, "recover": 0.85, "rush": 1.0,
+	},
+	&"luma": {
+		"mul": {"trauma": 1.8, "posture": 1.9, "topple": 2.6, "knockback": 1.4, "stamina": 1.6},
+		"plunge": true, "trample": 0.4, "windup": 0.20, "active": 0.14, "recover": 0.7, "rush": 1.0,
+	},
+	&"cleaver": {
+		"mul": {"trauma": 1.3, "posture": 1.3, "topple": 1.6, "knockback": 0.7, "stamina": 1.5},
+		"flip": true, "weak": 1.0, "windup": 0.22, "active": 0.74, "recover": 0.26,
+	},
+	&"vibro": {
+		"mul": {"trauma": 1.2, "posture": 1.2, "topple": 1.4, "knockback": 0.7, "stamina": 1.4},
+		"flip": true, "weak": 1.0, "windup": 0.24, "active": 0.76, "recover": 0.30,
 	},
 	&"katana": {
 		"mul": {"trauma": 1.2, "posture": 1.2, "topple": 1.4, "knockback": 0.7, "stamina": 1.4},
@@ -254,6 +324,9 @@ static func directed_cut(kind: int, move: Vector2, running: bool, lead: int, cro
 	# El empujón con el arma siempre va al frente.
 	if kind == Kind.SHOVE:
 		return Cut.STRAIGHT
+	# Sin A ni D, el zarpazo alterna de mano (ver melee_controller.gd).
+	if kind == Kind.MAUL:
+		return [Cut.LEFT, Cut.STRAIGHT, Cut.RIGHT][travel_sign(cut) + 1]
 	if cut != Cut.STRAIGHT:
 		return cut
 	if aerial and kind != Kind.KICK:
@@ -285,6 +358,11 @@ static func to_leap(tech: Dictionary, id: StringName) -> void:
 	_apply(tech, LEAPS[id])
 
 
+## Pasa por encima del rival con una voltereta.
+static func flips(id: StringName) -> bool:
+	return LEAPS.has(id) and LEAPS[id].get("flip", false)
+
+
 static func is_weapon(id: StringName) -> bool:
 	return WEAPONS.has(id)
 
@@ -308,6 +386,7 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 	result["plunge"] = false
 	result["flip"] = false
 	result["spin"] = false
+	result["charge"] = false
 	var rod := kind in [Kind.BATON, Kind.STAFF]
 	if rod:
 		if not WEAPONS.has(weapon) or WEAPONS[weapon].kind != kind:
@@ -322,6 +401,8 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 		cuts = _KICK_CUTS
 	elif kind == Kind.BASH:
 		cuts = _BASH_CUTS
+	elif kind == Kind.MAUL:
+		cuts = _MAUL_CUTS
 	var tweak: Dictionary = cuts.get(cut, {})
 	_apply(result, tweak)
 	result["kind"] = kind
@@ -344,7 +425,7 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 	if sweep:
 		result["height"] = 0.45
 	result["low_attack"] = not aerial and kind == Kind.KICK and (vertical < 0 or sweep)
-	result["overhead"] = aerial or (rod and vertical < 0)
+	result["overhead"] = aerial or ((rod or kind == Kind.MAUL) and vertical < 0)
 	# El mismo reloj controla tanto la pose como los contactos.
 	if stats:
 		var speed := stats.melee_speed_multiplier()
@@ -352,6 +433,7 @@ static func technique(kind: int, cut: int, crouched := false, aerial := false, s
 			result[phase] /= speed
 		var power := stats.melee_power_multiplier()
 		result["trauma"] *= power
+		result["posture"] *= stats.posture_damage_multiplier()
 		result["knockback"] *= power
 	return result
 
@@ -417,6 +499,8 @@ static func limb_path(tech: Dictionary, side: int, progress: float) -> Vector3:
 	var across := float(travel_sign(tech.cut))
 	var vertical := float(vertical_sign(tech.cut))
 	var lateral := across != 0.0
+	if tech.kind == Kind.MAUL:
+		return _maul_path(tech, across, progress)
 	if tech.low_attack and tech.crouched and not lateral:
 		across = -float(side)
 		lateral = true
@@ -439,3 +523,15 @@ static func limb_path(tech: Dictionary, side: int, progress: float) -> Vector3:
 	# quieto y extendido, y el golpe parece lento.
 	var settle := 1.4 if tech.kind == Kind.PUNCH and tech.get("fluid", true) else 2.6
 	return start.lerp(end, 1.0 - pow(1.0 - progress, settle))
+
+
+## Muñeca del zarpazo, o el centro de los dos puños en el mazazo.
+static func _maul_path(tech: Dictionary, across: float, progress: float) -> Vector3:
+	var peak := float(tech.reach) - float(tech.radius)
+	if across == 0.0:
+		# De detrás de la cabeza al suelo, por delante de los pies.
+		var above := Vector3(0.0, 2.05, -0.18)
+		var ahead := Vector3(0.0, 2.15, peak * 1.3)
+		return above.lerp(ahead, progress).lerp(ahead.lerp(Vector3(0.0, 0.2, peak * 0.9), progress), progress)
+	var turn := lerpf(-1.75, 1.2, progress)
+	return Vector3(across * sin(turn) * 0.98, float(tech.height), peak * cos(turn))

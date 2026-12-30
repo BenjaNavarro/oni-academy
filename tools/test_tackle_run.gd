@@ -178,6 +178,7 @@ func _moves() -> void:
 				sprint()
 			&"slide":
 				await frames(12)
+				player.bhop_speed_bonus = 3.0
 				keys.set_held(&"sprint", false)
 				keys.set_held(&"crouch", true)
 			&"roll":
@@ -201,6 +202,7 @@ func _moves() -> void:
 	sprint()
 	await until(func() -> bool: return hard.state == Brain.State.WINDUP, 6.0)
 	hard._patient = true
+	player.bhop_speed_bonus = 3.0
 	keys.set_held(&"sprint", false)
 	keys.set_held(&"crouch", true)
 	var early := [false]

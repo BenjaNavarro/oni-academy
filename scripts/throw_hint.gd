@@ -4,6 +4,7 @@ extends Control
 const ItemCatalog = preload("res://scripts/inventory/item_catalog.gd")
 const ItemPickup = preload("res://scripts/inventory/item_pickup.gd")
 const PushAction = preload("res://scripts/player/push_action.gd")
+const Abilities = preload("res://scripts/player/abilities/ability_catalog.gd")
 const SwingHook = preload("res://scripts/player/swing_hook.gd")
 const Ladder = preload("res://scripts/obstacles/hand_ladder.gd")
 
@@ -52,8 +53,20 @@ func _draw() -> void:
 	if player._hook.missed:
 		_draw_label("Falló: recogiendo la cuerda", font, ink, accent)
 		return
+	if player.abilities.dash.charging:
+		var dash = player.abilities.dash
+		_draw_charge_aim(font, ink, accent, dash.charge, ["Impulso %d %%" % roundi(dash.charge * 100.0),
+			"Distancia %d m" % roundi(dash.reach(player.abilities.values(Abilities.SUPER_DASH), dash.charge))], "Suelta F   Salir hacia la mira")
+		return
 	if player._hook.aiming:
 		_draw_hook_aim(font, ink, accent)
+		return
+	if player._ogre_grab and player._ogre_grab.holding:
+		var grab = player._ogre_grab
+		if grab.charge > 0.0:
+			_draw_charge_aim(font, ink, accent, grab.charge, ["Fuerza %d %%" % roundi(grab.charge * 100.0)], "Suelta   Lanzar hacia la mira")
+		else:
+			_draw_label("Clic izq.   Mantén para cargar y suelta para lanzar    ·    Clic der.   Soltar", font, ink, accent)
 		return
 	if is_instance_valid(ladder) and player.can_grab_ladder():
 		var entry := ladder.entry_for(player)
@@ -88,9 +101,11 @@ func _draw() -> void:
 			if weapons.reload_left > 0.0:
 				label = "Recargando…"
 			elif weapons.ammo[weapons.equipped] == 0:
-				label = "Sin munición    ·    R   Recargar" if weapons.can_reload(weapons.equipped) else "Sin munición"
+				label = "Sin munición    ·    R   Recargar" if weapons.can_reload(weapons.equipped) else "Sin %s" % Items.display_name(Guns.ammo_of(weapons.equipped)).to_lower()
 			elif weapons.pose.aim > 0.0 or _hint_left == 0.0 or not show_weapon_tips:
 				return
+			elif Guns.charge_time(weapons.equipped) > 0.0:
+				label = "Clic izq.   Mantén para cargar y suelta para disparar    ·    Clic der.   Apuntar    ·    R   Recargar    ·    G   Lanzar"
 			else:
 				label = "Clic izq.   Disparar    ·    Clic der.   Apuntar    ·    R   Recargar    ·    G   Lanzar    ·    Q   Cambiar hombro    ·    0   Guardar"
 		elif _hint_left == 0.0 or not show_weapon_tips:
@@ -150,11 +165,32 @@ func _draw_sight(ink: Color) -> void:
 	var center := size * 0.5
 	draw_circle(center, 3.5, ink, true, -1.0, true)
 	draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
+	draw_charge(self, player._weapons, center)
+
+
+## Alrededor de la mira, lo cargado que está el arco o el riel. En blanco todavía no saldría.
+static func draw_charge(on: Control, weapons: RefCounted, at: Vector2) -> void:
+	if weapons.bend <= 0.0:
+		return
+	var color := Color(1, 1, 1, 0.8)
+	if weapons.bend >= 1.0:
+		color = Color("f2b04a")
+	elif weapons.bend >= weapons.least_charge():
+		color = Color("7ff3de")
+	on.draw_arc(at, 18.0, 0.0, TAU, 48, Color(0.06, 0.13, 0.21, 0.6), 5.0, true)
+	on.draw_arc(at, 18.0, -PI / 2.0, -PI / 2.0 + TAU * weapons.bend, 48, color, 3.0, true)
 
 
 ## Mira y medidor de fuerza del gancho. No señala ningún blanco: solo cuánto se ha
 ## cargado y a qué altura llegaría con esa inclinación.
 func _draw_hook_aim(font: Font, ink: Color, accent: Color) -> void:
+	var charge: float = player._hook.charge
+	_draw_charge_aim(font, ink, accent, charge, ["Fuerza %d %%" % roundi(charge * 100.0),
+		"Altura %d m" % roundi(SwingHook.reach_height(player, player.player_camera, charge))], "Suelta F   Lanzar   ·   Clic der.   Cancelar")
+
+
+## Cruz en el centro y, debajo, el medidor de lo que se está cargando con uno o dos textos.
+func _draw_charge_aim(font: Font, ink: Color, accent: Color, charge: float, texts: Array, label: String) -> void:
 	var center := size * 0.5
 	for i in 4:
 		var way := Vector2.RIGHT.rotated(TAU * i / 4.0)
@@ -162,21 +198,18 @@ func _draw_hook_aim(font: Font, ink: Color, accent: Color) -> void:
 		draw_line(center + way * 7.0, center + way * 16.0, Color.WHITE, 2.0, true)
 	draw_circle(center, 3.5, ink, true, -1.0, true)
 	draw_circle(center, 2.0, Color.WHITE, true, -1.0, true)
-	var charge: float = player._hook.charge
 	var bar := Rect2(center + Vector2(-90, 44), Vector2(180, 12))
 	draw_rect(bar.grow(3.0), Color(ink, 0.88))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * charge, bar.size.y)), accent.lerp(Color("f29436"), smoothstep(0.5, 1.0, charge)))
 	for i in range(1, 4):
 		var x := bar.position.x + bar.size.x * i / 4.0
 		draw_line(Vector2(x, bar.position.y), Vector2(x, bar.end.y), Color(1, 1, 1, 0.55), 1.0)
-	var texts := ["Fuerza %d %%" % roundi(charge * 100.0),
-		"Altura %d m" % roundi(SwingHook.reach_height(player, player.player_camera, charge))]
-	for i in 2:
+	for i in texts.size():
 		var at := bar.position + Vector2(0, 32)
 		var align := HORIZONTAL_ALIGNMENT_LEFT if i == 0 else HORIZONTAL_ALIGNMENT_RIGHT
 		draw_string_outline(font, at, texts[i], align, bar.size.x, 14, 5, ink)
 		draw_string(font, at, texts[i], align, bar.size.x, 14, Color.WHITE)
-	_draw_label("Suelta F   Lanzar   ·   Clic der.   Cancelar", font, ink, accent)
+	_draw_label(label, font, ink, accent)
 
 
 ## Marca en `on` lo que levantaría la telequinesis de `who`. Devuelve false si no hay nada.
@@ -209,10 +242,14 @@ func _draw_label(label: String, font: Font, ink: Color, accent: Color) -> void:
 
 
 const OffHand = preload("res://scripts/player/off_hand.gd")
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
+const Items = preload("res://scripts/inventory/item_catalog.gd")
 const WEAPON_NAMES := {&"unarmed": "Mano libre", &"pistol": "Pistola", &"rifle": "Rifle", &"baton": "Maza", &"staff": "Montante",
 	&"knife": "Daga", &"katana": "Katana", &"hammer": "Alabarda",
 	&"shotgun": "Escopeta", &"smg": "Subfusil", &"launcher": "Lanzagranadas", &"rail": "Riel",
-	&"redeemer": "Redentor", &"minigun": "Minigun"}
+	&"redeemer": "Redentor", &"minigun": "Minigun", &"carbine": "Carabina", &"lever": "C. de palanca",
+	&"crossbow": "Ballesta", &"longbow": "Arco", &"quarterstaff": "Bastón",
+	&"longsword": "Espada a dos manos", &"luma": "Luma", &"cleaver": "Cuchilla", &"vibro": "Vibrokatana"}
 
 
 ## Qué lleva cada mano, abajo a la derecha. La rueda cambia la secundaria (arriba) o la principal (abajo).
@@ -226,14 +263,15 @@ func _draw_hands() -> void:
 	var main: StringName = player._main_hand()
 	var main_text: String = WEAPON_NAMES.get(main, str(main))
 	if main in weapons.GUNS:
-		main_text += "  %d/%d" % [weapons.ammo[main], weapons.spare.get(main, 0) if weapons.magazines and main != &"pistol" else weapons.magazine(main)]
+		main_text += "  " + weapons.count_text(main).replace(" ", "")
 	if OffHand.two_handed(main):
 		main_text += " (dos manos)"
 	var off_text := OffHand.display_name(hand.item)
 	if OffHand.two_handed(main) and hand.item == OffHand.FREE:
 		off_text = "—"
 	elif hand.item == &"pistol":
-		off_text += "  %d/%d" % [hand.ammo, OffHand.GUN.capacity]
+		var left: int = weapons.stock(&"pistol")
+		off_text += "  %d/%s" % [hand.ammo, "∞" if left < 0 else str(left)]
 		if hand.reload_left > 0.0:
 			off_text += "  recargando"
 	elif hand.item in [&"medkit", &"bandage", &"grenade"]:
@@ -241,9 +279,11 @@ func _draw_hands() -> void:
 	elif hand.item == OffHand.TELEKINESIS and player._tk.held:
 		off_text += "  · sosteniendo"
 	var keys := "Rueda ↑ secundaria  ·  ↓ principal  ·  F usar"
-	if hand.item in OffHand.BLADES:
-		keys = "Clic alterna las dos  ·  F golpe secundario  ·  Rueda ↑↓"
-	elif hand.item == &"shield":
+	if OffHand.is_blade(hand.item):
+		keys = "Clic golpea con la principal  ·  F con la otra  ·  Rueda ↑↓"
+	elif hand.item == &"pistol" and main == &"pistol":
+		keys = "Clic dispara la que esté lista  ·  F la otra  ·  R recarga las dos"
+	elif OffHand.is_shield(hand.item):
 		keys = "Clic derecho bloquear  ·  F golpear  ·  Rueda ↑↓"
 	elif hand.item == OffHand.ROPE:
 		keys = "Mantén F cargar  ·  Suéltala lanzar  ·  Rueda ↑↓"

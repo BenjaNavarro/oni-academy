@@ -31,6 +31,8 @@ var shield := false
 ## La guardia protege de verdad ahora (pulsada y el personaje puede actuar).
 var active := false
 var parry_left := 0.0
+## Lo que alarga la ventana la práctica (ver Cuerpo a cuerpo en stats_catalog.gd).
+var practice := 1.0
 var lockout_left := 0.0
 ## Desvío: atacar mientras se bloquea desvía lo que llegue en este tiempo. La espera tras
 ## fallar es aparte: levantar la guardia no gasta el intento del desvío.
@@ -47,7 +49,7 @@ var deflect_flash := 0.0
 func press(can_parry: bool) -> void:
 	held = true
 	if can_parry and lockout_left <= 0.0:
-		parry_left = SHIELD_PARRY_WINDOW if shield else PARRY_WINDOW
+		parry_left = (SHIELD_PARRY_WINDOW if shield else PARRY_WINDOW) * practice
 		lockout_left = PARRY_LOCKOUT
 
 

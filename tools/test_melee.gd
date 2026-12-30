@@ -248,7 +248,7 @@ func _feint_controls() -> void:
 	check(log.size() == 2, "Un toque anticipado queda guardado y golpea")
 
 
-## Nada se pierde: lo que se pulsa esquivando o aturdido sale en cuanto se puede.
+## Nada se pierde: lo que se pulsa esquivando sale lanzado, y aturdido, en cuanto se puede.
 func _linked_inputs() -> void:
 	for early in [4, 12]:
 		fixture()
@@ -259,12 +259,8 @@ func _linked_inputs() -> void:
 		check(player.is_dodging, "Prepara la prueba: está esquivando")
 		mouse(true)
 		mouse(false)
-		check(log.is_empty(), "Durante la esquiva todavía no golpea")
-		for i in 30:
-			if not log.is_empty():
-				break
-			await physics_frame
-		check(log.size() == 1 and not player.is_dashing, "El clic a los %d pasos de la esquiva sale al terminarla" % early)
+		await frames(1)
+		check(log.size() == 1 and player.is_dashing and player._melee.charging, "El clic a los %d pasos de la esquiva sale lanzado" % early)
 
 	fixture()
 	await frames(10)
@@ -297,12 +293,16 @@ func _linked_inputs() -> void:
 	tap(KEY_3)
 	await frames(10)
 	log = _record_strikes()
+	# En el paso en guardia el golpe sí espera.
+	_button(MOUSE_BUTTON_RIGHT, true)
 	_dodge(KEY_A)
-	await frames(8)
+	await frames(4)
 	mouse(true)
 	mouse(false)
+	check(log.is_empty() and player.is_dodging, "Desde la guardia, el golpe espera al final del paso")
 	key(KEY_0, true)
 	key(KEY_0, false)
+	_button(MOUSE_BUTTON_RIGHT, false)
 	await frames(60)
 	check(log.is_empty(), "No golpea con un arma que se está guardando")
 
@@ -401,7 +401,7 @@ func _links_edge_cases() -> void:
 	await frames(30)
 	check(log.size() == 1 and log[0][0] == Catalog.Kind.BASH, "El golpe de escudo pedido al esquivar sale después (%s)" % [log])
 
-	# Entre dos esquivas encadenadas no se cuela un golpe a medias.
+	# La esquiva pedida justo después no corta el golpe lanzado.
 	fixture()
 	await frames(10)
 	log = _record_strikes()
@@ -410,9 +410,10 @@ func _links_edge_cases() -> void:
 	mouse(true)
 	mouse(false)
 	_dodge(KEY_D)
+	await frames(1)
 	for i in 14:
+		check(log.size() == 1 and player._melee.strike.is_busy(), "Un solo golpe, y entero")
 		await physics_frame
-		check(not player._melee.strike.is_busy(), "Sin golpe entre las dos esquivas")
 
 	# Un segundo clic temprano no se pierde con golpes lentos.
 	fixture()

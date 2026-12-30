@@ -2,13 +2,11 @@ extends "res://scripts/bots/bot_arena.gd"
 ## Arena de armas: todos contra todos a tiros. Cada uno parte solo con la pistola;
 ## las armas, los blindajes y la salud están en el suelo.
 
+const Guns = preload("res://scripts/player/weapons/gun_catalog.gd")
 const ShooterBrain = preload("res://scripts/shooter/shooter_brain.gd")
 ## Para que cargar con varias armas no frene.
 const CARRY := 80.0
-const PLATE_BONE := "mixamorig_Spine2"
 
-## Luchador -> blindaje visible sobre el torso.
-var _plates := {}
 ## Luchador -> veces que se voló él solo.
 var _own_kills := {}
 
@@ -19,8 +17,10 @@ func _init() -> void:
 
 func _enter_tree() -> void:
 	scavenging = true
+	offered = Progress.Catalog.useful(true, true)
 	_weaken($Player)
 	_prepare_bot($Player)
+	_sort_ammo()
 
 
 func _ready() -> void:
@@ -30,6 +30,24 @@ func _ready() -> void:
 		$Instructions/Controls.text += "\nAl caer, derribos − caídas = puntos para mejoras · las habilidades se eligen con rueda arriba y F las lanza"
 	for body in fighters:
 		_reset_loadout(body)
+
+
+## Reparte entre los sitios de munición los tipos de las armas que hay en el suelo. Al volver,
+## cada sitio trae otro: así ninguna arma se queda sin la suya.
+func _sort_ammo() -> void:
+	var types: Array[String] = []
+	var crates: Array[Pickup] = []
+	for pickup: Pickup in $Pickups.get_children():
+		if pickup.item == "ammo":
+			crates.append(pickup)
+		elif Guns.is_gun(StringName(pickup.item)) and pickup.item != "pistol":
+			var type := String(Guns.ammo_of(StringName(pickup.item)))
+			if type not in types:
+				types.append(type)
+	if types.is_empty():
+		return
+	for i in crates.size():
+		crates[i].rotate_types(types, i, crates.size())
 
 
 func _bot_vitality() -> float:
@@ -52,61 +70,19 @@ func _look(index: int, _data: Dictionary) -> Dictionary:
 func _add_fighter(body: CharacterBody3D) -> void:
 	body._weapons.pooled = true
 	super(body)
-	# Peto: una placa al pecho y otra a la espalda, con el mismo material.
-	var plate := Node3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.24, 0.22, 0.045)
-	mesh.material = StandardMaterial3D.new()
-	for depth in [-0.11, 0.13]:
-		var side := MeshInstance3D.new()
-		side.mesh = mesh
-		side.position.z = depth
-		plate.add_child(side)
-	plate.visible = false
-	add_child(plate)
-	_plates[body] = plate
 
 
 ## Solo la pistola, cargada y en la mano.
 func _reset_loadout(body: CharacterBody3D) -> void:
+	_lose_items(body)
 	for id in Guns.GUNS:
 		if id != &"pistol":
-			body.inventory.remove(id)
 			body._weapons.ammo[id] = 0
-	body.inventory.add(&"pistol")
-	body.inventory.remove(&"grenade", body.inventory.count(&"grenade"))
-	body.inventory.remove(&"shield")
+	if not body.inventory.has(&"pistol"):
+		body.inventory.add(&"pistol")
 	body._weapons.ammo[&"pistol"] = body._weapons.magazine(&"pistol")
-	body.armor = 0.0
-	body.armor_absorb = 0.0
+	body.body_armor.clear()
 	body.equip(&"pistol")
-
-
-func _physics_process(delta: float) -> void:
-	super(delta)
-	for body in fighters:
-		_show_plate(body)
-
-
-func _show_plate(body: CharacterBody3D) -> void:
-	var plate: Node3D = _plates[body]
-	plate.visible = body.armor > 0.0 and not body.abilities.invisible
-	if not plate.visible:
-		return
-	var rig: Skeleton3D = body.get_node("visuals/mixamo_base/Armature/Skeleton3D")
-	var pose := rig.global_transform * rig.get_bone_global_pose(rig.find_bone(PLATE_BONE))
-	var basis := pose.basis.orthonormalized()
-	# El hueso queda al fondo del pecho: el peto va un poco más arriba.
-	plate.global_transform = Transform3D(basis, pose.origin + basis.y * 0.05)
-	var color := Color("8fbf6a")
-	if body.armor_absorb >= 1.0:
-		color = Color("7a8cff")
-	elif body.armor_absorb > 0.6:
-		color = Color("d8a84a")
-	var material := ((plate.get_child(0) as MeshInstance3D).mesh as BoxMesh).material as StandardMaterial3D
-	material.albedo_color = color
-	material.emission_enabled = body.armor_absorb >= 1.0
-	material.emission = color
 
 
 ## Los cohetes también hieren a quien los dispara: se anota para restarle la baja.
@@ -131,17 +107,14 @@ func _credit(body: CharacterBody3D) -> void:
 
 ## Volarse resta una baja en la clasificación; aquí ya cuenta como caída.
 func score_of(body: CharacterBody3D) -> int:
-	return super(body) + int(_own_kills.get(body, 0))
+	var total := super(body)
+	for ally in _shares(body):
+		total += int(_own_kills.get(ally, 0))
+	return total
 
 
 func _upgrade_order() -> Array[StringName]:
 	return Progress.Catalog.BOT_GUNS
-
-
-func _lose_items(body: CharacterBody3D) -> void:
-	for id in Guns.GUNS:
-		if id != &"pistol":
-			body.inventory.remove(id)
 
 
 func _revive(body: CharacterBody3D) -> void:

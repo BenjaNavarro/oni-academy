@@ -12,9 +12,13 @@ const MUTED := Color(1, 1, 1, 0.65)
 ## Al aparecer no hace caso de teclas ni clics (s): quien cae suele venir pulsando algo.
 const GRACE := 0.5
 const COLUMN_GAP := 16
+## Van bajo los atributos y el combate: las que mueven el cuerpo sin elegirlas con la rueda.
+const MOBILITY: Array[StringName] = [&"acrobatics", &"super_jump"]
 
 var is_open := false
 var continue_button: Button
+## Gasta los puntos según tu perfil; sin uno elegido no sale.
+var profile_button: Button
 ## Mejora -> su fila.
 var rows := {}
 
@@ -83,6 +87,15 @@ func buy(id: StringName) -> bool:
 	return true
 
 
+## Lo que compraría tu perfil con lo que tienes.
+func buy_profile() -> void:
+	if not is_open:
+		return
+	_progress.buy_profile(_body, Catalog.favorites(_body.look.get(&"profile", Catalog.BALANCED), _offered), _offered)
+	_refresh()
+	continue_button.grab_focus()
+
+
 func _process(delta: float) -> void:
 	_grace = maxf(0.0, _grace - delta)
 
@@ -112,6 +125,8 @@ func _refresh() -> void:
 			Catalog.effect(id, rank, start) if rank > 0 else Catalog.summary(id),
 			"" if full else "→  " + Catalog.effect(id, rank + 1, start),
 			_progress.can_buy(_body, id))
+	if profile_button:
+		profile_button.disabled = not _progress.can_buy_any(_body, _offered)
 
 
 func _focus_first() -> void:
@@ -137,37 +152,45 @@ func _build() -> void:
 	box.bg_color = Color(INK, 0.97)
 	box.border_width_left = 4
 	box.border_color = MenuOption.ACCENT
-	box.set_content_margin_all(20)
+	box.set_content_margin_all(14)
 	panel.add_theme_stylebox_override(&"panel", box)
 	center.add_child(panel)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override(&"separation", 6)
+	column.add_theme_constant_override(&"separation", 4)
 	panel.add_child(column)
 
 	var top := HBoxContainer.new()
 	column.add_child(top)
-	_add_label(top, "MEJORAS", 26, Color.WHITE).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_theme_constant_override(&"separation", 16)
+	_add_label(top, "MEJORAS", 26, Color.WHITE)
+	# En la misma línea: con todo lo que se puede ofrecer, no sobra alto.
+	_add_label(top, "Los puntos salen de tu mejor marcador al caer. Lo que compres vale al reaparecer.", 13, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_score = _add_label(top, "", 13, MUTED)
 	_points = _add_label(top, "", 26, MenuOption.ACCENT)
-	var under := HBoxContainer.new()
-	column.add_child(under)
-	_add_label(under, "Los puntos salen de tu mejor marcador al caer. Lo que compres vale al reaparecer.", 14, MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_score = _add_label(under, "", 14, MUTED)
 
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override(&"separation", COLUMN_GAP)
 	column.add_child(columns)
 	var physical := _add_column(columns, "ATRIBUTOS", Catalog.ATTRIBUTES)
-	_add_label(physical, "MOVIMIENTO", 14, MUTED)
-	_add_rows(physical, Catalog.Abilities.MOVEMENT)
-	var powers := Catalog.ABILITIES.filter(func(id: StringName) -> bool: return id not in Catalog.Abilities.MOVEMENT and id in _offered)
+	var powers := Catalog.ABILITIES.filter(func(id: StringName) -> bool: return id not in MOBILITY and id in _offered)
+	# Con habilidades, el sigilo va bajo ellas: a la izquierda no cabe.
+	_add_group(physical, "COMBATE", Catalog.COMBAT if powers.is_empty() else Catalog.COMBAT.filter(func(id: StringName) -> bool: return id != &"sigilo"))
+	_add_group(physical, "MOVIMIENTO", MOBILITY)
 	if not powers.is_empty():
-		_add_column(columns, "HABILIDADES  ·  rueda arriba elige, F usa", powers)
+		_add_group(_add_column(columns, "HABILIDADES  ·  rueda arriba elige, F usa", powers), "SIGILO", [&"sigilo"] as Array[StringName])
 
 	var bottom := HBoxContainer.new()
 	column.add_child(bottom)
 	var hint := _add_label(bottom, "Clic, o flechas y Enter  ·  Lo que no gastes queda para la próxima caída", 14, MUTED)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hint.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var profile: StringName = _body.look.get(&"profile", Catalog.BALANCED)
+	if profile != Catalog.BALANCED:
+		profile_button = MenuOption.create("Como %s" % String(Catalog.PROFILES[profile].name).to_lower())
+		profile_button.custom_minimum_size.x = 220
+		profile_button.pressed.connect(buy_profile)
+		bottom.add_child(profile_button)
+		bottom.add_theme_constant_override(&"separation", 8)
 	continue_button = MenuOption.create("Continuar  ·  Esc")
 	continue_button.custom_minimum_size.x = 220
 	continue_button.pressed.connect(close)
@@ -176,11 +199,18 @@ func _build() -> void:
 
 func _add_column(parent: Control, title: String, ids: Array[StringName]) -> VBoxContainer:
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override(&"separation", 6)
+	column.add_theme_constant_override(&"separation", 4)
 	parent.add_child(column)
 	_add_label(column, title, 14, MUTED)
 	_add_rows(column, ids)
 	return column
+
+
+## Otra lista en la misma columna; sin nada que ofrecer, ni el título.
+func _add_group(column: VBoxContainer, title: String, ids: Array[StringName]) -> void:
+	if ids.any(func(id: StringName) -> bool: return id in _offered):
+		_add_label(column, title, 14, MUTED)
+		_add_rows(column, ids)
 
 
 func _add_rows(column: VBoxContainer, ids: Array[StringName]) -> void:
